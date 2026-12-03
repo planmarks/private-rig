@@ -41,6 +41,7 @@ SERVICES = {
     "serper": {"label": "Serper (Google results)", "needs_key": True, "start": 900, "site": "https://serper.dev/",
                "note": "2,500 free searches in total, then paid."},
 }
+DEFAULTS["tickers"] = []
 DEFAULTS["search"] = {
     "mode": "switch",
     "order": list(SERVICES),
@@ -109,6 +110,7 @@ def load() -> dict:
         return s
     s["models"].update({k: v for k, v in saved.get("models", {}).items() if k in TOOLS})
     s["context"] = saved.get("context", s["context"])
+    s["tickers"] = saved.get("tickers", [])
     new, old = s["search"], saved.get("search", {})
     if old:
         new["mode"] = "together" if old.get("mode") == "together" else "switch"

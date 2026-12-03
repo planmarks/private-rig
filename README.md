@@ -42,6 +42,8 @@ The program cannot see `knowledge` or `invoices`, because it reads web pages.
 
 - Web search and research: search words go to the search services you turn on in Options. Pages are downloaded from their sites.
 - News: feeds and chosen articles are downloaded from their sites. Topic and place names go to your search services only where you turn that on.
+- Markets: the symbols you add or search for go to Yahoo Finance. It is free but unofficial, so it may stop working.
+- News pictures: the laptop downloads them from the news sites and keeps them for 7 days.
 - Weather: the places you choose or search for go to Open-Meteo.
 - Chat and Wikipedia questions stay on the laptop.
 - Offline libraries are downloaded from Kiwix and its mirrors.

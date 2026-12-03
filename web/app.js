@@ -33,6 +33,7 @@ function show(name) {
   }
   if (name === "login") closeNews();
   if (name === "options") loadOptions();
+  if (name === "chat") { loadNow(); loadPrices(); }
 }
 
 // Safe text display: builds elements, never uses raw HTML.
@@ -71,6 +72,12 @@ function render(parent, text) {
       table.append(tr); list = null; continue;
     }
     table = null;
+    const pic = line.match(/^!\[\]\((\/api\/thumb\/[0-9a-f]{32}\.(?:jpg|png|webp|gif))\)$/);
+    if (pic) {
+      const im = el("img", undefined, "thumb");
+      im.alt = ""; im.loading = "lazy"; im.onerror = () => im.remove(); im.src = pic[1];
+      parent.append(im); list = null; continue;
+    }
     if (li) {
       const tag = li[1] ? "OL" : "UL";
       if (!list || list.tagName !== tag) { list = el(tag); if (li[1]) list.start = Number(li[1]); parent.append(list); }
@@ -108,10 +115,17 @@ function closeNews() {
   $("welcome").hidden = false; $("home").className = "";
 }
 
+function foldNews(fold) {
+  $("news-body").hidden = fold;
+  $("news-min").textContent = fold ? "Open" : "Minimize";
+  $("news-min").setAttribute("aria-expanded", !fold);
+}
+$("news-min").onclick = () => foldNews(!$("news-body").hidden);
 $("news-close").onclick = closeNews;
 $("news-go").onclick = async () => {
   closeNews();
   const no = newsNo;
+  foldNews(false);
   $("welcome").hidden = true; $("home").className = "small";
   $("news").hidden = false;
   $("news-steps").textContent = "Starting";
@@ -134,6 +148,99 @@ $("news-go").onclick = async () => {
     $("news-body").append(el("p", e.message, "error"));
   }
 };
+
+// Home screen: clock, weather and prices
+const atHome = () => !$("chat").hidden && !$("home").hidden && !document.hidden;
+function tickClock() {
+  const d = new Date();
+  $("clock-time").textContent = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  $("clock-date").textContent = d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+}
+tickClock();
+setInterval(tickClock, 1000);
+
+const ICONS = [[0, "☀️"], [2, "🌤️"], [3, "☁️"], [48, "🌫️"], [57, "🌦️"], [67, "🌧️"], [77, "🌨️"], [82, "🌦️"], [86, "🌨️"], [99, "⛈️"]];
+async function loadNow() {
+  let list;
+  try { list = await api("/api/now"); } catch { return; }
+  const box = $("now");
+  box.textContent = "";
+  if (!list.length) box.append(el("p", "Choose a place for weather in Options.", "hint"));
+  for (const w of list) {
+    const p = el("div", undefined, "place");
+    if (w.temp === null) { p.append(el("div", w.name), el("div", "Weather is not available", "soft")); box.append(p); continue; }
+    const icon = w.code <= 1 && !w.day ? "🌙" : (ICONS.find((x) => w.code <= x[0]) || ["", ""])[1];
+    p.append(el("div", `${icon} ${w.temp}`, list.length > 1 ? "" : "big"), el("div", `${w.name}: ${w.text.toLowerCase()}`), el("div", `Feels like ${w.feels}, wind ${w.wind}`, "soft"));
+    box.append(p);
+  }
+}
+
+let myTickers = [], editing = false;
+async function loadPrices() {
+  try { myTickers = await api("/api/tickers"); } catch { return; }
+  showPrices();
+}
+function showPrices() {
+  const box = $("prices-list");
+  box.textContent = "";
+  if (!myTickers.length) box.append(el("p", "Click Edit to add stocks, currencies or crypto.", "hint"));
+  for (const t of myTickers) {
+    const row = el("div", undefined, "price"), left = el("div"), num = el("div", undefined, "num");
+    left.append(el("strong", t.name));
+    row.title = t.symbol.replace("=X", "");
+    if (t.price === null || t.price === undefined) num.append(el("div", "No price", "soft"));
+    else {
+      num.append(el("div", t.price.toLocaleString("en", { minimumFractionDigits: t.digits, maximumFractionDigits: t.digits }) + " " + t.currency));
+      const c = t.change;
+      num.append(el("div", (c === null ? "" : `${c > 0 ? "▲ +" : c < 0 ? "▼ " : ""}${c.toFixed(2)}%`) + (t.old ? " (older price)" : ""), c > 0 ? "up" : c < 0 ? "down" : "soft"));
+    }
+    row.append(left, num);
+    if (editing) {
+      const del = el("button", "Remove");
+      del.type = "button"; del.setAttribute("aria-label", "Remove " + t.name);
+      del.onclick = () => saveTickers(myTickers.filter((x) => x !== t));
+      row.append(del);
+    }
+    box.append(row);
+  }
+}
+async function saveTickers(list) {
+  try { await api("/api/tickers", { tickers: list.map(({ symbol, name }) => ({ symbol, name })) }); }
+  catch (e) { $("prices-found").textContent = e.message; return; }
+  await loadPrices();
+}
+$("prices-edit").onclick = () => {
+  editing = !editing;
+  $("prices-edit").textContent = editing ? "Done" : "Edit";
+  $("prices-edit").setAttribute("aria-expanded", editing);
+  $("prices").classList.toggle("edit", editing);
+  $("prices-form").hidden = !editing; $("prices-found").textContent = ""; $("prices-q").value = "";
+  showPrices();
+  if (editing) $("prices-q").focus();
+};
+$("prices-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const q = $("prices-q").value.trim(), out = $("prices-found");
+  if (!q) return;
+  out.textContent = "Searching";
+  try {
+    const found = await api("/api/tickers/find?" + new URLSearchParams({ q }));
+    out.textContent = found.length ? "Choose one:" : "Nothing found.";
+    for (const f of found) {
+      const b = el("button", [f.name, f.symbol.replace("=X", ""), f.kind, f.where].filter(Boolean).join(", "));
+      b.type = "button";
+      b.onclick = async () => {
+        if (myTickers.some((t) => t.symbol === f.symbol)) { out.textContent = "You already have that one."; return; }
+        if (myTickers.length >= 20) { out.textContent = "You can have up to 20."; return; }
+        out.textContent = ""; $("prices-q").value = "";
+        await saveTickers([...myTickers, f]);
+      };
+      out.append(b);
+    }
+  } catch (e) { out.textContent = e.message; }
+});
+setInterval(() => { if (atHome()) loadPrices(); }, 300000);
+setInterval(() => { if (atHome()) loadNow(); }, 900000);
 
 function addMsg(cls) {
   const d = el("div", undefined, "msg " + cls);
@@ -174,7 +281,7 @@ $("ask").addEventListener("submit", async (ev) => {
       box.append(ol);
     }
     if (r.saved) box.append(el("div", "Saved: " + r.saved, "steps"));
-    if (text) history.push({ role: "user", content: text }, { role: "assistant", content: r.text.slice(0, 4000) });
+    if (text) history.push({ role: "user", content: text }, { role: "assistant", content: r.text.replace(/^!\[\]\(\/api\/thumb\/.*\)$/gm, "").slice(0, 4000) });
   } catch (e) {
     box.textContent = "";
     box.append(el("p", e.message, "error"));

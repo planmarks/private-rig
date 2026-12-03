@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import feedparser
 
-from . import config, weather, web
+from . import config, thumbs, weather, web
 from .llm import ask, plain
 from .netguard import FetchError, fetch
 from .text import clean_url, link
@@ -36,7 +36,7 @@ def read_feed(url):
         if not address or (age is not None and not -6 < age < HOURS):
             continue
         out.append({"title": _strip(e.get("title"))[:200], "text": _strip(e.get("summary"))[:600],
-                    "url": address, "source": name[:60], "age": age})
+                    "url": address, "source": name[:60], "age": age, "image": thumbs.from_feed(e)})
     return out
 
 
@@ -173,14 +173,18 @@ def source_note(url, notes):
 
 def _story(job, g, topic, cfg):
     it = g["items"][0]
-    full = ""
+    full = image = ""
     try:
-        full = web.read(it["url"])[0][:3000]
+        full, _, image = web.read_page(it["url"])
+        full = full[:3000]
     except FetchError:
         pass  # some sites do not allow reading; the feed text is used instead
     body = full or it["text"]
     others = "\n\n".join(f"{x['source']}: {x['text']}" for x in g["items"][1:3] if x["text"])
     out = [f"### {plain(it['title'])}", ""]
+    picture = thumbs.keep(image, *[x.get("image") for x in g["items"][:3]])
+    if picture:
+        out += [f"![](/api/thumb/{picture})", ""]
     if len(body) > 60:
         wants = topic["extract"]
         props = {"summary": {"type": "string"}, "points": {"type": "array", "items": {
@@ -271,5 +275,6 @@ def digest(job, extra=""):
     if bad:
         out += ["## Did not work", ""] + [f"- {b}" for b in bad] + [""]
     text = "\n".join(out)
-    d = config.save_new("digests", f"{datetime.now():%Y-%m-%d-%H%M}", {"digest.md": text})
+    d = config.save_new("digests", f"{datetime.now():%Y-%m-%d-%H%M}", {"digest.md": thumbs.LINE.sub("", text)})
+    thumbs.tidy()
     return {"text": text, "saved": str(d / "digest.md")}

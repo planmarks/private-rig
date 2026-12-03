@@ -1,5 +1,7 @@
 """Weather from Open-Meteo. No AI is involved, so the numbers cannot be made up."""
 import json
+import threading
+import time
 from datetime import date
 from urllib.parse import urlencode
 
@@ -46,17 +48,52 @@ def forecast(place="", days=7):
     return "\n\n".join(out + bad) + _source()
 
 
+_cache, _lock = {}, threading.Lock()
+
+
+def now():
+    """Current weather for up to three chosen places, for the home screen."""
+    out = []
+    for p in chosen()[:3]:
+        k = (p["name"], p["lat"], p["lon"])
+        with _lock:
+            old = _cache.get(k)
+        if old and time.monotonic() - old[0] < 900:
+            out.append(old[1])
+            continue
+        try:
+            q = _find(p)
+            c = _get("https://api.open-meteo.com/v1/forecast", latitude=q["lat"], longitude=q["lon"],
+                     current="temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day",
+                     wind_speed_unit="ms", timezone="auto")["current"]
+            r = {"name": p["name"], "temp": _n(c["temperature_2m"], "°"), "feels": _n(c["apparent_temperature"], "°"),
+                 "wind": _n(c["wind_speed_10m"], " m/s"), "text": CODES.get(c["weather_code"], "?"),
+                 "code": c["weather_code"], "day": bool(c["is_day"])}
+        except (FetchError, KeyError, TypeError, ValueError):
+            out.append(old[1] if old else {"name": p["name"], "temp": None})
+            continue
+        with _lock:
+            _cache[k] = (time.monotonic(), r)
+        out.append(r)
+    return out
+
+
 def _source():
     return "\n\nSource: [Open-Meteo](https://open-meteo.com/)"
 
 
-def _one(p, days):
+def _find(p):
     if p["lat"] is None:
         found = _get("https://geocoding-api.open-meteo.com/v1/search", name=p["name"], count=1).get("results")
         if not found:
             raise FetchError(f"I could not find a place called {p['name']}.")
         p = {"name": found[0]["name"], "country": found[0].get("country", ""),
              "lat": found[0]["latitude"], "lon": found[0]["longitude"]}
+    return p
+
+
+def _one(p, days):
+    p = _find(p)
     d = _get(
         "https://api.open-meteo.com/v1/forecast", latitude=p["lat"], longitude=p["lon"],
         current="temperature_2m,apparent_temperature,weather_code,wind_speed_10m",

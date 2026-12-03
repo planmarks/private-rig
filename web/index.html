@@ -29,6 +29,27 @@
 
   <section id="chat" hidden>
     <div id="home">
+      <div id="widgets">
+        <div class="widget" id="clock">
+          <div id="clock-time" class="big"></div>
+          <div id="clock-date" class="soft"></div>
+        </div>
+        <div class="widget" id="now" aria-label="Current weather"></div>
+        <div class="widget wide" id="prices">
+          <div class="newshead">
+            <h2>Markets</h2>
+            <button id="prices-edit" type="button" aria-expanded="false">Edit</button>
+          </div>
+          <div id="prices-list"></div>
+          <form id="prices-form" hidden>
+            <div class="row">
+              <input id="prices-q" placeholder="Company, symbol or EUR/USD" aria-label="Find a stock, currency or crypto">
+              <button>Find</button>
+            </div>
+            <div id="prices-found" role="status"></div>
+          </form>
+        </div>
+      </div>
       <div id="welcome">
         <h1>How can I help?</h1>
         <p class="hint">Ask anything, or pick a tool below. Auto picks one for you.</p>
@@ -37,7 +58,10 @@
       <section id="news" aria-label="Recent news" hidden>
         <div class="newshead">
           <h2>Recent News</h2>
-          <button id="news-close" type="button">Close</button>
+          <div class="pair">
+            <button id="news-min" type="button" aria-expanded="true" aria-controls="news-body">Minimize</button>
+            <button id="news-close" type="button">Close</button>
+          </div>
         </div>
         <p id="news-steps" class="steps" role="status"></p>
         <div id="news-body"></div>

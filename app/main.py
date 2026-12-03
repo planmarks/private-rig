@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import auth, config, jobs, library, llm, places, router, search, wiki
+from . import auth, config, jobs, library, llm, places, router, search, thumbs, tickers, weather, wiki
 from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -36,7 +36,7 @@ async def guard(req: Request, call_next):
     if req.url.path not in OPEN and not auth.valid(req.cookies.get("session")):
         return JSONResponse({"detail": "Please log in"}, 401)
     r = await call_next(req)
-    r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
                                             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
@@ -249,6 +249,48 @@ def search_setup(b: Setup):
     if sorted(b.order) != sorted(config.SERVICES):
         raise HTTPException(400, "The order is not complete. Reload the page.")
     config.update(lambda s: s["search"].update(mode=b.mode, order=b.order))
+    return {"ok": True}
+
+
+@app.get("/api/thumb/{name}")
+def thumb(name: str):
+    f = thumbs.folder() / name
+    if not thumbs.NAME.fullmatch(name) or not f.is_file():
+        raise HTTPException(404, "That picture is gone.")
+    return FileResponse(f, media_type=thumbs.TYPES[f.suffix[1:]])
+
+
+@app.get("/api/now")
+def weather_now():
+    return weather.now()
+
+
+@app.get("/api/tickers")
+def ticker_prices():
+    return tickers.prices()
+
+
+@app.get("/api/tickers/find")
+def ticker_find(q: str):
+    try:
+        return tickers.find(q) if q.strip() else []
+    except FetchError as e:
+        raise HTTPException(503, str(e))
+
+
+class Ticker(BaseModel):
+    symbol: str = Field(max_length=20, pattern="^" + tickers.SYMBOL.pattern + "$")
+    name: str = Field(min_length=1, max_length=60)
+
+
+class Tickers(BaseModel):
+    tickers: list[Ticker] = Field(max_length=20)
+
+
+@app.post("/api/tickers")
+def ticker_save(b: Tickers):
+    new = list({t.symbol: t.model_dump() for t in b.tickers}.values())
+    config.update(lambda s: s.update(tickers=new))
     return {"ok": True}
 
 

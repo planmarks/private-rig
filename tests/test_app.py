@@ -286,7 +286,7 @@ def test_news(monkeypatch):
     def page(u):
         seen.append(u)
         raise netguard.FetchError("no")
-    monkeypatch.setattr(news.web, "read", page)
+    monkeypatch.setattr(news.web, "read_page", lambda u: (*page(u), ""))
     real, prompts = news.ask, []
 
     def spy(tool, system, user, *a, **k):
@@ -329,7 +329,7 @@ def test_news_places(monkeypatch, focus, expected):
         item("Latvian parliament votes about budget"), item("Russian ministry announces railway project"),
         item("Cat wins prize at village show")], []))
     monkeypatch.setattr(news.weather, "forecast", lambda **k: "WEATHER")
-    monkeypatch.setattr(news.web, "read", lambda u: (PAGE, u))
+    monkeypatch.setattr(news.web, "read_page", lambda u: (PAGE, u, ""))
 
     def ask(tool, system, user, schema=None, *a, **k):
         if "ratings" not in schema["properties"]:
@@ -536,3 +536,68 @@ def test_books_compared_fairly(monkeypatch):
     monkeypatch.setattr(wiki, "article", art)
     got = wiki._best(J(), hits, "who makes honey nectar")
     assert got[0]["title"] == "Honey" and [g["title"] for g in got].count("Honey") == 1
+
+
+JPG = b"\xff\xd8\xff" + b"x" * 3000
+
+
+def test_thumbs(client, monkeypatch):
+    from app import thumbs
+    page = b'<html><head><meta property="og:image" content="/p.jpg"></head><body></body></html>'
+    assert thumbs.from_page(page, "https://n.example/a/b") == "https://n.example/p.jpg"
+    assert thumbs.from_page(b'<meta property="og:image" content="javascript:x">', "https://n.example/") == ""
+    assert thumbs.from_page(b"", "https://n.example/") == ""
+    assert thumbs.from_feed({"media_thumbnail": [{"url": "https://n.example/s.jpg", "width": "90"}],
+                             "media_content": [{"url": "https://n.example/b.jpg", "width": "900"},
+                                               {"url": "https://n.example/v.mp4", "type": "video/mp4"}]}).endswith("b.jpg")
+    files = {"https://n.example/bad": b"<svg onload=alert(1)>" * 200, "https://n.example/tiny": b"\xff\xd8\xffx",
+             "https://n.example/ok": JPG}
+    monkeypatch.setattr(thumbs, "fetch", lambda u, **k: (files[u], u))
+    assert thumbs.keep("https://n.example/bad", "", "https://n.example/tiny") == ""
+    n = thumbs.keep("https://n.example/bad", "https://n.example/ok")
+    r = client.get("/api/thumb/" + n)
+    assert r.content == JPG and r.headers["content-type"] == "image/jpeg" and "img-src 'self'" in r.headers["content-security-policy"]
+    assert client.get("/api/thumb/settings.json").status_code == 404
+    assert thumbs.LINE.sub("", f"a\n\n![](/api/thumb/{n})\n\nb") == "a\n\nb"
+    monkeypatch.setattr(thumbs, "DAYS", -1)
+    thumbs.tidy()
+    assert not list(thumbs.folder().iterdir())
+
+
+def test_tickers(client, monkeypatch):
+    from app import tickers
+    ok = {"up": True}
+
+    def fake(url, **k):
+        if not ok["up"]:
+            raise netguard.FetchError("down")
+        if "search" in url:
+            return b'{"quotes": [{"symbol": "AAPL", "shortname": "Apple", "quoteType": "EQUITY"}, {"symbol": "<b>", "quoteType": "EQUITY"}]}', url
+        if "AAPL" not in url and "EURUSD" not in url:
+            raise netguard.FetchError("x", 404)
+        return b'{"chart": {"result": [{"meta": {"regularMarketPrice": 110, "chartPreviousClose": 100, "currency": "USD"}}]}}', url
+    monkeypatch.setattr(tickers, "fetch", fake)
+    tickers._cache.clear()
+    assert [x["symbol"] for x in tickers.find("eur/usd")] == ["EURUSD=X", "AAPL"]
+    save = lambda s: client.post("/api/tickers", json={"tickers": [{"symbol": s, "name": "N"}]}).status_code
+    assert save("../x") == 422 and save("A\n") == 422 and save("AAPL") == 200
+    r = client.get("/api/tickers").json()
+    assert r[0]["change"] == 10 and r[0]["name"] == "N" and not r[0]["old"]
+    tickers._cache["AAPL"] = (-9999, tickers._cache["AAPL"][1])
+    ok["up"] = False
+    r = client.get("/api/tickers").json()[0]
+    assert r["old"] and r["price"] == 110
+    assert save("NOPE") == 200 and client.get("/api/tickers").json()[0]["price"] is None
+    client.post("/api/tickers", json={"tickers": []})
+
+
+def test_weather_now(client, monkeypatch):
+    W = __import__("app.weather", fromlist=["x"])
+    monkeypatch.setattr(W, "chosen", lambda: [{"name": "Aa", "lat": 1, "lon": 2}])
+    W._cache.clear()
+    monkeypatch.setattr(W, "_get", lambda *a, **k: {"current": {"temperature_2m": -0.4, "apparent_temperature": -5, "weather_code": 71,
+                                                             "wind_speed_10m": 3, "is_day": 0}})
+    assert client.get("/api/now").json()[0]["text"] == "Light snow"
+    W._cache.clear()
+    monkeypatch.setattr(W, "_get", lambda *a, **k: {})
+    assert client.get("/api/now").json() == [{"name": "Aa", "temp": None}]
