@@ -6,7 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import auth, config
-from private import extract, files, main, store
+from app import extract
+from private import files, main, store
 
 ROOT = files.ROOT
 
@@ -199,7 +200,7 @@ def test_web_program_has_no_private_routes():
     import app
     src = "".join(p.read_text(encoding="utf-8") for p in __import__("pathlib").Path(app.__file__).parent.glob("*.py"))
     assert "import private" not in src and "from private" not in src
-    assert not [r for r in web.app.routes if "upload" in getattr(r, "path", "")]
+    assert not [r for r in web.app.routes if "upload" in getattr(r, "path", "") and r.path != "/api/library/upload"]
 
 
 # ---------- Ask

@@ -15,7 +15,7 @@ from app import config
 from . import files
 
 PLAIN = {"md", "txt", "csv", "json", "yaml", "yml", "html", "htm", "xml", "log", "tex", "rtf"}
-DOCS = {"pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp"}
+DOCS = {"pdf", "epub", "docx", "xlsx", "pptx", "odt", "ods", "odp"}
 KEEP = 50  # versions per file
 SMALL = 1_000_000  # biggest text file that gets versions
 _scan = threading.Lock()
@@ -113,7 +113,7 @@ def _text(p: Path, ext):
         return t, "ok"
     if ext in DOCS:
         try:
-            r = subprocess.run([sys.executable, "-m", "private.extract", str(p)], capture_output=True, timeout=90,
+            r = subprocess.run([sys.executable, "-m", "app.extract", str(p)], capture_output=True, timeout=90,
                                cwd=Path(__file__).resolve().parent.parent, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             return "", "failed"

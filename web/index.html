@@ -167,6 +167,12 @@
     <h3>On this computer</h3>
     <ul id="library"></ul>
     <p class="hint">You can also copy your own .zim files into /srv/ai-library. They appear here by themselves.</p>
+    <h3>Your documents</h3>
+    <ul id="docs"></ul>
+    <label for="docs-add">Add files: .pdf, .epub, .docx, .odt, .txt, .md or .zim</label>
+    <input id="docs-add" type="file" multiple accept=".pdf,.epub,.docx,.odt,.txt,.md,.zim">
+    <p id="docs-status" role="status"></p>
+    <p class="hint">The Chat program, which also goes online, can read these. Put private papers in My Space instead.</p>
     <h3>Suggested libraries</h3>
     <button id="catalog-load" type="button">Show libraries</button>
     <form id="catalog" hidden>

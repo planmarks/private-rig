@@ -1,12 +1,12 @@
 """Decides which tool should handle a message."""
-from . import library, llm, news, research, weather, web, wiki
+from . import docs, library, llm, news, research, weather, web, wiki
 
 KINDS = ["chat", "news", "weather", "wikipedia", "web", "research", "space"]
 GUIDE = """Choose the tool for the user's message.
 - news: asks for news, headlines or a digest. Put a special topic in "detail", or leave it empty.
 - weather: asks about weather or a forecast. Put the place in "detail", or leave it empty.
 - wikipedia: facts and how-to that do not change often: history, science, people, places, definitions, survival,
-  farming, building, repair, engineering. Also questions about the offline library.
+  farming, building, repair, engineering. Also the offline library, and books or documents in it.
 - web: current facts, prices, products, opening times, or asks to search online.
 - research: asks for research or a detailed report.
 - space: asks about the user's own saved files, notes, documents, contracts, companies, clients, invoices, portfolio or
@@ -18,14 +18,16 @@ SCHEMA = {"type": "object", "required": ["tool", "detail"], "properties": {
 
 
 def route(job, text):
-    r = llm.ask("routing", GUIDE, text[:1500], SCHEMA, 80, job.cancelled) or {}
+    mine = "; ".join(t for k, t in docs.titles() if k.startswith("doc:"))[:500]
+    guide = GUIDE + (f"Documents in the offline library (for wikipedia): {mine}\n" if mine else "")
+    r = llm.ask("routing", guide, text[:1500], SCHEMA, 80, job.cancelled) or {}
     tool = r.get("tool") if r.get("tool") in KINDS else "chat"
     return tool, llm.plain(r.get("detail", ""))[:80]
 
 
 def handle(job, text, mode, level, history):
     detail, auto = "", mode == "auto"
-    if auto and wiki.asks_about_library(text):
+    if auto and (wiki.asks_about_library(text) or docs.named(text)):
         mode = "wikipedia"
     elif auto:
         job.step("Understanding your request")
@@ -49,7 +51,7 @@ def _do(job, text, mode, level, history, detail, auto):
     if mode == "news":
         return news.digest(job, detail if auto else text)
     if mode == "wikipedia":
-        return wiki.answer(job, text)
+        return wiki.answer(job, text, history)
     if mode == "web":
         return web.answer(job, text)
     if mode == "research":
@@ -58,7 +60,7 @@ def _do(job, text, mode, level, history, detail, auto):
     libs = ", ".join(x["label"] for x in library.installed())[:700] or "none yet"
     msgs = [{"role": "system", "content": "You are a helpful assistant running on the user's own computer. Use plain, "
              "short English. If you are not sure, say so. In this chat you cannot go online or open files. The user can "
-             "pick other tools on the page: News, Weather, Wikipedia (offline libraries), Web search, Research. "
+             "pick other tools on the page: News, Weather, Library (offline Wikipedia, books and documents), Web search, Research. "
              "Never claim you used them. Offline libraries on this computer: " + libs + "."}]
     size, keep = 0, []
     for m in reversed(history):

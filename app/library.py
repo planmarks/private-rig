@@ -218,7 +218,9 @@ def describe(name):
 
 
 def installed():
-    return [{"file": p.name, "label": describe(p.name), "size": p.stat().st_size}
+    from . import docs
+    inside = docs.inside()
+    return [{"file": p.name, "label": describe(p.name), "size": p.stat().st_size, "docs": inside.get(p.name, 0)}
             for p in sorted(config.LIBRARY.glob("*.zim")) if p.is_file() and not p.is_symlink()]
 
 

@@ -2,22 +2,34 @@
 import json
 import queue
 import re
+import secrets
 import shutil
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
-from . import auth, chats, config, jobs, library, llm, places, router, search, thumbs, tickers, weather, wiki
+from . import auth, chats, config, docs, jobs, library, llm, places, router, search, thumbs, tickers, weather, wiki
 from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 FILES = {"": "index.html", "app.js": "app.js", "style.css": "style.css"}
 OPEN = {"/", "/app.js", "/style.css", "/api/login"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,150}(:[A-Za-z0-9._-]{1,80})?")
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+UPLOAD = "/api/library/upload"
+
+
+@asynccontextmanager
+async def begin(_):
+    threading.Thread(target=docs.forever, daemon=True).start()
+    yield
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=begin)
 
 
 @app.middleware("http")
@@ -26,13 +38,14 @@ async def guard(req: Request, call_next):
         origin = req.headers.get("origin")
         if origin and urlsplit(origin).netloc != req.headers.get("host"):
             return JSONResponse({"detail": "Wrong origin"}, 403)
-        if not req.headers.get("content-type", "").startswith("application/json"):
+        raw = req.url.path == UPLOAD
+        if not req.headers.get("content-type", "").startswith("application/octet-stream" if raw else "application/json"):
             return JSONResponse({"detail": "JSON only"}, 415)
         try:
             size = int(req.headers.get("content-length", ""))
         except ValueError:
             return JSONResponse({"detail": "Length needed"}, 411)
-        if size > 200_000:
+        if size > 200_000 and not raw:
             return JSONResponse({"detail": "Too long"}, 413)
     if req.url.path not in OPEN and not auth.valid(req.cookies.get("session")):
         return JSONResponse({"detail": "Please log in"}, 401)
@@ -200,7 +213,7 @@ def stop(i: str):
 
 @app.get("/api/article")
 def article(book: str, path: str):
-    a = wiki.article(book, path)
+    a = docs.around(path) if book == "documents" else wiki.article(book, path)
     if not a:
         raise HTTPException(404, "Article not found")
     return a
@@ -223,7 +236,7 @@ def options():
         models, error = [], str(e)
     return {"models": models, "error": error, "tools": config.TOOLS, "chosen": s["models"], "context": s["context"],
             "search": search.status(), "search_mode": s["search"]["mode"], "interests": config.load_interests(),
-            "library": library.installed(),
+            "library": library.installed(), "documents": docs.listed(),
             "hardware": _hardware(), "library_job": jobs.active("library"), "free": shutil.disk_usage(config.STATE).free}
 
 
@@ -307,6 +320,51 @@ def library_browse(q: str = "", group: str = "", searchable: bool = True, offset
         return library.browse(q[:100], group[:80], searchable, max(0, offset))
     except FetchError as e:
         raise HTTPException(503, str(e))
+
+
+@app.get("/api/library/documents")
+def documents():
+    return docs.listed()
+
+
+@app.post("/api/library/documents/remove")
+def document_remove(b: Name):
+    try:
+        docs.remove(b.name)
+    except (FetchError, OSError) as e:
+        raise HTTPException(409, str(e) if isinstance(e, FetchError) else "The file could not be removed.")
+    return {"ok": True}
+
+
+@app.post(UPLOAD)
+async def upload(req: Request, name: str):
+    size, tmp, got = int(req.headers["content-length"]), None, 0
+    try:
+        to = docs.target(name)
+        if not await run_in_threadpool(docs.room, size, name):
+            raise HTTPException(507, "Not enough disk space.")
+        tmp = to.parent / f".up-{secrets.token_hex(8)}"
+        with open(tmp, "xb") as f:
+            async for chunk in req.stream():
+                got += len(chunk)
+                await run_in_threadpool(f.write, chunk)
+        if got != size:
+            raise HTTPException(400, "The upload stopped early. Try again.")
+        if to.suffix.lower() == ".zim":
+            if not await run_in_threadpool(wiki.sound, tmp):
+                raise HTTPException(400, "This .zim file is damaged, or it is not a .zim file.")
+        docs.target(name)  # it may have been added meanwhile
+        tmp.chmod(0o644)
+        tmp.rename(to)
+    except FetchError as e:
+        raise HTTPException(409, str(e))
+    except OSError:
+        raise HTTPException(500, "The file could not be saved.")
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
+    docs.wake()
+    return {"ok": True}
 
 
 class Service(BaseModel):

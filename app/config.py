@@ -20,7 +20,7 @@ TOOLS = {
     "news": "News digest",
     "web": "Web search",
     "research": "Research",
-    "wikipedia": "Offline Wikipedia",
+    "wikipedia": "Offline library",
 }
 DEFAULT_MODEL = "qwen3.5:4b"
 DEFAULTS = {

@@ -534,7 +534,7 @@ def test_books_compared_fairly(monkeypatch):
     def art(b, p):
         return {"title": "Honey", "text": PAGE} if p == "honey" else {"title": "Other", "text": "nothing here " * 20}
     monkeypatch.setattr(wiki, "article", art)
-    got = wiki._best(J(), hits, "who makes honey nectar")
+    got = wiki._best(J(), hits, {"honey": 2, "nectar": 2})
     assert got[0]["title"] == "Honey" and [g["title"] for g in got].count("Honey") == 1
 
 
@@ -696,3 +696,154 @@ def test_a_question_does_not_wait_for_a_title(client):
     t = time.time()
     _wait(client, client.post("/api/ask", json={"text": "hello", "mode": "chat"}).json()["job"])
     assert title.status == "stopped" and time.time() - t < 5
+
+
+def make_pdf(path, pages, **lock):
+    from fpdf import FPDF
+    f = FPDF()
+    f.set_font("helvetica", size=12)
+    for t in pages:
+        f.add_page()
+        f.multi_cell(0, 6, t)
+    if lock:
+        f.set_encryption(**lock)
+    f.output(str(path))
+
+
+def make_epub(path, locked=False):
+    import zipfile
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("META-INF/container.xml", '<container xmlns="urn:c"><rootfiles><rootfile full-path="OPS/b.opf"/></rootfiles></container>')
+        if locked:
+            z.writestr("META-INF/encryption.xml", '<e><CipherReference URI="OPS/two.xhtml"/></e>')
+        z.writestr("OPS/b.opf", '<package xmlns="urn:o"><manifest><item id="a" href="one%20a.xhtml"/><item id="b" href="two.xhtml"/></manifest>'
+                                '<spine><itemref idref="b"/><itemref idref="a"/></spine></package>')
+        z.writestr("OPS/one a.xhtml", "<html><head><title>x</title></head><body><h1>Lamps</h1><p>Zeppelins need helium.</p><script>bad()</script></body></html>")
+        z.writestr("OPS/two.xhtml", '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h2>Wells</h2><p>Dig below the '
+                                    "<b>water</b> table in late summer.</p></body></html>")
+
+
+@pytest.fixture
+def library_docs(client):
+    import shutil
+    from app import docs
+    client.post("/api/login", json={"password": "correct horse battery"})
+    yield docs
+    shutil.rmtree(docs.folder(), ignore_errors=True)
+    docs.scan()
+
+
+def up(client, name, data):
+    return client.post("/api/library/upload", params={"name": name}, content=data, headers={"Content-Type": "application/octet-stream"})
+
+
+def test_documents(client, library_docs, tmp_path):
+    import zipfile
+    docs = library_docs
+    make_pdf(tmp_path / "a.pdf", ["Nothing here but an intro page about walls.", "The marmot sleeps for six months in a deep burrow."])
+    make_pdf(tmp_path / "open.pdf", ["A quokka smiles often and lives on an island."], owner_password="x", encryption_method="AES_256")
+    make_pdf(tmp_path / "shut.pdf", ["A secret page about otters and their rivers."], owner_password="x", user_password="y", encryption_method="AES_256")
+    make_pdf(tmp_path / "scan.pdf", [""])
+    make_epub(tmp_path / "b.epub")
+    make_epub(tmp_path / "l.epub", True)
+    with zipfile.ZipFile(tmp_path / "c.docx", "w") as z:
+        z.writestr("word/document.xml", '<w:d xmlns:w="urn:w"><w:p><w:t>The capybara report is finished and signed.</w:t></w:p></w:d>')
+    (tmp_path / "d.txt").write_bytes("Öökull sööb hiiri ja elab vanas tornis.".encode("cp1252"))
+    (tmp_path / "bad.pdf").write_bytes(b"not a pdf")
+    for n in ("a.pdf", "open.pdf", "shut.pdf", "scan.pdf", "b.epub", "l.epub", "c.docx", "d.txt", "bad.pdf"):
+        assert up(client, n, (tmp_path / n).read_bytes()).status_code == 200, n
+    assert {d["state"] for d in client.get("/api/library/documents").json()} == {"waiting"}
+    docs.scan()
+    assert {d["name"]: d["state"] for d in client.get("/api/library/documents").json()} == {
+        "a.pdf": "ready", "open.pdf": "ready", "shut.pdf": "locked", "scan.pdf": "empty", "b.epub": "ready", "l.epub": "locked",
+        "c.docx": "ready", "d.txt": "ready", "bad.pdf": "failed"}
+
+    def first(w):
+        return docs.search(docs.words(w))[0]
+    assert first("marmots")[0] == "doc:a.pdf" and first("marmots")[2] == "page 2"
+    assert first("quokka")[0] == "doc:open.pdf" and first("capybara")[0] == "doc:c.docx" and first("öökull")[0] == "doc:d.txt"
+    assert first("zeppelin")[2] == "Lamps" and "bad()" not in "".join(docs.whole("doc:b.epub"))
+    assert docs.whole("doc:b.epub")[0].startswith("Wells")  # reading order of the book, not of the file
+    r = wiki.answer(J(), "Where does the marmot sleep, in a burrow?")
+    s = r["articles"][0]
+    assert s["book"] == "documents" and "page 2" in s["label"] and "six months" in s["quote"] and "[1]" in r["text"]
+    got = client.get("/api/article", params={"book": s["book"], "path": s["path"]}).json()
+    assert "six months" in got["text"] and client.get("/api/article", params={"book": "documents", "path": "doc:../x#0"}).status_code == 404
+    # changed, then removed
+    (docs.folder() / "d.txt").write_text("Now it is about a platypus and nothing else at all.")
+    docs.scan()
+    assert first("platypus")[0] == "doc:d.txt" and not docs.search(["öökull"])
+    assert client.post("/api/library/documents/remove", json={"name": "../test.zim"}).status_code == 409
+    assert client.post("/api/library/documents/remove", json={"name": "d.txt"}).status_code == 200 and not docs.search(["platypus"])
+
+
+def test_upload_rules(client, library_docs):
+    assert TestClient(main.app).post("/api/library/upload?name=a.txt", content=b"x", headers={"Content-Type": "application/octet-stream"}).status_code == 401
+    assert client.post("/api/library/upload?name=a.txt", content=b"x", headers={"Content-Type": "text/plain"}).status_code == 415
+    for n in ("../a.txt", "a.exe", ".a.txt", "a", "a/b.txt", "x" * 220 + ".txt", "c:\\a.txt"):
+        assert up(client, n, b"x").status_code == 409, n
+    assert up(client, "a.txt", b"hello").status_code == 200 and up(client, "a.txt", b"hello").status_code == 409
+    assert up(client, "fake.zim", b"hello").status_code == 400 and not (config.LIBRARY / "fake.zim").exists()
+    assert not list(config.LIBRARY.rglob(".up-*"))
+
+
+def test_documents_inside_zim(client, library_docs, tmp_path):
+    from libzim.writer import Creator, Item, StringProvider
+    make_pdf(tmp_path / "a.pdf", ["To stop bleeding press firmly with a clean axolotl cloth."])
+
+    class It(Item):
+        def __init__(self, p, t, m, c):
+            super().__init__()
+            self.p, self.t, self.m, self.c = p, t, m, c
+        def get_path(self): return self.p
+        def get_title(self): return self.t
+        def get_mimetype(self): return self.m
+        def get_contentprovider(self): return StringProvider(self.c)
+        def get_hints(self): return {}
+    with Creator(tmp_path / "pack.zim").config_indexing(False, "eng") as c:
+        c.set_mainpath("home")
+        c.add_item(It("home", "Home", "text/html", "<p>Hello</p>"))
+        c.add_item(It("files/aid.pdf", "First aid", "application/pdf", (tmp_path / "a.pdf").read_bytes()))
+    assert up(client, "pack.zim", (tmp_path / "pack.zim").read_bytes()).status_code == 200
+    docs = library_docs
+    docs.scan()
+    hit = docs.search(["axolotl"])[0]
+    assert hit[0] == "zim:pack.zim/files/aid.pdf" and hit[3] == "First aid" and docs.inside() == {"pack.zim": 1}
+    library.remove("pack.zim")
+    docs.scan()
+    assert not docs.search(["axolotl"])
+
+
+def test_empty_model_answer_shows_the_text(zim, monkeypatch):
+    real = wiki.ask
+    monkeypatch.setattr(wiki, "ask", lambda t, s, u, schema=None, *a, **k: real(t, s, u, schema, *a, **k) if schema else "")
+    r = wiki.answer(J(), "Who makes honey?")
+    assert "nectar" in r["text"] and r["articles"][0]["title"] == "Honey" and "nectar" in r["articles"][0]["quote"]
+
+
+def test_summaries(client, library_docs, zim, monkeypatch):
+    docs = library_docs
+    seen = []
+    monkeypatch.setattr(wiki, "ask", lambda t, s, u, *a, **k: seen.append(u) or "Short.")
+    docs.folder().mkdir(exist_ok=True)
+    (docs.folder() / "Water wells guide.txt").write_text("\n".join(f"Line {i} tells how to dig a well with care and patience." for i in range(2000)))
+    docs.scan()
+    r = wiki.answer(J(), "Please summarise the water wells book")
+    assert len(seen) == wiki.PIECES + 1 and "Line 0 " in seen[0] and "Line 1999 " in seen[-2] and "I read 8 of its" in r["text"]
+    assert r["articles"][0]["title"] == "Water wells guide"
+    seen.clear()
+    r = wiki.answer(J(), "Summarise the article about honey")
+    assert len(seen) == 1 and r["articles"][0]["title"] == "Honey"
+    assert docs.named("What does the water wells guide say about sand?") and not docs.named("What is the weather?")
+
+
+@pytest.mark.parametrize("q", ["What does your library say about water?", "List the steps from the offline Wikipedia article on CPR",
+                               "What does your Wikipedia article about photosynthesis say?", "Show me what the book you have says about first aid",
+                               "Summarise the article you have about honey", "What does the survival book that I downloaded say about water?"])
+def test_questions_about_content_are_answered(q):
+    assert not wiki.asks_about_library(q)
+
+
+def test_plain_title_wins():
+    w = {"bowline": 2, "knot": 2, "tie": 2}
+    assert wiki._title("Bowline", w) > wiki._title("Portuguese bowline", w)

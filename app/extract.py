@@ -1,5 +1,7 @@
 """Reads the text out of documents. Runs as its own short process, because documents can be broken or harmful."""
 import io
+import json
+import re
 import sys
 import zipfile
 
@@ -46,8 +48,105 @@ def _pdf(path):
     return "\n".join(out)
 
 
+class Locked(Exception):
+    """Copy protection or a password."""
+
+
+def _tidy(t):
+    """PDF pages break lines anywhere. Join them back into paragraphs."""
+    t = re.sub(r"(\w)[-\u00ad]\n(?=[a-zäöõüšž])", r"\1", t.replace("\r", ""))
+    t = re.sub(r"(?<![.!?:;])\n(?=[a-zäöõüšž(])", " ", t)
+    return re.sub(r"[ \t]+", " ", t).strip()
+
+
+def _decode(raw):
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", "replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", "replace")
+
+
+def _epub(path):
+    """Chapters in reading order, as (heading, text)."""
+    import posixpath
+    from urllib.parse import unquote
+
+    from lxml import etree, html
+    safe = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, recover=True)
+    out, total = [], 0
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+
+        def get(n):
+            if n not in names:
+                return b""
+            with z.open(n) as f:
+                raw = f.read(PART + 1)
+            return b"" if len(raw) > PART else raw
+        # fonts are often scrambled, which is fine; scrambled chapters are not
+        if re.search(rb"(?i)URI=[\"'][^\"']+\.x?html?[\"']", get("META-INF/encryption.xml")):
+            raise Locked
+        box = etree.fromstring(get("META-INF/container.xml"), safe)
+        opf = next(e.get("full-path") for e in box.iter("{*}rootfile"))
+        book = etree.fromstring(get(opf), safe)
+        items = {e.get("id"): e.get("href", "") for e in book.iter("{*}item")}
+        for ref in list(book.iter("{*}itemref"))[:3000]:
+            n = posixpath.normpath(posixpath.join(posixpath.dirname(opf), unquote(items.get(ref.get("idref"), "").split("#")[0])))
+            raw = get(n)
+            if not raw.strip():
+                continue
+            page = html.document_fromstring(raw, parser=html.HTMLParser(encoding="utf-8", no_network=True))
+            for e in list(page.iter("script", "style", "head")):
+                e.drop_tree()
+            head = next((" ".join(e.text_content().split()) for e in page.iter("h1", "h2", "h3") if e.text_content().strip()), "")
+            for e in page.iter("p", "div", "li", "tr", "br", "h1", "h2", "h3", "h4", "h5", "blockquote", "td"):
+                e.tail = ("\n" if e.tag != "td" else " ") + (e.tail or "")
+            t = "\n".join(x for x in (" ".join(line.split()) for line in page.text_content().split("\n")) if x)
+            if t:
+                out.append((head[:120], t))
+                total += len(t)
+            if total > LIMIT:
+                break
+    return out
+
+
+def _pdf_pages(path):
+    from pypdf import PdfReader
+    r = PdfReader(path)
+    if r.is_encrypted and not r.decrypt(""):
+        raise Locked
+    out, n = [], 0
+    for i, page in enumerate(r.pages, 1):
+        try:
+            t = _tidy(page.extract_text() or "")
+        except Exception:  # one broken page must not lose the book
+            continue
+        if t:
+            out.append((f"page {i}", t))
+            n += len(t)
+        if n > LIMIT:
+            break
+    return out
+
+
+def parts(path, kind):
+    """[(place, text)] for a book or document."""
+    if kind == "pdf":
+        return _pdf_pages(path)
+    if kind == "epub":
+        return _epub(path)
+    if kind in ("txt", "md"):
+        with open(path, "rb") as f:
+            return [("", _decode(f.read(LIMIT * 2)))]
+    return [("", text(path))]
+
+
 def text(path):
     kind = path.rsplit(".", 1)[-1].lower()
+    if kind == "epub":
+        return "\n\n".join(t for _, t in _epub(path))
     if kind == "pdf":
         return _pdf(path)
     if kind == "docx":
@@ -70,8 +169,6 @@ def table(path):
             t = f.read(5_000_000)
         mark = max(",;\t", key=t.split("\n")[0].count)
         return [[r for r in csv.reader(io.StringIO(t), delimiter=mark)][:5000]]
-    import re
-
     from lxml import etree
 
     def parse(z, n):
@@ -119,11 +216,23 @@ if __name__ == "__main__":
     try:
         import resource
         resource.setrlimit(resource.RLIMIT_AS, (900_000_000, 900_000_000))
-        resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
+        resource.setrlimit(resource.RLIMIT_CPU, (1200, 1200) if "--parts" in sys.argv else (60, 60))
     except ImportError:
         pass  # only exists on Linux
+    if "--parts" in sys.argv:
+        LIMIT = 10_000_000  # whole books
+        try:
+            import os
+            os.nice(15)  # reading a pile of books must not slow the computer
+        except (ImportError, AttributeError, OSError):
+            pass
+        try:
+            found = parts(sys.argv[1], sys.argv[sys.argv.index("--parts") + 1])
+        except Locked:
+            sys.exit(3)
+        sys.stdout.buffer.write(json.dumps(found).encode("ascii"))
+        sys.exit()
     if "--table" in sys.argv:
-        import json
         sys.stdout.buffer.write(json.dumps(table(sys.argv[1])).encode())
         sys.exit()
     sys.stdout.buffer.write(text(sys.argv[1])[:LIMIT].encode("utf-8", "replace"))

@@ -8,9 +8,9 @@ const el = (tag, text, cls) => {
 };
 const HINTS = {
   auto: "Ask anything", chat: "Chat with the model (offline)", news: "Special topic, or leave empty",
-  weather: "Place, or leave empty", wikipedia: "Ask offline Wikipedia", web: "Search the web", research: "What should I research?", space: "Ask about your own files",
+  weather: "Place, or leave empty", wikipedia: "Ask offline Wikipedia and your documents", web: "Search the web", research: "What should I research?", space: "Ask about your own files",
 };
-const NAMES = { auto: "Auto", chat: "Chat", news: "News", weather: "Weather", wikipedia: "Wikipedia", web: "Web search", research: "Research", space: "My Space" };
+const NAMES = { auto: "Auto", chat: "Chat", news: "News", weather: "Weather", wikipedia: "Library", web: "Web search", research: "Research", space: "My Space" };
 const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
 let mode = "auto";
 let history = [];
@@ -336,12 +336,13 @@ function showAnswer(box, r) {
     if (r.tool) box.append(el("div", NAMES[r.tool], "steps"));
     render(box, r.text);
     if (r.articles) {
-      box.append(el("strong", "Articles"));
+      box.append(el("strong", "Sources"));
       const ol = el("ol");
       for (const a of r.articles) {
         const li = el("li"), b = el("button", a.title);
         b.type = "button"; b.onclick = () => openArticle(a); li.append(b);
         if (a.label) li.append(el("span", a.label, "from"));
+        if (a.quote) { const d = el("details", undefined, "quote"); d.append(el("summary", "Text used"), el("p", a.quote)); li.append(d); }
         ol.append(li);
       }
       box.append(ol);
@@ -448,6 +449,46 @@ $("to-side").onclick = () => setSide($("side").hidden);
 $("text").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !$("send").disabled) { e.preventDefault(); $("ask").requestSubmit(); }
 });
+
+// the user's own documents
+const DOC_STATES = { waiting: "Reading it now", ready: "Ready", empty: "No text found. It may be a scan", locked: "Protected, cannot be read", failed: "Could not be read" };
+let docsTimer = null;
+function showDocs(list) {
+  $("docs").textContent = "";
+  for (const x of list) {
+    const li = el("li", `${x.name}, ${size(x.size)}. ${DOC_STATES[x.state] || x.state}.`), b = el("button", "Remove");
+    b.type = "button";
+    b.onclick = act(async () => {
+      if (!confirm(`Delete ${x.name} from the library? This cannot be undone.`)) return;
+      await api("/api/library/documents/remove", { name: x.name }); showDocs(await api("/api/library/documents"));
+    });
+    li.append(b); $("docs").append(li);
+  }
+  if (!list.length) $("docs").append(el("li", "Nothing yet"));
+  clearTimeout(docsTimer);
+  if (list.some((x) => x.state === "waiting") && !$("options").hidden) docsTimer = setTimeout(async () => { try { showDocs(await api("/api/library/documents")); } catch { /* next visit */ } }, 3000);
+}
+function send(file, progress) {
+  return new Promise((ok, bad) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", "/api/library/upload?" + new URLSearchParams({ name: file.name }));
+    x.setRequestHeader("Content-Type", "application/octet-stream");
+    x.upload.onprogress = (e) => progress(e.total ? Math.floor(100 * e.loaded / e.total) : 0);
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch { /* no text */ } if (x.status === 200) ok(); else bad(new Error(typeof d.detail === "string" ? d.detail : "The file was not accepted.")); };
+    x.onerror = () => bad(new Error("The upload stopped. Try again."));
+    x.send(file);
+  });
+}
+$("docs-add").onchange = async () => {
+  const list = [...$("docs-add").files], bad = [];
+  $("docs-add").disabled = true;
+  for (const [i, f] of list.entries()) {
+    try { await send(f, (p) => { $("docs-status").textContent = `Adding ${i + 1} of ${list.length}: ${f.name} ${p}%`; }); } catch (e) { bad.push(`${f.name}: ${e.message}`); }
+  }
+  $("docs-add").value = ""; $("docs-add").disabled = false;
+  $("docs-status").textContent = `Added ${list.length - bad.length} of ${list.length}. ` + bad.join(" ");
+  if (list.some((f) => f.name.toLowerCase().endsWith(".zim"))) loadOptions(); else try { showDocs(await api("/api/library/documents")); } catch { /* next visit */ }
+};
 
 async function openArticle(a) {
   try {
@@ -745,13 +786,14 @@ const loadOptions = act(async () => {
   $("library").textContent = "";
   have = new Map(o.library.map((x) => [x.file, x]));
   for (const x of o.library) {
-    const li = el("li", `${x.label}, ${size(x.size)}`), b = el("button", "Remove");
+    const li = el("li", `${x.label}, ${size(x.size)}` + (x.docs ? `, ${x.docs} documents inside` : "")), b = el("button", "Remove");
     b.onclick = act(async () => {
       if (!confirm(`Remove ${x.label}? You can download it again later.`)) return;
       await api("/api/library/remove", { name: x.file }); note("Removed."); $("catalog").hidden = true; loadOptions();
     });
     li.append(b); $("library").append(li);
   }
+  showDocs(o.documents);
   if (!o.library.length) $("library").append(el("li", "Nothing yet"));
   if (o.library_job && o.library_job !== watching) watchLibrary(o.library_job);
 });

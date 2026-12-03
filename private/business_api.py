@@ -201,7 +201,7 @@ def _table(raw, kind):
         p = Path(d) / ("table." + kind)
         p.write_bytes(raw)
         try:
-            r = subprocess.run([sys.executable, "-m", "private.extract", str(p), "--table"], capture_output=True, timeout=90,
+            r = subprocess.run([sys.executable, "-m", "app.extract", str(p), "--table"], capture_output=True, timeout=90,
                                cwd=Path(__file__).resolve().parent.parent, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONUTF8": "1"})
             return json.loads(r.stdout) if r.returncode == 0 else []
         except (subprocess.TimeoutExpired, ValueError):

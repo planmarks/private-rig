@@ -94,7 +94,8 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | Obsidian vault | `/srv/ai-workspace/knowledge` |
 | Saved digests | `/srv/ai-workspace/digests` |
 | Saved research | `/srv/ai-workspace/research` |
-| Wikipedia | `/srv/ai-library` |
+| Offline libraries and added documents | `/srv/ai-library` |
+| Search index of the documents | `/var/lib/local-ai/library.db` |
 | My Space password, search index, earlier versions | `/var/lib/local-private` |
 | Program | `/opt/local-ai` |
 | Settings, password, search key | `/var/lib/local-ai` |
@@ -108,13 +109,19 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Markets: the symbols you add or search for go to Yahoo Finance. It is free but unofficial, so it may stop working.
 - News pictures: the computer downloads them from the news sites and keeps them for 7 days.
 - Weather: the places you choose or search for go to Open-Meteo.
-- Chat and Wikipedia questions stay on the computer.
+- Chat and Library questions stay on the computer.
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Chosen models are downloaded from Ollama or Hugging Face.
 
 ## Add your own library files
 
-Copy any `.zim` file to `/srv/ai-library`. It appears in Options by itself. Use only files from sources you trust.
+In Options, **Your documents**, add `.pdf`, `.epub`, `.docx`, `.odt`, `.txt`, `.md` or `.zim` files. Or copy them yourself:
+documents to `/srv/ai-library/documents`, `.zim` files to `/srv/ai-library`. They are found within a minute.
+
+- Ask with the **Library** tool, or let Auto choose it. Answers name the page or chapter. *Summarise (name)* reads a whole document.
+- PDF and e-book files packed inside a `.zim` file are read too, up to 3,000 per file.
+- Scans without text, and files with a password or copy protection, cannot be read.
+- The chat program can read these files, and it goes online. Put private papers in My Space instead.
 
 ## Problems
 
