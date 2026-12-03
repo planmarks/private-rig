@@ -3,7 +3,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import auth, config, jobs, library, llm, main, netguard, news, research, router, text, web, wiki
+from app import auth, config, jobs, library, llm, main, netguard, news, places, research, router, search, text, web, wiki
 
 PAGE = "Bees make honey from nectar. " + "They live in hives and work together all summer long. " * 12
 
@@ -93,22 +93,139 @@ def test_models_page(client):
     assert client.post("/api/models/remove", json={"name": "big:8b"}).status_code == 200
 
 
-def test_missing_key_is_explained(client):
-    assert client.post("/api/options/engine", json={"engine": "nope"}).status_code == 400
-    assert client.post("/api/options/engine", json={"engine": "brave"}).status_code == 200
+def test_missing_service_is_explained(client):
+    post = lambda **k: client.post("/api/search/service", json=k)
+    assert post(id="nope", enabled=True).status_code == 400
+    assert post(id="duckduckgo", enabled=False).status_code == 200
+    assert post(id="brave", enabled=True).status_code == 200  # on, but has no key
     j = wait(client, client.post("/api/ask", json={"text": "bees", "mode": "research"}).json()["job"])
-    assert j["status"] == "failed" and "Brave" in j["error"]
-    client.post("/api/options/engine", json={"engine": "duckduckgo"})
+    assert j["status"] == "failed" and "Options" in j["error"]
+    post(id="duckduckgo", enabled=True)
+    post(id="brave", enabled=False)
+
+
+def test_keys_are_never_shown(client):
+    assert client.post("/api/search/service", json={"id": "tavily", "enabled": True, "limit": 5, "key": "tvly-SECRET1"}).status_code == 200
+    r = client.get("/api/options")
+    assert "SECRET1" not in r.text and next(x for x in r.json()["search"] if x["id"] == "tavily")["has_key"]
+    client.post("/api/search/service", json={"id": "tavily", "enabled": True, "limit": 5})
+    assert config.load()["search"]["keys"]["tavily"] == "tvly-SECRET1"  # no key given: the old one stays
+    assert client.post("/api/search/service", json={"id": "tavily", "enabled": True, "key": "a b\r\nX: y"}).status_code == 400
+    assert client.post("/api/search/setup", json={"mode": "switch", "order": ["brave"]}).status_code == 400
+    order = list(reversed(config.SERVICES))
+    assert client.post("/api/search/setup", json={"mode": "together", "order": order}).status_code == 200
+    assert config.load()["search"]["order"] == order
+    client.post("/api/search/setup", json={"mode": "switch", "order": list(config.SERVICES)})
+    client.post("/api/search/service", json={"id": "tavily", "enabled": False, "key": ""})
+    assert not config.load()["search"]["keys"]["tavily"]
+
+
+def test_old_settings_still_work():
+    f = config.STATE / "settings.json"
+    old = f.read_text()
+    f.write_text('{"brave_key": "k1", "engine": "brave", "models": {}}')
+    s = config.load()["search"]
+    assert s["keys"]["brave"] == "k1" and s["enabled"]["brave"] and s["order"][0] == "brave" and len(s["order"]) == 6
+    f.write_text(old)
+
+
+@pytest.fixture
+def services(monkeypatch):
+    """Two fake services. Each test sets what they answer."""
+    ans = {}
+
+    def make(i):
+        def fn(q, n, recent, key):
+            if isinstance(ans[i], Exception):
+                raise ans[i]
+            return ans[i]
+        return fn
+    monkeypatch.setattr(search, "CALLS", {i: make(i) for i in config.SERVICES})
+    monkeypatch.setattr(search.time, "sleep", lambda s: None)
+    search._pause.clear()
+    (config.STATE / "usage.json").unlink(missing_ok=True)
+    before = config.load()["search"]
+    config.update(lambda s: s["search"].update(
+        mode="switch", order=["brave", "duckduckgo", "tavily", "exa", "langsearch", "serper"],
+        keys={"brave": "k"}, enabled={i: i in ("brave", "duckduckgo") for i in config.SERVICES},
+        limits={i: 0 for i in config.SERVICES}))
+    yield ans
+    config.update(lambda s: s.update(search=before))
+    search._pause.clear()
+
+
+A, B = ("https://a.example/", "A", "a"), ("https://b.example/", "B", "b")
+
+
+def test_switches_when_a_limit_is_hit(services):
+    services.update(brave=netguard.FetchError("x", 429), duckduckgo=[A])
+    r = search.search("x")
+    assert r[0]["by"] == ["DuckDuckGo"] and search.paused("brave")
+    services["brave"] = AssertionError("a paused service must not be used")
+    assert search.search("x")[0]["by"] == ["DuckDuckGo"]
+    services["duckduckgo"] = netguard.FetchError("x", 429)
+    with pytest.raises(netguard.FetchError, match="Brave.*DuckDuckGo"):
+        search.search("x")
+
+
+def test_bad_key_and_broken_answer(services):
+    services.update(brave=netguard.FetchError("x", 401), duckduckgo=[A])
+    assert search.search("x") and "key" in search.paused("brave")
+    search._pause.clear()
+    services["brave"] = ValueError("not json")
+    assert search.search("x")[0]["url"] == "https://a.example/"
+
+
+def test_own_monthly_limit(services):
+    config.update(lambda s: s["search"]["limits"].update(brave=2))
+    services.update(brave=[A], duckduckgo=[B])
+    assert [search.search("x")[0]["title"] for _ in range(3)] == ["A", "A", "B"]
+    assert search.usage() == {"brave": 2, "duckduckgo": 1}
+
+
+def test_empty_answer_tries_the_next(services):
+    services.update(brave=[], duckduckgo=[B])
+    assert search.search("x")[0]["title"] == "B"
+    services["duckduckgo"] = []
+    assert search.search("x") == []
+
+
+def test_together(services):
+    config.update(lambda s: s["search"].update(mode="together"))
+    services.update(brave=[A, ("https://www.b.example", "B", "")], duckduckgo=[B, ("javascript:x", "bad", "")])
+    r = search.search("x")
+    assert r[0]["url"].rstrip("/").endswith("b.example") and len(r) == 2 and r[0]["by"] == ["Brave", "DuckDuckGo"]
+    services["brave"] = netguard.FetchError("x", 500)
+    assert search.search("x")[0]["title"] == "B"
+
+
+def test_service_requests(monkeypatch):
+    sent = []
+    answers = {
+        "api.search.brave.com": {"web": {"results": [{"url": "https://a.example/", "title": "t", "description": "d"}]}},
+        "api.tavily.com": {"results": [{"url": "https://a.example/", "title": "t", "content": "d"}]},
+        "api.exa.ai": {"results": [{"url": "https://a.example/", "title": "t", "text": None}]},
+        "api.langsearch.com": {"data": {"webPages": {"value": [{"url": "https://a.example/", "name": "t", "snippet": "d"}]}}},
+        "google.serper.dev": {"organic": [{"link": "https://a.example/", "title": "t", "snippet": "d"}]}}
+
+    def fake(url, headers=None, body=None, **k):
+        sent.append((url, headers, body))
+        return __import__("json").dumps(answers[url.split("/")[2]]).encode(), url
+    monkeypatch.setattr(search, "fetch", fake)
+    for i in ("brave", "tavily", "exa", "langsearch", "serper"):
+        assert search.CALLS[i]("q", 3, True, "KEY1")[0][:2] == ("https://a.example/", "t")
+    assert all("KEY1" not in u and "KEY1" in str(h) for u, h, _ in sent)  # keys go in headers, never in addresses
 
 
 def test_interests_saved(client):
-    r = client.post("/api/options/interests", json={"location": "Tartu", "max_items": 3, "show_bias": False,
+    r = client.post("/api/options/interests", json={"places": [{"name": "Tartu", "kind": "city"}, {"name": "Latvia", "kind": "country", "code": "LV"}], "focus": "only", "max_items": 3, "show_bias": False,
                                                     "topics": [{"name": "õun", "keywords": ["a", " "], "extract": ["Price"]}],
                                                     "source_notes": {"www.A.example": "note"},
                                                     "feeds": ["https://a.example/rss", "file:///etc/passwd"]})
     assert r.json()["feeds"] == ["https://a.example/rss"] and r.json()["topics"][0]["keywords"] == ["a"]
     assert r.json()["source_notes"] == {"a.example": "note"} and r.json()["topics"][0]["search"] is False
-    assert config.load_interests()["location"] == "Tartu"
+    c = config.load_interests()
+    assert [p["name"] for p in c["places"]] == ["Tartu", "Latvia"] and c["focus"] == "only"
     (config.WORKSPACE / "digests/interests.yaml").unlink()
 
 
@@ -189,7 +306,104 @@ def test_news(monkeypatch):
 def test_old_topics_still_work():
     c = config.clean_interests({"topics": ["space", {"name": "x"}], "feeds": None})
     assert c["topics"][0]["name"] == "space" and c["topics"][0]["keywords"] == ["space"] and not c["topics"][0]["search"]
-    assert config.load_interests()["topics"][0]["keywords"]
+    f = config.WORKSPACE / "digests/interests.yaml"
+    f.write_text("location: Narva\ntopics: [space]\n")
+    c = config.load_interests()
+    f.unlink()
+    assert c["places"][0]["name"] == "Narva" and c["places"][0]["weather"] and c["places"][0]["news"]
+
+
+def item(title, url="https://w.example/", src=None):
+    return {"title": title, "text": "Some text here. " * 6, "url": url, "source": src or title, "age": 1.0}
+
+
+@pytest.mark.parametrize("focus,expected", [("add", ["Latvia", "Russia", "Solar"]), ("only", ["Solar"])])
+def test_news_places(monkeypatch, focus, expected):
+    config.save_interests({**config.INTERESTS, "focus": focus, "max_items": 8, "show_bias": False,
+                           "topics": [{"name": "Solar", "keywords": ["solar"]}],
+                           "places": [{"name": "Latvia", "kind": "country", "code": "LV", "words": ["Latvian", "Riga"]},
+                                      {"name": "Russia", "kind": "country", "code": "RU", "words": ["Russian"]},
+                                      {"name": "Tallinn", "kind": "city", "news": False, "weather": True}]})
+    monkeypatch.setattr(news, "collect", lambda *a: ([
+        item("Solar parks grow in Brazil this winter"), item("Riga builds giant solar farm near airport"),
+        item("Latvian parliament votes about budget"), item("Russian ministry announces railway project"),
+        item("Cat wins prize at village show")], []))
+    monkeypatch.setattr(news.weather, "forecast", lambda **k: "WEATHER")
+    monkeypatch.setattr(news.web, "read", lambda u: (PAGE, u))
+
+    def ask(tool, system, user, schema=None, *a, **k):
+        if "ratings" not in schema["properties"]:
+            return {"summary": "S", "points": []}
+        out = []
+        for line in user.split("\n"):
+            n, title = line.split(". ", 1)
+            topic = 1 if "olar" in title else 2 if "Latvian" in title else 3 if "Russian" in title else 0
+            out.append({"id": int(n), "topic": topic if focus == "add" else min(topic, 1), "score": 0 if "Cat" in title else 8,
+                        "there": False})
+        return {"ratings": out}
+    monkeypatch.setattr(news, "ask", ask)
+    r = news.digest(J())["text"]
+    assert sorted(x[3:] for x in r.split("\n") if x.startswith("## ")) == expected
+    assert "Cat wins" not in r and "Riga builds" in r and ("Brazil" in r) == (focus == "add")
+    (config.WORKSPACE / "digests/interests.yaml").unlink()
+
+
+def test_every_topic_gets_a_turn():
+    groups = [{"items": [item(f"t{i}", src=f"s{i}")], "topic": 0, "score": 9, "words": set()} for i in range(10)]
+    groups.append({"items": [item("rare", src="z")], "topic": 1, "score": 5, "words": set()})
+    topics = [config.clean_topic({"name": "zzz", "keywords": ["zzz"]}), config.clean_topic({"name": "rare", "keywords": ["rare"]})]
+    import unittest.mock as m
+    with m.patch.object(news, "ask", lambda *a, **k: {"ratings": [
+            {"id": i, "topic": 2 if i == 0 else 1, "score": 5 if i == 0 else 9} for i in range(11)]}):
+        best = news._choose(J(), groups, topics, 4)
+    assert len(best) == 4 and any(g["topic"] == 1 for g in best)
+
+
+def test_place_search(monkeypatch):
+    data = {"results": [{"name": "Latvia", "country": "Latvia", "country_code": "LV", "feature_code": "PCLI", "latitude": 57, "longitude": 25},
+                        {"name": "X Airport", "feature_code": "AIRP", "latitude": 1, "longitude": 1},
+                        {"name": "Riga", "country": "Latvia", "country_code": "LV", "feature_code": "PPLC", "admin1": "Riga", "latitude": 57, "longitude": 24}]}
+    monkeypatch.setattr(places, "fetch", lambda u: (__import__("json").dumps(data).encode(), u))
+    r = places.find("Latvia")
+    assert [x["kind"] for x in r] == ["country", "city"] and "Latvian" in r[0]["words"] and r[0]["feeds"] and not r[0]["weather"]
+
+
+def test_several_weather_places(monkeypatch):
+    config.save_interests({**config.INTERESTS, "places": [{"name": n, "lat": 1.0, "lon": 2.0, "weather": True} for n in ("Aa", "Bb")]})
+    W = __import__("app.weather", fromlist=["x"])
+
+    def one(p, days):
+        if p["name"] == "Bb":
+            raise netguard.FetchError("down")
+        return "FORECAST " + p["name"]
+    monkeypatch.setattr(W, "_one", one)
+    r = W.forecast()
+    assert "FORECAST Aa" in r and "Bb is not available" in r
+    (config.WORKSPACE / "digests/interests.yaml").unlink()
+
+
+FULL = b"""<library><book id="1" size="100" articleCount="5" title="Solar Guide" description="Sun power" language="eng" date="2026-01-01"
+ tags="preppers;_ftindex:yes;_videos:no" url="https://lb.download.kiwix.org/zim/zimit/solar.guide_en_all_2026-01.zim.meta4" flavour="maxi"/>
+<book size="9" title="Talks" language="eng,fra" tags="_ftindex:no;_videos:yes" url="https://x/zim/ted/talks_2026-01.zim.meta4"/>
+<book size="9" title="French" language="fra" tags="" url="https://x/zim/other/fr_2026-01.zim.meta4"/>
+<book size="9" title="Evil" language="eng" tags="" url="https://x/zim/../../etc/passwd.meta4"/></library>"""
+
+
+def test_full_library(client, monkeypatch):
+    books = library.parse_full(FULL)
+    assert [b["title"] for b in books] == ["Solar Guide", "Talks"] and books[0]["size"] == 102400
+    monkeypatch.setattr(library, "full", lambda: books)
+    assert client.get("/api/library/browse?q=sun%20preppers").json()["books"][0]["title"] == "Solar Guide"
+    assert client.get("/api/library/browse?q=talks").json()["total"] == 0
+    assert client.get("/api/library/browse?searchable=false").json()["total"] == 2
+    assert client.get("/api/library/browse?q=zebra").json()["total"] == 0
+
+
+def test_own_file_is_listed(client, zim):
+    (config.LIBRARY / "broken.zim").write_bytes(b"junk")
+    labels = {b["file"]: b["label"] for b in library.installed()}
+    assert "cannot be opened" in labels["broken.zim"] and "test.zim" in labels["test.zim"]
+    (config.LIBRARY / "broken.zim").unlink()
 
 
 def test_source_note():
@@ -205,11 +419,15 @@ DUCK = b"""<div class="result results_links result--ad"><a class="result__a" hre
 
 
 def test_duckduckgo(monkeypatch):
-    assert web.parse_duck(DUCK) == [{"url": "https://a.example/x?y=1", "title": "Water filter", "text": "How to filter water"}]
-    monkeypatch.setattr(web, "_wait", lambda g: None)
-    monkeypatch.setattr(web, "fetch", lambda u, **k: (b"<form id='anomaly-modal'>", u))
+    monkeypatch.setattr(search.time, "sleep", lambda s: None)
+    page = {"v": DUCK}
+    monkeypatch.setattr(search, "fetch", lambda u, **k: (page["v"], u))
+    assert search.search("x") == [{"url": "https://a.example/x?y=1", "title": "Water filter", "text": "How to filter water",
+                                   "by": ["DuckDuckGo"]}]
+    page["v"] = b"<form id='anomaly-modal'>"
     with pytest.raises(netguard.FetchError, match="limiting"):
-        web.search("x")
+        search.search("x")
+    search._pause.clear()
 
 
 @pytest.mark.parametrize("q,yes", [

@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import auth, config, jobs, library, llm, router, wiki
+from . import auth, config, jobs, library, llm, places, router, search, wiki
 from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -128,7 +128,7 @@ def options():
     except llm.LLMError as e:
         models, error = [], str(e)
     return {"models": models, "error": error, "tools": config.TOOLS, "chosen": s["models"], "context": s["context"],
-            "has_key": bool(s["brave_key"]), "engine": s["engine"], "engines": config.ENGINES, "interests": config.load_interests(),
+            "search": search.status(), "search_mode": s["search"]["mode"], "interests": config.load_interests(),
             "library": library.installed(),
             "library_job": jobs.active("library"), "free": shutil.disk_usage(config.STATE).free}
 
@@ -207,26 +207,74 @@ def library_remove(b: Name):
     return {"ok": True}
 
 
-class Key(BaseModel):
-    key: str = Field(max_length=200, pattern=r"^[A-Za-z0-9_-]*$")
+@app.get("/api/library/browse")
+def library_browse(q: str = "", group: str = "", searchable: bool = True, offset: int = 0):
+    try:
+        return library.browse(q[:100], group[:80], searchable, max(0, offset))
+    except FetchError as e:
+        raise HTTPException(503, str(e))
 
 
-class Engine(BaseModel):
-    engine: str
+class Service(BaseModel):
+    id: str
+    enabled: bool
+    limit: int = Field(0, ge=0, le=1_000_000)
+    key: str | None = Field(None, max_length=200)  # None keeps the saved key, "" removes it
 
 
-@app.post("/api/options/engine")
-def engine(b: Engine):
-    if b.engine not in config.ENGINES:
+@app.post("/api/search/service")
+def search_service(b: Service):
+    if b.id not in config.SERVICES:
         raise HTTPException(400, "Unknown search service")
-    config.update(lambda s: s.update(engine=b.engine))
+    if b.key is not None and not search.KEY.fullmatch(b.key):
+        raise HTTPException(400, "That key has characters that do not belong in a key. Copy it again.")
+
+    def change(s):
+        s["search"]["enabled"][b.id] = b.enabled
+        s["search"]["limits"][b.id] = b.limit
+        if b.key is not None:
+            s["search"]["keys"][b.id] = b.key
+    config.update(change)
+    search.unpause(b.id)
     return {"ok": True}
 
 
-@app.post("/api/options/key")
-def key(b: Key):
-    config.update(lambda s: s.update(brave_key=b.key))
+class Setup(BaseModel):
+    mode: str = Field(pattern="^(switch|together)$")
+    order: list[str] = Field(max_length=20)
+
+
+@app.post("/api/search/setup")
+def search_setup(b: Setup):
+    if sorted(b.order) != sorted(config.SERVICES):
+        raise HTTPException(400, "The order is not complete. Reload the page.")
+    config.update(lambda s: s["search"].update(mode=b.mode, order=b.order))
     return {"ok": True}
+
+
+class Id(BaseModel):
+    id: str
+
+
+@app.post("/api/search/test")
+def search_test(b: Id):
+    if b.id not in config.SERVICES:
+        raise HTTPException(400, "Unknown search service")
+    if config.SERVICES[b.id]["needs_key"] and not config.load()["search"]["keys"].get(b.id):
+        raise HTTPException(400, "Save a key first.")
+    search.unpause(b.id)
+    try:
+        return {"found": len(search.call(b.id, "weather forecast", 3))}
+    except FetchError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.get("/api/places")
+def find_places(q: str):
+    try:
+        return places.find(q) if q.strip() else []
+    except FetchError as e:
+        raise HTTPException(503, str(e))
 
 
 class Topic(BaseModel):
@@ -238,8 +286,22 @@ class Topic(BaseModel):
     search: bool = False
 
 
+class Place(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    country: str = Field("", max_length=80)
+    code: str = Field("", max_length=2)
+    kind: str = Field("city", pattern="^(city|region|country)$")
+    lat: float | None = Field(None, ge=-90, le=90)
+    lon: float | None = Field(None, ge=-180, le=180)
+    words: list[str] = Field([], max_length=10)
+    news: bool = True
+    weather: bool = False
+    search: bool = False
+
+
 class Interests(BaseModel):
-    location: str = Field("", max_length=100)
+    places: list[Place] = Field([], max_length=12)
+    focus: str = Field("add", pattern="^(add|only)$")
     topics: list[Topic] = Field([], max_length=12)
     show_bias: bool = True
     source_notes: dict[str, str] = Field({}, max_length=60)

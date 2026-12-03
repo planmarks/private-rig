@@ -24,22 +24,48 @@ def _n(v, unit=""):
     return "?" if v is None else f"{round(v)}{unit}"
 
 
+def chosen():
+    return [p for p in config.load_interests()["places"] if p["weather"]]
+
+
 def forecast(place="", days=7):
-    place = (place or config.load_interests()["location"]).strip()
-    if not place:
-        raise FetchError("Set your location in Options first.")
-    found = _get("https://geocoding-api.open-meteo.com/v1/search", name=place, count=1).get("results")
-    if not found:
-        raise FetchError(f"I could not find a place called {place}.")
-    p = found[0]
+    """One named place, or every place chosen for weather in Options."""
+    if place.strip():
+        return _one({"name": place.strip()[:100], "lat": None, "lon": None, "country": ""}, days) + _source()
+    mine = chosen()
+    if not mine:
+        raise FetchError("Choose a place for weather in Options, or type one here.")
+    out, bad = [], []
+    for p in mine:
+        try:
+            out.append(_one(p, days))
+        except FetchError as e:
+            bad.append(f"Weather for {p['name']} is not available: {e}")
+    if not out:
+        raise FetchError(" ".join(bad))
+    return "\n\n".join(out + bad) + _source()
+
+
+def _source():
+    return "\n\nSource: [Open-Meteo](https://open-meteo.com/)"
+
+
+def _one(p, days):
+    if p["lat"] is None:
+        found = _get("https://geocoding-api.open-meteo.com/v1/search", name=p["name"], count=1).get("results")
+        if not found:
+            raise FetchError(f"I could not find a place called {p['name']}.")
+        p = {"name": found[0]["name"], "country": found[0].get("country", ""),
+             "lat": found[0]["latitude"], "lon": found[0]["longitude"]}
     d = _get(
-        "https://api.open-meteo.com/v1/forecast", latitude=p["latitude"], longitude=p["longitude"],
+        "https://api.open-meteo.com/v1/forecast", latitude=p["lat"], longitude=p["lon"],
         current="temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
         daily="weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max",
         wind_speed_unit="ms", timezone="auto", forecast_days=days)
     c, day = d["current"], d["daily"]
+    title = ", ".join(x for x in (p["name"], p["country"]) if x)
     out = [
-        f"## Weather in {p['name']}, {p.get('country', '')}", "",
+        f"## Weather in {title}", "",
         f"**Now:** {CODES.get(c['weather_code'], '?')}, {_n(c['temperature_2m'], ' °C')} "
         f"(feels like {_n(c['apparent_temperature'], ' °C')}), wind {_n(c['wind_speed_10m'], ' m/s')}", "",
         "| Day | Weather | Low to high | Rain or snow chance | Wind |", "|---|---|---|---|---|"]
@@ -48,4 +74,4 @@ def forecast(place="", days=7):
             f"| {date.fromisoformat(t).strftime('%a %d %b')} | {CODES.get(day['weather_code'][i], '?')} "
             f"| {_n(day['temperature_2m_min'][i])} to {_n(day['temperature_2m_max'][i], ' °C')} "
             f"| {_n(day['precipitation_probability_max'][i], '%')} | {_n(day['wind_speed_10m_max'][i], ' m/s')} |")
-    return "\n".join(out + ["", "Source: [Open-Meteo](https://open-meteo.com/)"])
+    return "\n".join(out)

@@ -1,10 +1,12 @@
 """Lists, downloads and removes offline libraries from Kiwix."""
 import hashlib
+import io
 import os
 import re
 import shutil
 import threading
 import time
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
 from . import config
@@ -12,7 +14,7 @@ from .netguard import FetchError, download, fetch
 
 BASE = "https://download.kiwix.org/zim/"
 WIKI = re.compile(r"wikipedia_en_([a-z0-9-]+)(?:_(maxi|nopic|mini|full))?_(\d{4}-\d{2}[a-z]?)\.zim")
-ANY = re.compile(r"([a-z0-9._-]+?)_(\d{4}-\d{2}[a-z]?)\.zim")
+ANY = re.compile(r"([A-Za-z0-9._-]+?)_(\d{4}-\d{2}[a-z]?)\.zim")
 ROW = re.compile(r'href="([a-z0-9._-]+\.zim)">.*?</a>\s+\S+ \S+\s+([\d.]+)([KMG]?)')
 UNITS = {"": 1, "K": 2**10, "M": 2**20, "G": 2**30}
 LABELS = {
@@ -132,13 +134,85 @@ def catalog():
         return _cache["list"]
 
 
+LIST = "https://download.kiwix.org/library/library_zim.xml"  # the list Kiwix makes for apps
+WHERE = re.compile(r"/zim/([a-z0-9_-]+)/([A-Za-z0-9._-]{1,180}\.zim)\.meta4$")
+FOLDERS = {
+    "other": "Wikis and other", "zimit": "Websites", "stack_exchange": "Questions and answers (Stack Exchange)",
+    "wikipedia": "Wikipedia", "libretexts": "Textbooks (LibreTexts)", "devdocs": "Programming manuals", "ted": "TED talks",
+    "maps": "Maps", "books": "Books", "gutenberg": "Books (Gutenberg)", "videos": "Videos", "freecodecamp": "freeCodeCamp",
+    "phet": "Science simulations", "mooc": "Online courses", "ifixit": "iFixit",
+}
+_full = {"time": 0.0, "list": []}
+_full_lock = threading.Lock()
+
+
+def parse_full(raw):
+    out = []
+    for _, x in ET.iterparse(io.BytesIO(raw)):
+        if x.tag != "book":
+            continue
+        a = dict(x.attrib)
+        x.clear()
+        m = WHERE.search(a.get("url", ""))
+        if not m or "eng" not in a.get("language", "").split(",") or not a.get("size", "").isdigit():
+            continue
+        tags = a.get("tags", "").split(";")
+        out.append({
+            "file": m[2], "folder": m[1], "group": FOLDERS.get(m[1], m[1].replace("_", " ").capitalize()),
+            "title": a.get("title", m[2])[:150], "about": a.get("description", "")[:300], "size": int(a["size"]) * 1024,
+            "articles": int(a["articleCount"]) if a.get("articleCount", "").isdigit() else 0, "date": a.get("date", "")[:10],
+            "search": "_ftindex:yes" in tags, "video": "_videos:yes" in tags, "flavour": a.get("flavour", "")[:20],
+            "tags": " ".join(t for t in tags if not t.startswith("_"))[:200]})
+    return sorted(out, key=lambda b: (b["title"].lower(), b["size"]))
+
+
+def full():
+    with _full_lock:
+        if time.monotonic() - _full["time"] > 24 * 3600 or not _full["list"]:
+            try:
+                got = parse_full(fetch(LIST, max_bytes=60_000_000, seconds=180)[0])
+            except ET.ParseError:
+                got = []
+            if not got:
+                raise FetchError("The Kiwix list could not be read. Try again later.")
+            _full.update(time=time.monotonic(), list=got)
+        return _full["list"]
+
+
+def browse(q="", group="", searchable=True, offset=0):
+    everything = full()
+    words = q.lower().split()[:8]
+    hits = [b for b in everything if (not group or b["group"] == group)
+            and all(w in f"{b['title']} {b['about']} {b['tags']} {b['file']}".lower() for w in words)]
+    match = len(hits)
+    hits = [b for b in hits if b["search"] or not searchable]
+    here = {p.name for p in config.LIBRARY.glob("*.zim")}
+    return {"total": len(hits), "hidden": match - len(hits), "groups": sorted({b["group"] for b in everything}),
+            "books": [{**b, "have": b["file"] in here} for b in hits[offset:offset + 40]]}
+
+
+def _title(name):
+    """The title stored inside a file, for files the user added."""
+    if not (config.LIBRARY / name).exists():  # still downloading
+        return next((b["title"] for b in _full["list"] if b["file"] == name), name)
+    from . import wiki
+    a = wiki.books().get(name)
+    if a is None:
+        return name + " (cannot be opened)"
+    try:
+        t = a.get_metadata("Title").decode("utf-8", "replace").strip()[:120]
+    except (KeyError, RuntimeError):
+        t = ""
+    return f"{t} ({name})" if t else name
+
+
 def describe(name):
     m = ANY.fullmatch(name)
     if m and m[1] in NAMES:
         return f"{NAMES[m[1]]}, {m[2]}"
     m = WIKI.fullmatch(name)
     if not m:
-        return name
+        return _title(name)
     kind = "introductions only" if m[2] == "mini" else "full text"
     return f"Wikipedia: {label(m[1])}, {kind}, {m[3]}"
 
@@ -149,7 +223,11 @@ def installed():
 
 
 def get(job, names):
-    known = {v["file"]: v for c in catalog() for v in c["versions"]}
+    known = {v["file"]: v for c in _cache["list"] for v in c["versions"]}
+    if any(n not in known for n in names):
+        known.update({v["file"]: v for c in catalog() for v in c["versions"]})
+    if any(n not in known for n in names):
+        known.update({b["file"]: b for b in full()})
     if not names or any(n not in known for n in names):
         raise FetchError("That library is not on the list any more. Reload the page.")
     todo = [n for n in dict.fromkeys(names) if not (config.LIBRARY / n).exists()]

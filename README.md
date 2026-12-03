@@ -10,7 +10,8 @@ A private page for chat, news, weather, offline Wikipedia, web search and resear
 4. Run `sudo bash install.sh` and choose a password.
 5. Open http://localhost:8080
 6. In Options, under Offline libraries, choose what to download.
-7. In Options, describe your news topics.
+7. In Options, add your places and describe your news topics.
+8. Optional: add keys for more search services.
 
 To open the page from other devices at home, run `sudo bash install.sh --lan`.
 This sends your password without encryption on the home network. Never open port 8080 to the internet.
@@ -39,12 +40,16 @@ The program cannot see `knowledge` or `invoices`, because it reads web pages.
 
 ## What goes online
 
-- Web search and research: search words go to DuckDuckGo, or to Brave if you choose it. Pages are downloaded from their sites.
-- News: feeds and chosen articles are downloaded from their sites. Topic names and keywords go to your search service only for topics where you turn that on.
-- Weather: your place name goes to Open-Meteo.
+- Web search and research: search words go to the search services you turn on in Options. Pages are downloaded from their sites.
+- News: feeds and chosen articles are downloaded from their sites. Topic and place names go to your search services only where you turn that on.
+- Weather: the places you choose or search for go to Open-Meteo.
 - Chat and Wikipedia questions stay on the laptop.
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Chosen models are downloaded from Ollama or Hugging Face.
+
+## Add your own library files
+
+Copy any `.zim` file to `/srv/ai-library`. It appears in Options by itself. Use only files from sources you trust.
 
 ## Problems
 

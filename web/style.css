@@ -39,3 +39,10 @@ dialog { max-width:760px; width:94%; max-height:88vh; background:var(--card); co
 .topic button { margin-top:12px; }
 .check { display:flex; gap:8px; align-items:baseline; } .check input { width:auto !important; }
 .from { color:var(--soft); font-size:.9rem; margin-left:8px; }
+.card { border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin:10px 0; background:var(--card); }
+.card .top { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+.card .buttons { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.card input[type=text], .card input[type=password], .card input[type=number] { width:100%; }
+.checks { display:flex; flex-wrap:wrap; gap:4px 18px; }
+.book { border-bottom:1px solid var(--line); padding:8px 0; } .book label { margin:0; font-weight:600; } .book p { margin:2px 0 0 26px; }
+select { max-width:100%; }

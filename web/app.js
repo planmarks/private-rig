@@ -252,9 +252,148 @@ function addTopic(t, open) {
   if (open) got.name.focus();
 }
 
+function tick(label, on) {
+  const l = el("label", undefined, "check"), c = el("input");
+  c.type = "checkbox"; c.checked = !!on; l.append(c, label);
+  return [l, c];
+}
+
+function addPlace(p) {
+  const box = el("div", undefined, "card"), top = el("div", undefined, "top"), checks = el("div", undefined, "checks");
+  const title = [p.name, p.kind === "country" ? "" : p.country].filter(Boolean).join(", ");
+  top.append(el("strong", `${title} (${p.kind})`));
+  const del = el("button", "Remove");
+  del.type = "button"; del.onclick = () => box.remove(); top.append(del);
+  const [nl, news] = tick("News", p.news), [wl, weather] = tick("Weather", p.weather), [sl, find] = tick("Also search the web for news here", p.search);
+  checks.append(nl, wl, sl);
+  const l = el("label", "Other words that mean this place, separated by commas"), words = el("input");
+  words.id = "field" + fieldNo++; l.htmlFor = words.id; words.value = (p.words || []).join(", ");
+  box.append(top, checks, l, words);
+  box.read = () => ({
+    name: p.name, country: p.country || "", code: p.code || "", kind: p.kind, lat: p.lat ?? null, lon: p.lon ?? null,
+    news: news.checked, weather: weather.checked, search: find.checked,
+    words: words.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 10),
+  });
+  box.same = (q) => q.name === p.name && q.kind === p.kind && (q.code || "") === (p.code || "") && q.lat === p.lat;
+  $("places").append(box);
+}
+
+const findPlace = act(async () => {
+  const q = $("place-q").value.trim(), out = $("place-found");
+  if (!q) return;
+  out.textContent = "Searching";
+  const found = await api("/api/places?" + new URLSearchParams({ q })).catch((e) => { out.textContent = ""; throw e; });
+  out.textContent = found.length ? "Choose one:" : "Nothing found. Use the English name.";
+  for (const p of found) {
+    const b = el("button", [p.name, p.kind === "country" ? "country" : [p.area, p.country].filter(Boolean).join(", ")].join(", "));
+    b.type = "button";
+    b.onclick = () => {
+      const now = [...$("places").children];
+      if (now.some((x) => x.same(p))) { out.textContent = "You already have that place."; return; }
+      if (now.length >= 12) { out.textContent = "You can have up to 12 places."; return; }
+      addPlace(p);
+      $("place-q").value = "";
+      out.textContent = `Added ${p.name}. `;
+      const fresh = p.feeds.filter((f) => !lines($("feeds").value).includes(f));
+      if (fresh.length) {
+        const fb = el("button", `Add ${fresh.length} news feed${fresh.length > 1 ? "s" : ""} for ${p.country || p.name}`);
+        fb.type = "button";
+        fb.onclick = () => {
+          $("feeds").value = [...lines($("feeds").value), ...fresh].join("\n");
+          const old = lines($("notes").value);
+          const add = Object.entries(p.notes).filter(([k]) => !old.some((x) => x.startsWith(k + ":"))).map(([k, v]) => k + ": " + v);
+          $("notes").value = [...old, ...add].join("\n");
+          out.textContent = "Feeds added. Click Save below to keep your changes.";
+        };
+        out.append(fb);
+      }
+      out.append(" Click Save below to keep your changes.");
+    };
+    out.append(" ", b);
+  }
+});
+
+function showServices(list) {
+  const box = $("services"), typed = new Map();
+  for (const c of box.children) typed.set(c.dataset.id, c.draft());  // keep unsaved typing
+  box.textContent = "";
+  const setup = async (order) => { await api("/api/search/setup", { mode: $("search-mode").value, order }); note("Saved."); loadOptions(); };
+  const ids = list.map((x) => x.id);
+  $("search-mode").onchange = act(() => setup(ids));
+  list.forEach((x, n) => {
+    const card = el("div", undefined, "card"), top = el("div", undefined, "top"), btn = el("div", undefined, "buttons");
+    card.dataset.id = x.id;
+    const [l, on] = tick(`${n + 1}. ${x.label}`, x.enabled);
+    top.append(l, el("span", x.paused ? "Paused: " + x.paused : `${x.used} searches this month`, x.paused ? "error" : "hint"));
+    const info = el("p", x.note, "hint");
+    if (x.site) { info.append(" "); inline(info, `[Get a key](${x.site})`); }
+    card.append(top, info);
+    const key = el("input"), limit = el("input");
+    key.type = "password"; key.autocomplete = "off"; key.placeholder = x.has_key ? "A key is saved" : "Paste key here"; key.setAttribute("aria-label", x.label + " key");
+    if (x.needs_key) card.append(key);
+    const ll = el("label", "Most searches per month (0 means no limit)");
+    limit.type = "number"; limit.min = 0; limit.value = x.limit; limit.id = "field" + fieldNo++; ll.htmlFor = limit.id;
+    card.append(ll, limit);
+    const old = typed.get(x.id);
+    if (old) { key.value = old.key; }
+    card.draft = () => ({ key: key.value });
+    const save = async (k) => {
+      const typedKey = k === undefined ? key.value.trim() : k;
+      if (x.needs_key && on.checked && !x.has_key && !typedKey) throw new Error(`${x.label} needs a key first.`);
+      await api("/api/search/service", { id: x.id, enabled: on.checked, limit: Number(limit.value) || 0, ...(typedKey || k === "" ? { key: typedKey } : {}) });
+      key.value = ""; note("Saved."); loadOptions();
+    };
+    const add = (text, fn, off) => { const b = el("button", text); b.type = "button"; b.disabled = !!off; b.onclick = act(fn); btn.append(b); return b; };
+    add("Save", () => save()).className = "main";
+    const t = add("Test", async () => {
+      t.disabled = true; t.textContent = "Testing";
+      try { const r = await api("/api/search/test", { id: x.id }); info.textContent = `Works: found ${r.found} results.`; }
+      catch (e) { info.textContent = e.message; }
+      t.disabled = false; t.textContent = "Test";
+    });
+    if (x.needs_key && x.has_key) add("Remove key", async () => { on.checked = false; await save(""); });
+    const move = (d) => { const o = [...ids]; [o[n], o[n + d]] = [o[n + d], o[n]]; return setup(o); };
+    add("Move up", () => move(-1), n === 0);
+    add("Move down", () => move(1), n === ids.length - 1);
+    card.append(btn); box.append(card);
+  });
+}
+
+const picked = new Map();
+let browseAt = 0, browseNo = 0;
+function browseTotal() {
+  const sum = [...picked.values()].reduce((n, b) => n + b.size, 0);
+  $("browse-total").textContent = picked.size ? `Selected: ${picked.size}, ${size(sum)}` : "";
+  $("browse-get").hidden = !picked.size;
+}
+const browse = async (more) => {
+  const no = ++browseNo;
+  if (!more) { browseAt = 0; $("browse-list").textContent = ""; }
+  $("browse-count").textContent = "Loading. The first time takes a moment.";
+  const r = await api("/api/library/browse?" + new URLSearchParams({ q: $("browse-q").value, group: $("browse-group").value, searchable: !$("browse-all").checked, offset: browseAt }))
+    .catch((e) => { $("browse-count").textContent = ""; throw e; });
+  if (no !== browseNo) return;  // a newer search has started
+  $("browse-count").textContent = `${r.total} libraries` + (r.hidden ? `. ${r.hidden} more are hidden because the AI cannot search them well. Tick the box above to see them.` : "");
+  if ($("browse-group").options.length === 1) for (const g of r.groups) $("browse-group").append(el("option", g));
+  for (const b of r.books) {
+    const row = el("div", undefined, "book"), [l, c] = tick(b.title, picked.has(b.file));
+    const facts = [b.group, size(b.size), b.articles ? b.articles.toLocaleString("en") + " pages" : "", b.date,
+      { maxi: "with pictures", nopic: "no pictures", mini: "introductions only" }[b.flavour] || "", b.search ? "" : "the AI can search titles at most", b.video ? "has videos" : "", b.have ? "already on this laptop" : ""];
+    c.disabled = b.have;
+    c.onchange = () => { if (c.checked) picked.set(b.file, b); else picked.delete(b.file); browseTotal(); };
+    row.append(l, el("p", b.about), el("p", facts.filter(Boolean).join(" · "), "hint"));
+    $("browse-list").append(row);
+  }
+  browseAt += r.books.length;
+  $("browse-more").hidden = browseAt >= r.total;
+};
+
 const lines = (t) => t.split("\n").map((x) => x.trim()).filter(Boolean);
 
+let fillForms = true;
 const loadOptions = act(async () => {
+  const fill = fillForms;
+  fillForms = false;
   const o = await api("/api/options");
   if (o.error) note(o.error);
   $("tools").textContent = "";
@@ -282,14 +421,15 @@ const loadOptions = act(async () => {
     li.append(b); $("models").append(li);
   }
   if (!o.models.length) $("models").append(el("li", "None yet"));
-  const i = o.interests;
-  $("loc").value = i.location; $("topics").textContent = ""; i.topics.forEach((t) => addTopic(t, false));
-  $("bias").checked = i.show_bias; $("notes").value = Object.entries(i.source_notes).map(([k, v]) => k + ": " + v).join("\n");
-  $("feeds").value = i.feeds.join("\n"); $("max").value = i.max_items;
-  $("engine").textContent = "";
-  for (const [k, v] of Object.entries(o.engines)) { const x = el("option", v); x.value = k; $("engine").append(x); }
-  $("engine").value = o.engine; $("brave-box").hidden = o.engine !== "brave";
-  $("key-state").textContent = o.has_key ? "A search key is saved." : "No search key yet.";
+  if (fill) {
+    const i = o.interests;
+    $("places").textContent = ""; i.places.forEach(addPlace); $("focus").value = i.focus;
+    $("topics").textContent = ""; i.topics.forEach((t) => addTopic(t, false));
+    $("bias").checked = i.show_bias; $("notes").value = Object.entries(i.source_notes).map(([k, v]) => k + ": " + v).join("\n");
+    $("feeds").value = i.feeds.join("\n"); $("max").value = i.max_items;
+  }
+  $("search-mode").value = o.search_mode;
+  showServices(o.search);
   $("library").textContent = "";
   have = new Map(o.library.map((x) => [x.file, x]));
   for (const x of o.library) {
@@ -304,12 +444,23 @@ const loadOptions = act(async () => {
   if (o.library_job && o.library_job !== watching) watchLibrary(o.library_job);
 });
 
+$("place-find").onclick = findPlace;
+$("place-q").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); findPlace(); } });
+$("browse").addEventListener("submit", act(() => browse(false)));
+$("browse-group").onchange = act(() => browse(false));
+$("browse-all").onchange = act(() => browse(false));
+$("browse-more").onclick = act(() => browse(true));
+$("browse-get").onclick = act(async () => {
+  const { job } = await api("/api/library/get", { files: [...picked.keys()] });
+  picked.clear(); browseTotal(); $("browse-list").textContent = ""; $("browse-more").hidden = true; $("browse-count").textContent = "";
+  $("library-status").scrollIntoView({ block: "center" });
+  watchLibrary(job);
+});
 $("catalog-load").onclick = act(async () => showCatalog(await api("/api/library/catalog")));
 $("topic-add").onclick = () => {
   if ($("topics").children.length >= 12) { note("You can have up to 12 topics."); window.scrollTo(0, 0); return; }
   addTopic({}, true);
 };
-$("engine").onchange = act(async () => { await api("/api/options/engine", { engine: $("engine").value }); note("Saved."); loadOptions(); });
 $("pull").addEventListener("submit", act(async () => {
   const { job } = await api("/api/models/pull", { name: $("pull-name").value.trim() });
   try {
@@ -319,23 +470,18 @@ $("pull").addEventListener("submit", act(async () => {
   } catch (e) { $("pull-status").textContent = e.message; }
 }));
 $("interests").addEventListener("submit", act(async () => {
-  await api("/api/options/interests", { location: $("loc").value, topics: [...$("topics").children].map((x) => x.read()).filter((t) => t.name), show_bias: $("bias").checked,
+  await api("/api/options/interests", { places: [...$("places").children].map((x) => x.read()), focus: $("focus").value, topics: [...$("topics").children].map((x) => x.read()).filter((t) => t.name), show_bias: $("bias").checked,
     source_notes: Object.fromEntries(lines($("notes").value).map((x) => x.match(/^([^:\s]+)\s*:\s*(.+)$/)).filter(Boolean).map((m) => [m[1], m[2]])),
     feeds: lines($("feeds").value), max_items: Number($("max").value) });
   note("Saved."); window.scrollTo(0, 0);
 }));
-$("key-form").addEventListener("submit", act(async () => {
-  await api("/api/options/key", { key: $("key").value.trim() });
-  $("key").value = ""; note("Saved."); loadOptions();
-}));
-
 $("login-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try { await api("/api/login", { password: $("pw").value }); $("pw").value = ""; $("login-error").textContent = ""; show("chat"); }
   catch (e) { $("login-error").textContent = e.message; }
 });
 $("to-chat").onclick = () => show("chat");
-$("to-options").onclick = () => { note(""); show("options"); };
+$("to-options").onclick = () => { note(""); fillForms = true; show("options"); };
 $("logout").onclick = act(async () => { await api("/api/logout", {}); history = []; $("messages").textContent = ""; show("login"); });
 
 api("/api/options").then(() => show("chat")).catch(() => show("login"));

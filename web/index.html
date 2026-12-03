@@ -64,7 +64,19 @@
 
     <h2>News and weather</h2>
     <form id="interests">
-      <label for="loc">Location</label><input id="loc">
+      <h3>Places</h3>
+      <p class="hint">Add cities and countries. Choose which ones to use for news and for weather.</p>
+      <div id="places"></div>
+      <div class="row">
+        <input id="place-q" placeholder="City or country, such as Latvia" aria-label="Find a place">
+        <button id="place-find" type="button">Find</button>
+      </div>
+      <div id="place-found" role="status"></div>
+      <label for="focus">How should places affect news?</label>
+      <select id="focus">
+        <option value="add">Show news about my places, plus my topics from anywhere</option>
+        <option value="only">Show my topics only when the story is about my places</option>
+      </select>
       <h3>Your news topics</h3>
       <p class="hint">Each topic has its own keywords, angle and facts to pull out.</p>
       <div id="topics"></div>
@@ -80,27 +92,39 @@
     </form>
 
     <h2>Web search</h2>
-    <label for="engine">Search service</label>
-    <select id="engine"></select>
-    <div id="brave-box">
-    <p id="key-state"></p>
-    <form id="key-form" class="row">
-      <input id="key" type="password" autocomplete="off" placeholder="Brave Search key" aria-label="Brave Search key">
-      <button class="main">Save key</button>
-    </form>
-    <p class="hint">The key stays on this laptop. Save an empty box to remove it.</p>
-    </div>
+    <label for="search-mode">How to search</label>
+    <select id="search-mode">
+      <option value="switch">Use one service; switch to the next if it fails or reaches its limit</option>
+      <option value="together">Use all services together and mix the results</option>
+    </select>
+    <p class="hint">The top service is used first. Keys stay on this laptop.</p>
+    <div id="services"></div>
 
     <h2>Offline libraries</h2>
-    <h3>Downloaded</h3>
+    <h3>On this laptop</h3>
     <ul id="library"></ul>
-    <h3>Add libraries</h3>
+    <p class="hint">You can also copy your own .zim files into /srv/ai-library. They appear here by themselves.</p>
+    <h3>Suggested libraries</h3>
     <button id="catalog-load" type="button">Show libraries</button>
     <form id="catalog" hidden>
       <div id="catalog-list"></div>
       <p id="catalog-total" role="status"></p>
       <button class="main" id="catalog-get" disabled>Download selected</button>
     </form>
+    <h3>Full Kiwix library (English)</h3>
+    <form id="browse" class="row">
+      <input id="browse-q" placeholder="Search, such as solar or first aid" aria-label="Search the Kiwix library">
+      <button class="main">Search</button>
+    </form>
+    <label for="browse-group">Category</label>
+    <select id="browse-group"><option value="">All categories</option></select>
+    <label class="check"><input id="browse-all" type="checkbox"> Also show libraries the AI cannot search well, such as videos and maps</label>
+    <p id="browse-count" role="status"></p>
+    <div id="browse-list"></div>
+    <button id="browse-more" type="button" hidden>Show more</button>
+    <p id="browse-total" role="status"></p>
+    <button id="browse-get" class="main" type="button" hidden>Download selected</button>
+    <h3>Download progress</h3>
     <p id="library-status" role="status"></p>
     <button id="library-stop" type="button" hidden>Stop download</button>
   </section>

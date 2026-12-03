@@ -26,16 +26,39 @@ DEFAULT_MODEL = "qwen3.5:4b"
 DEFAULTS = {
     "models": {t: DEFAULT_MODEL for t in TOOLS},
     "context": 4096,
-    "brave_key": "",
-    "engine": "duckduckgo",
 }
-ENGINES = {"duckduckgo": "DuckDuckGo (free, no key)", "brave": "Brave Search (needs a key)"}
+# limit: searches per month, so paid services do not run up a bill. 0 means no limit.
+SERVICES = {
+    "duckduckgo": {"label": "DuckDuckGo", "needs_key": False, "start": 0, "site": "", "note": "Free, no key."},
+    "brave": {"label": "Brave", "needs_key": True, "start": 900, "site": "https://brave.com/search/api/",
+              "note": "Some free searches each month, then paid."},
+    "tavily": {"label": "Tavily", "needs_key": True, "start": 900, "site": "https://tavily.com/",
+               "note": "1,000 free searches a month."},
+    "exa": {"label": "Exa", "needs_key": True, "start": 900, "site": "https://exa.ai/",
+            "note": "$10 of free searches a month."},
+    "langsearch": {"label": "LangSearch", "needs_key": True, "start": 900, "site": "https://langsearch.com/",
+                   "note": "Has a free plan with a daily limit."},
+    "serper": {"label": "Serper (Google results)", "needs_key": True, "start": 900, "site": "https://serper.dev/",
+               "note": "2,500 free searches in total, then paid."},
+}
+DEFAULTS["search"] = {
+    "mode": "switch",
+    "order": list(SERVICES),
+    "keys": {},
+    "enabled": {s: s == "duckduckgo" for s in SERVICES},
+    "limits": {s: v["start"] for s, v in SERVICES.items()},
+}
 INTERESTS = {
-    "location": "Tallinn",
+    "places": [
+        {"name": "Tallinn", "country": "Estonia", "code": "EE", "kind": "city", "lat": 59.43696, "lon": 24.75353,
+         "words": [], "news": False, "weather": True, "search": False},
+        {"name": "Estonia", "country": "Estonia", "code": "EE", "kind": "country", "lat": 59.0, "lon": 26.0,
+         "words": ["Estonian", "Estonians", "Tallinn"], "news": True, "weather": False, "search": False},
+    ],
+    "focus": "add",
     "topics": [
         {"name": "Artificial intelligence", "keywords": ["artificial intelligence", "AI", "language model"],
          "extract": ["What is new", "Who is affected"]},
-        {"name": "Estonia", "keywords": ["Estonia", "Estonian", "Tallinn"]},
         {"name": "Cybersecurity", "keywords": ["cybersecurity", "cyberattack", "data breach", "ransomware"],
          "extract": ["What to do about it"]},
     ],
@@ -85,8 +108,18 @@ def load() -> dict:
     except FileNotFoundError:
         return s
     s["models"].update({k: v for k, v in saved.get("models", {}).items() if k in TOOLS})
-    for k in ("context", "brave_key", "engine"):
-        s[k] = saved.get(k, s[k])
+    s["context"] = saved.get("context", s["context"])
+    new, old = s["search"], saved.get("search", {})
+    if old:
+        new["mode"] = "together" if old.get("mode") == "together" else "switch"
+        order = [i for i in dict.fromkeys(old.get("order", [])) if i in SERVICES]
+        new["order"] = order + [i for i in SERVICES if i not in order]
+        for part in ("keys", "enabled", "limits"):
+            new[part].update({k: v for k, v in old.get(part, {}).items() if k in SERVICES})
+    elif saved.get("brave_key"):  # settings from an older version
+        new["keys"]["brave"], new["enabled"]["brave"] = saved["brave_key"], True
+        if saved.get("engine") == "brave":
+            new["order"] = ["brave"] + [i for i in SERVICES if i != "brave"]
     return s
 
 
@@ -106,6 +139,8 @@ def load_interests() -> dict:
     except FileNotFoundError:
         return clean_interests(out)
     saved = yaml.safe_load(text) or {}
+    if "places" not in saved and saved.get("location"):  # settings from an older version had one place
+        saved["places"] = [{"name": saved["location"], "kind": "city", "news": True, "weather": True}]
     return clean_interests({**out, **{k: v for k, v in saved.items() if k in out}})
 
 
@@ -131,11 +166,31 @@ def clean_topic(t) -> dict:
     }
 
 
+def _coord(v, limit):
+    return round(float(v), 5) if isinstance(v, (int, float)) and abs(v) <= limit else None
+
+
+def clean_place(p) -> dict:
+    p = p if isinstance(p, dict) else {"name": p}
+    lat, lon = _coord(p.get("lat"), 90), _coord(p.get("lon"), 180)
+    code = _line(p.get("code"), 2).upper()
+    return {
+        "name": _line(p.get("name"), 80), "country": _line(p.get("country"), 80),
+        "code": code if re.fullmatch("[A-Z]{2}", code) else "",
+        "kind": p.get("kind") if p.get("kind") in ("city", "region", "country") else "city",
+        "lat": lat if lon is not None else None, "lon": lon if lat is not None else None,
+        "words": _lines(p.get("words"), 10, 60),
+        "news": bool(p.get("news", True)), "weather": bool(p.get("weather", False)), "search": bool(p.get("search", False)),
+    }
+
+
 def clean_interests(d: dict) -> dict:
     topics = [clean_topic(t) for t in (d.get("topics") if isinstance(d.get("topics"), list) else [])]
     notes = d.get("source_notes") if isinstance(d.get("source_notes"), dict) else {}
     return {
-        "location": _line(d.get("location"), 100),
+        "places": [p for p in map(clean_place, d.get("places") if isinstance(d.get("places"), list) else [])
+                   if p["name"]][:12],
+        "focus": "only" if d.get("focus") == "only" else "add",
         "topics": [t for t in topics if t["name"]][:12],
         "show_bias": bool(d.get("show_bias", True)),
         "source_notes": {_line(k, 100).lower().removeprefix("www."): _line(v, 300)

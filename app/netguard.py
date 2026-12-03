@@ -12,7 +12,9 @@ NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
 class FetchError(Exception):
-    pass
+    def __init__(self, text, status=0):
+        super().__init__(text)
+        self.status = status
 
 
 def public_ip(ip: str) -> bool:
@@ -53,8 +55,10 @@ def _clean(u):
                       query=quote(u.query, safe=keep + "?"), fragment="").geturl()
 
 
-def fetch(url, headers=None, max_bytes=3_000_000, kinds=("text/", "xml", "json"), redirects=4, seconds=25):
-    """Return (bytes, final address)."""
+def fetch(url, headers=None, max_bytes=3_000_000, kinds=("text/", "xml", "json"), redirects=4, seconds=25,
+          body=None):
+    """Return (bytes, final address). With a body, it sends that (POST)."""
+    sent = body
     end = time.monotonic() + seconds
     for _ in range(redirects + 1):
         try:
@@ -69,8 +73,11 @@ def fetch(url, headers=None, max_bytes=3_000_000, kinds=("text/", "xml", "json")
         h = {"User-Agent": AGENT, "Accept-Encoding": "gzip, identity", **(headers or {})}
         t = {"connect": 8, "read": 12, "write": 8, "pool": 15}
         try:
-            with _pool.stream("GET", clean, headers=h, extensions={"timeout": t}) as r:
+            with _pool.stream("POST" if sent is not None else "GET", clean, headers=h, content=sent,
+                              extensions={"timeout": t}) as r:
                 rh = {k.decode().lower(): v.decode("latin1") for k, v in r.headers}
+                if sent is not None and 300 <= r.status < 400:
+                    raise FetchError("Redirect refused")
                 if r.status in (301, 302, 303, 307, 308) and "location" in rh:
                     nxt = urljoin(url, rh["location"])
                     if headers and urlsplit(nxt).netloc != u.netloc:
@@ -80,7 +87,7 @@ def fetch(url, headers=None, max_bytes=3_000_000, kinds=("text/", "xml", "json")
                     url = nxt
                     continue
                 if r.status != 200:
-                    raise FetchError(f"{u.hostname} answered {r.status}")
+                    raise FetchError(f"{u.hostname} answered {r.status}", r.status)
                 ct = rh.get("content-type", "").lower()
                 if not any(k in ct for k in kinds):
                     raise FetchError(f"Not a readable page ({ct[:40]})")
