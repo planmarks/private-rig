@@ -1,0 +1,45 @@
+[Unit]
+Description=Local AI
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+User=aiagent
+Group=aiworkspace
+UMask=0007
+WorkingDirectory=/opt/local-ai
+ExecStart=/opt/local-ai/venv/bin/uvicorn app.main:app --host @HOST@ --port 8080 --no-server-header --no-access-log
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+# What the program may touch. It reads web pages, so it cannot see private folders.
+StateDirectory=local-ai
+StateDirectoryMode=0700
+ProtectSystem=strict
+ReadWritePaths=/srv/ai-workspace/digests /srv/ai-workspace/research /srv/ai-library
+InaccessiblePaths=/srv/ai-workspace/knowledge /srv/ai-workspace/invoices
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=1500M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

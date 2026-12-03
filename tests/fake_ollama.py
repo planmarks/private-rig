@@ -1,0 +1,80 @@
+"""A stand-in for Ollama, for testing without a model."""
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+MODELS = {"qwen3.5:4b": 3_300_000_000, "big:8b": 4_800_000_000}
+
+
+def reply(b):
+    user = b["messages"][-1]["content"]
+    props = (b.get("format") or {}).get("properties", {})
+    if "tool" in props:
+        t = user.lower()
+        tool = next((k for k in ("weather", "news", "research") if k in t), "wikipedia" if "who" in t else "chat")
+        return json.dumps({"tool": tool, "detail": ""})
+    if "ratings" in props:
+        ids = [int(i) for i in re.findall(r"(?m)^(\d+)\.", user)]
+        return json.dumps({"ratings": [{"id": i, "topic": 1, "score": 5 + i % 5} for i in ids] + [{"id": 9999, "topic": 1, "score": 10}]})
+    if "summary" in props:
+        return json.dumps({"summary": "A short summary. See [evil](https://evil.example) https://evil.example/x",
+                           "points": [{"number": 1, "answer": "It costs 5."}, {"number": 2, "answer": "Not stated."},
+                                      {"number": 7, "answer": "x"}], "framing": "Only officials are quoted."})
+    if "questions" in props:
+        return json.dumps({"questions": ["What is it?", "How much does it cost?"], "queries": ["q one", "q two"]})
+    if "facts" in props:
+        return json.dumps({"facts": [
+            {"question": 1, "claim": "Bees make honey.", "quote": "Bees make honey from nectar"},
+            {"question": 1, "claim": "Invented claim.", "quote": "this sentence is not on the page"}]})
+    if "phrases" in props:
+        return json.dumps({"phrases": ["honey"]})
+    if "queries" in props:
+        return json.dumps({"queries": ["q three"]})
+    if "query" in props:
+        return json.dumps({"query": "honey"})
+    return "Bees make honey [1]. Made-up source [99]. [click](javascript:alert(1)) <script>x</script>"
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, lines, code=200):
+        data = "\n".join(json.dumps(x) for x in lines).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+
+    def do_GET(self):
+        self._send([{"models": [{"name": k, "size": v} for k, v in MODELS.items()]}])
+
+    def do_POST(self):
+        b = self._body()
+        if self.path == "/api/pull":
+            MODELS[b["model"]] = 1_900_000_000
+            return self._send([{"status": "pulling x", "total": 10, "completed": i} for i in (1, 5, 10)]
+                              + [{"status": "success"}])
+        if b["model"] not in MODELS:
+            return self._send([{"error": "model not found"}], 404)
+        self._send([{"message": {"content": reply(b)}}, {"done": True}])
+
+    def do_DELETE(self):
+        MODELS.pop(self._body()["model"], None)
+        self._send([{}])
+
+
+def start(port=0):
+    s = ThreadingHTTPServer(("127.0.0.1", port), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s.server_address[1]
+
+
+if __name__ == "__main__":
+    import time
+    start(11999)
+    time.sleep(1e8)

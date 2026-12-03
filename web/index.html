@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local AI</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <strong>Local AI</strong>
+  <nav id="nav" hidden>
+    <button id="to-chat" type="button">Chat</button>
+    <button id="to-options" type="button">Options</button>
+    <button id="logout" type="button">Log out</button>
+  </nav>
+</header>
+
+<main>
+  <section id="login" hidden>
+    <h1>Log in</h1>
+    <form id="login-form">
+      <label for="pw">Password</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <button class="main">Log in</button>
+    </form>
+    <p id="login-error" class="error" role="alert"></p>
+  </section>
+
+  <section id="chat" hidden>
+    <div id="messages" aria-live="polite">
+      <p class="hint">Ask anything, or pick a tool below. Auto picks one for you.</p>
+    </div>
+    <form id="ask">
+      <div id="modes" role="group" aria-label="Tool"></div>
+      <label id="level-row" hidden>Depth
+        <select id="level">
+          <option value="quick">Quick: up to 6 pages, 15 minutes</option>
+          <option value="deep">Deep: up to 18 pages, 45 minutes</option>
+        </select>
+      </label>
+      <div class="row">
+        <textarea id="text" rows="2" maxlength="6000" aria-label="Message"></textarea>
+        <button class="main" id="send">Send</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="options" hidden>
+    <h1>Options</h1>
+    <p id="options-note" role="status"></p>
+
+    <h2>Model for each tool</h2>
+    <div id="tools"></div>
+
+    <h2>Downloaded models</h2>
+    <p id="disk"></p>
+    <ul id="models"></ul>
+    <form id="pull" class="row">
+      <input id="pull-name" placeholder="qwen3.5:4b" aria-label="Model to download" required>
+      <button class="main">Download</button>
+    </form>
+    <p id="pull-status" role="status"></p>
+
+    <h2>News and weather</h2>
+    <form id="interests">
+      <label for="loc">Location</label><input id="loc">
+      <h3>Your news topics</h3>
+      <p class="hint">Each topic has its own keywords, angle and facts to pull out.</p>
+      <div id="topics"></div>
+      <button id="topic-add" type="button">Add a topic</button>
+      <h3>Bias</h3>
+      <label class="check"><input id="bias" type="checkbox"> Show notes about the publication and how the story is written</label>
+      <label for="notes">Notes about publications, one per line, such as &quot;bbc.com: UK public broadcaster&quot;</label>
+      <textarea id="notes" rows="6"></textarea>
+      <h3>Sources</h3>
+      <label for="feeds">News feeds (RSS), one per line</label><textarea id="feeds" rows="8"></textarea>
+      <label for="max">Stories in a digest</label><input id="max" type="number" min="1" max="20">
+      <button class="main">Save</button>
+    </form>
+
+    <h2>Web search</h2>
+    <label for="engine">Search service</label>
+    <select id="engine"></select>
+    <div id="brave-box">
+    <p id="key-state"></p>
+    <form id="key-form" class="row">
+      <input id="key" type="password" autocomplete="off" placeholder="Brave Search key" aria-label="Brave Search key">
+      <button class="main">Save key</button>
+    </form>
+    <p class="hint">The key stays on this laptop. Save an empty box to remove it.</p>
+    </div>
+
+    <h2>Offline libraries</h2>
+    <h3>Downloaded</h3>
+    <ul id="library"></ul>
+    <h3>Add libraries</h3>
+    <button id="catalog-load" type="button">Show libraries</button>
+    <form id="catalog" hidden>
+      <div id="catalog-list"></div>
+      <p id="catalog-total" role="status"></p>
+      <button class="main" id="catalog-get" disabled>Download selected</button>
+    </form>
+    <p id="library-status" role="status"></p>
+    <button id="library-stop" type="button" hidden>Stop download</button>
+  </section>
+</main>
+
+<dialog id="reader">
+  <button id="reader-close" type="button">Close</button>
+  <h1 id="reader-title"></h1>
+  <div id="reader-text"></div>
+</dialog>
+<script src="/app.js"></script>
+</body>
+</html>

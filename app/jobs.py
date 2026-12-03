@@ -1,0 +1,91 @@
+"""One AI job runs at a time, because the laptop cannot handle more."""
+import logging
+import queue
+import secrets
+import threading
+import time
+
+log = logging.getLogger("localai")
+_jobs: dict = {}
+# downloads have their own line, so they do not block questions
+_lines = {"main": queue.Queue(maxsize=20), "download": queue.Queue(maxsize=20)}
+
+
+class Job:
+    def __init__(self, kind, fn):
+        self.id, self.kind, self.fn = secrets.token_urlsafe(9), kind, fn
+        self.status, self.steps, self.result, self.error = "waiting", [], None, None
+        self.created, self._stop = time.time(), threading.Event()
+
+    def step(self, text):
+        # a changing percentage replaces the last line instead of adding a new one
+        def head(t):
+            return t.rsplit(" ", 1)[0] if t.endswith("%") else t
+
+        if self.steps and head(self.steps[-1]) == head(text):
+            self.steps[-1] = text
+        else:
+            self.steps = (self.steps + [text])[-60:]
+        self.check()
+
+    def cancelled(self):
+        return self._stop.is_set()
+
+    def check(self):
+        if self.cancelled():
+            raise InterruptedError
+
+    def cancel(self):
+        self._stop.set()
+
+    def view(self):
+        return {k: getattr(self, k) for k in ("id", "kind", "status", "steps", "result", "error")}
+
+
+def start(kind, fn, line="main") -> Job:
+    done = [j for j in list(_jobs.values()) if j.status in ("done", "failed", "stopped")]
+    for j in sorted(done, key=lambda j: j.created)[:-30]:
+        _jobs.pop(j.id, None)
+    job = Job(kind, fn)
+    _jobs[job.id] = job
+    try:
+        _lines[line].put_nowait(job)
+    except queue.Full:
+        _jobs.pop(job.id)
+        raise
+    return job
+
+
+def get(i):
+    return _jobs.get(i)
+
+
+def active(kind):
+    """The id of a waiting or running job of this kind."""
+    return next((j.id for j in list(_jobs.values()) if j.kind == kind and j.status in ("waiting", "running")), None)
+
+
+def _worker(line):
+    from .llm import LLMError
+    from .netguard import FetchError
+
+    while True:
+        j = line.get()
+        if j.cancelled():
+            j.status = "stopped"
+            continue
+        j.status = "running"
+        try:
+            j.result = j.fn(j)
+            j.status = "done"
+        except InterruptedError:
+            j.status = "stopped"
+        except (LLMError, FetchError) as e:
+            j.error, j.status = str(e), "failed"
+        except Exception:
+            log.exception("job %s failed", j.kind)
+            j.error, j.status = "Something went wrong. See the log: journalctl -u local-ai", "failed"
+
+
+for _line in _lines.values():
+    threading.Thread(target=_worker, args=(_line,), daemon=True).start()

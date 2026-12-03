@@ -1,0 +1,65 @@
+"""Decides which tool should handle a message."""
+from . import library, llm, news, research, weather, web, wiki
+
+KINDS = ["chat", "news", "weather", "wikipedia", "web", "research"]
+GUIDE = """Choose the tool for the user's message.
+- news: asks for news, headlines or a digest. Put a special topic in "detail", or leave it empty.
+- weather: asks about weather or a forecast. Put the place in "detail", or leave it empty.
+- wikipedia: facts and how-to that do not change often: history, science, people, places, definitions, survival,
+  farming, building, repair, engineering. Also questions about the offline library.
+- web: current facts, prices, products, opening times, or asks to search online.
+- research: asks for research or a detailed report.
+- chat: greetings, writing help, ideas, anything else.
+"""
+SCHEMA = {"type": "object", "required": ["tool", "detail"], "properties": {
+    "tool": {"type": "string", "enum": KINDS}, "detail": {"type": "string"}}}
+
+
+def route(job, text):
+    r = llm.ask("routing", GUIDE, text[:1500], SCHEMA, 80, job.cancelled) or {}
+    tool = r.get("tool") if r.get("tool") in KINDS else "chat"
+    return tool, llm.plain(r.get("detail", ""))[:80]
+
+
+def handle(job, text, mode, level, history):
+    detail, auto = "", mode == "auto"
+    if auto and wiki.asks_about_library(text):
+        mode = "wikipedia"
+    elif auto:
+        job.step("Understanding your request")
+        mode, detail = route(job, text)
+    if auto and mode == "research":
+        # research is long and searches a lot, so the user starts it themselves
+        return {"tool": "chat", "text": "This looks like a research job. It takes a while and does several web searches. "
+                "To start it, choose **Research** below the message box and send your request again."}
+    out = _do(job, text, mode, level, history, detail, auto)
+    out["tool"] = mode
+    return out
+
+
+def _do(job, text, mode, level, history, detail, auto):
+    if mode == "weather":
+        job.step("Getting the forecast")
+        return {"text": weather.forecast(detail if auto else text)}
+    if mode == "news":
+        return news.digest(job, detail if auto else text)
+    if mode == "wikipedia":
+        return wiki.answer(job, text)
+    if mode == "web":
+        return web.answer(job, text)
+    if mode == "research":
+        return research.run(job, text, level)
+    job.step("Thinking")
+    libs = ", ".join(x["label"] for x in library.installed())[:700] or "none yet"
+    msgs = [{"role": "system", "content": "You are a helpful assistant running on the user's own computer. Use plain, "
+             "short English. If you are not sure, say so. In this chat you cannot go online or open files. The user can "
+             "pick other tools on the page: News, Weather, Wikipedia (offline libraries), Web search, Research. "
+             "Never claim you used them. Offline libraries on this computer: " + libs + "."}]
+    size, keep = 0, []
+    for m in reversed(history):
+        size += len(m["content"])
+        if size > 6000:
+            break
+        keep.insert(0, m)
+    msgs += keep + [{"role": "user", "content": text}]
+    return {"text": llm.plain(llm.chat("chat", msgs, max_tokens=800, cancelled=job.cancelled))}
