@@ -1,4 +1,4 @@
-"""News pictures. The laptop fetches and keeps them, so your browser never contacts the news sites."""
+"""News pictures. The computer fetches and keeps them, so your browser never contacts the news sites."""
 import hashlib
 import os
 import re

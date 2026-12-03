@@ -601,3 +601,43 @@ def test_weather_now(client, monkeypatch):
     W._cache.clear()
     monkeypatch.setattr(W, "_get", lambda *a, **k: {})
     assert client.get("/api/now").json() == [{"name": "Aa", "temp": None}]
+
+
+def test_model_suggestion():
+    from app import hardware as h
+    assert h.suggest(7.1, 4.0) == "qwen3.5:4b"  # GTX 1650 laptop
+    assert h.suggest(15.5, 8.0) == "qwen3.5:9b"  # RTX 5060 in WSL
+    assert h.suggest(32, 24) == "qwen3.5:27b" and h.suggest(32, 0) == "qwen3.5:4b"
+    assert h.suggest(8, 0) == "qwen3.5:2b" and h.suggest(4, 0) == "qwen3.5:0.8b"
+
+
+def test_graphics_card_reading(monkeypatch):
+    from app import hardware as h
+
+    class R:
+        returncode, stdout = 0, "NVIDIA GeForce GTX 1650, 4096\nOdd, Name, 8188\nBroken, [N/A]\n"
+    monkeypatch.setattr(h.subprocess, "run", lambda *a, **k: R)
+    assert h.nvidia() == [{"name": "NVIDIA GeForce GTX 1650", "gb": 4.0}, {"name": "Odd, Name", "gb": 8.0}]
+
+    def none(*a, **k):
+        raise FileNotFoundError
+    monkeypatch.setattr(h.subprocess, "run", none)
+    assert h.nvidia() == [] and h.look()["model"] in h.MODELS
+
+
+def test_first_setup(monkeypatch):
+    from app import setup
+    city = {"name": "Riga", "area": "", "country": "Latvia", "code": "LV", "kind": "city", "lat": 57, "lon": 24, "words": [],
+            "feeds": places.FEEDS["LV"], "notes": places.NOTES["LV"]}
+    land = {**city, "name": "Latvia", "kind": "country", "words": ["Latvian"]}
+    monkeypatch.setattr(places, "find", lambda q: {"Riga": [city], "Latvia": [land]}.get(q, []))
+    answers = iter(["Nowhere", "Riga", "", "Riga", "9", "Riga", "1"])
+    got = setup.ask_place(lambda q: next(answers))
+    d = config.clean_interests(setup.interests(got))
+    assert [(p["name"], p["news"], p["weather"]) for p in d["places"]] == [("Riga", False, True), ("Latvia", True, False)]
+    assert "eng.lsm.lv" in d["feeds"][0] and not any("err.ee" in f for f in d["feeds"]) and "err.ee" not in d["source_notes"]
+    assert setup.ask_place(lambda q: "") is None and setup.interests()["places"] == []
+    before = config.load()["models"]
+    setup.model("qwen3.5:2b")
+    assert set(config.load()["models"].values()) == {"qwen3.5:2b"}
+    config.update(lambda s: s["models"].update(before))

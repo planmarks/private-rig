@@ -13,7 +13,7 @@ RestartSec=5
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=LOCALAI_STATE=/var/lib/local-private
 
-# Private files: this program can only talk to the laptop itself.
+# Private files: this program can only talk to the computer itself.
 IPAddressDeny=any
 # only these two, so name lookups through the system helper at 127.0.0.53 are blocked too
 IPAddressAllow=127.0.0.1 ::1

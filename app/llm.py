@@ -11,7 +11,7 @@ class LLMError(Exception):
     pass
 
 
-OFF = "Ollama is not running. On the laptop, run: sudo systemctl start ollama"
+OFF = "Ollama is not running. Start it, or restart the computer that runs Local AI."
 
 
 def _client(timeout=600):

@@ -1,4 +1,5 @@
 """The web server."""
+import json
 import queue
 import re
 import shutil
@@ -120,6 +121,14 @@ def article(book: str, path: str):
     return a
 
 
+def _hardware():
+    """What the installer found about this computer."""
+    try:
+        return json.loads((WEB.parent / "hardware.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 @app.get("/api/options")
 def options():
     s = config.load()
@@ -130,7 +139,7 @@ def options():
     return {"models": models, "error": error, "tools": config.TOOLS, "chosen": s["models"], "context": s["context"],
             "search": search.status(), "search_mode": s["search"]["mode"], "interests": config.load_interests(),
             "library": library.installed(),
-            "library_job": jobs.active("library"), "free": shutil.disk_usage(config.STATE).free}
+            "hardware": _hardware(), "library_job": jobs.active("library"), "free": shutil.disk_usage(config.STATE).free}
 
 
 class Choice(BaseModel):

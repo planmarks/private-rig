@@ -1,4 +1,4 @@
-"""One AI job runs at a time, because the laptop cannot handle more."""
+"""One AI job runs at a time, because the computer cannot handle more."""
 import logging
 import queue
 import secrets

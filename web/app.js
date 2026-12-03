@@ -18,7 +18,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function api(path, body) {
   const o = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   let r;
-  try { r = await fetch(path, o); } catch { throw new Error("The laptop is not answering."); }
+  try { r = await fetch(path, o); } catch { throw new Error("The computer is not answering."); }
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== "/api/login") show("login");
   if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "That input was not accepted.");
@@ -530,7 +530,7 @@ const browse = async (more) => {
   for (const b of r.books) {
     const row = el("div", undefined, "book"), [l, c] = tick(b.title, picked.has(b.file));
     const facts = [b.group, size(b.size), b.articles ? b.articles.toLocaleString("en") + " pages" : "", b.date,
-      { maxi: "with pictures", nopic: "no pictures", mini: "introductions only" }[b.flavour] || "", b.search ? "" : "the AI can search titles at most", b.video ? "has videos" : "", b.have ? "already on this laptop" : ""];
+      { maxi: "with pictures", nopic: "no pictures", mini: "introductions only" }[b.flavour] || "", b.search ? "" : "the AI can search titles at most", b.video ? "has videos" : "", b.have ? "already on this computer" : ""];
     c.disabled = b.have;
     c.onchange = () => { if (c.checked) picked.set(b.file, b); else picked.delete(b.file); browseTotal(); };
     row.append(l, el("p", b.about), el("p", facts.filter(Boolean).join(" · "), "hint"));
@@ -560,6 +560,8 @@ const loadOptions = act(async () => {
     sel.onchange = act(async () => { await api("/api/options/model", { tool: k, model: sel.value }); note("Saved."); });
     row.append(sel); $("tools").append(row);
   }
+  const hw = o.hardware;
+  $("hardware").textContent = hw ? `This computer: ${hw.ram} GB memory, ${hw.cards.map((c) => `${c.name} with ${c.gb} GB`).join(", ") || "no usable graphics card"}. Suggested model: ${hw.model}.` : "";
   $("disk").textContent = "Free disk space: " + gb(o.free);
   $("models").textContent = "";
   for (const m of o.models) {
@@ -633,7 +635,7 @@ $("login-form").addEventListener("submit", async (ev) => {
   catch (e) { $("login-error").textContent = e.message; }
 });
 $("to-chat").onclick = () => show("chat");
-// My Space is a separate program that only opens on the laptop itself
+// My Space is a separate program that only opens on the computer itself
 $("to-space").hidden = !["localhost", "127.0.0.1"].includes(location.hostname);
 $("to-space").onclick = () => { location.href = "http://localhost:8081/"; };
 $("to-options").onclick = () => { note(""); fillForms = true; show("options"); };

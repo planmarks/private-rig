@@ -37,7 +37,7 @@ def token(req):
 async def guard(req: Request, call_next):
     host = (urlsplit("//" + req.headers.get("host", "")).hostname or "")
     if host not in HOSTS:
-        return JSONResponse({"detail": "Open this page on the laptop at http://localhost:8081"}, 403)
+        return JSONResponse({"detail": "Open this page on the computer at http://localhost:8081"}, 403)
     if req.method not in ("GET", "HEAD", "POST"):
         return JSONResponse({"detail": "Not allowed"}, 405)
     path = req.url.path

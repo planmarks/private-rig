@@ -1,6 +1,7 @@
 #!/bin/bash
-# Installs or updates Local AI on Ubuntu. Safe to run again.
-#   sudo bash install.sh         page opens on the laptop only
+# Installs or updates Local AI on Ubuntu, Debian and Linux Mint. Safe to run again.
+# On Windows, use install-windows.cmd instead.
+#   sudo bash install.sh         page opens on this computer only
 #   sudo bash install.sh --lan   page also opens from other devices at home
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
@@ -15,10 +16,39 @@ case "${1:-}" in
   *) echo "Unknown option: $1"; exit 1 ;;
 esac
 
-echo "1. Installing Ubuntu packages"
+WSL=
+grep -qi microsoft /proc/version && WSL=1
+if ! command -v apt-get >/dev/null || [ ! -d /run/systemd/system ]; then
+  echo "This installer needs Ubuntu, Debian or Linux Mint with systemd."; exit 1
+fi
+case "$(uname -m)" in
+  x86_64|aarch64) ;;
+  *) echo "This processor type is not supported: $(uname -m)"; exit 1 ;;
+esac
+if [ "$WSL" ]; then
+  [ "$HOST" = 127.0.0.1 ] || { echo "--lan does not work on Windows yet."; exit 1; }
+  # your Windows disks must not be open to the AI
+  if [ -n "$(ls -A /mnt/c 2>/dev/null)" ]; then
+    echo "Stopped: this Linux can see your Windows files. Use install-windows.cmd, which makes a closed-off one."; exit 1
+  fi
+fi
+FIRST=
+# the mark stays until the end, so an interrupted first setup continues next time
+MARK=/opt/local-ai/.first-setup
+if [ -e "$MARK" ] || [ ! -f /var/lib/local-ai/auth.json ]; then FIRST=1; fi
+yes_to() { local a; read -r -p "$1 [Y/n] " a || a=n; case "$a" in [Nn]*) return 1 ;; esac; }
+
+echo "1. Installing system packages"
 apt-get update -q
-apt-get install -y -q python3 python3-venv curl acl
+apt-get install -y -q python3 python3-venv curl acl zstd
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Python 3.10 or newer is needed."; exit 1; }
+
+echo "   Checking this computer"
+python3 app/hardware.py
+read -r MODEL NEED < <(python3 app/hardware.py --model)
+if [ "$FIRST" ] && [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt "$NEED" ]; then
+  echo "Not enough free disk space. At least $NEED GB is needed."; exit 1
+fi
 
 echo "2. Creating the AI user and folders"
 getent group aiworkspace >/dev/null || groupadd aiworkspace
@@ -51,10 +81,12 @@ install -d -o root -g aiworkspace -m 2775 /srv/ai-library
 echo "3. Installing the program"
 D=/opt/local-ai
 install -d -m 0755 "$D"
+[ -z "$FIRST" ] || touch "$MARK"
 rm -rf "$D/app" "$D/web" "$D/private"
 cp -r app private web requirements.txt "$D/"
 [ -x "$D/venv/bin/pip" ] || python3 -m venv "$D/venv"
 "$D/venv/bin/pip" install -q --disable-pip-version-check -r "$D/requirements.txt"
+python3 app/hardware.py --json > "$D/hardware.json"
 "$D/venv/bin/python" -m compileall -q "$D/app" "$D/private"
 chown -R root:root "$D"
 chmod -R u=rwX,go=rX "$D"
@@ -71,6 +103,28 @@ if [ ! -f /var/lib/local-private/auth.json ]; then
   echo "My Space holds your private files. Choose a DIFFERENT password from the AI page."
   until (cd "$D" && runuser -u aiprivate -- env LOCALAI_STATE=/var/lib/local-private "$D/venv/bin/python" -m app.auth My Space); do echo "Try again."; done
 fi
+
+if [ "$FIRST" ]; then
+  as_ai() { (cd "$D" && umask 0007 && runuser -u aiagent -- "$D/venv/bin/python" -m app.setup "$@"); }
+  [ -f "$W/digests/interests.yaml" ] || as_ai place || echo "   Skipped. You can set your place in Options."
+  if ! command -v ollama >/dev/null; then
+    echo "The AI models run in Ollama, a free program from ollama.com."
+    if yes_to "Download and install Ollama now?"; then
+      T="$(mktemp)"
+      curl -fsSL https://ollama.com/install.sh -o "$T" && sh "$T" || echo "   Ollama did not install. See https://ollama.com/download"
+      rm -f "$T"
+    fi
+  fi
+  if command -v ollama >/dev/null; then
+    systemctl start ollama 2>/dev/null || true
+    for _ in $(seq 20); do curl -fs -o /dev/null http://127.0.0.1:11434/ && break; sleep 1; done
+    if [ ! -f /var/lib/local-ai/settings.json ] && yes_to "Download the suggested AI model $MODEL now?"; then
+      if ollama pull "$MODEL"; then as_ai model "$MODEL"; else echo "   The download failed. Try again in Options."; fi
+    fi
+  fi
+fi
+
+rm -f "$MARK"
 
 echo "5. Starting the services"
 sed "s/@HOST@/$HOST/" system/local-ai.service > /etc/systemd/system/local-ai.service
@@ -93,19 +147,20 @@ for s in local-ai:8080 local-private:8081; do
 done
 
 echo "6. Checking that private files are closed off"
-# run as each program's user, inside the same limits as the real service
 if systemd-run -q --wait --pipe -p User=aiagent -p Group=aiworkspace ls "$K" >/dev/null 2>&1; then
   echo "PROBLEM: the web-reading program can see your private files. Stopping My Space."; systemctl disable -q --now local-private; exit 1
 fi
-if systemd-run -q --wait --pipe -p User=aiprivate -p IPAddressDeny=any -p IPAddressAllow=127.0.0.1 \
-     curl -s -m 5 -o /dev/null http://1.1.1.1/ >/dev/null 2>&1; then
+net() { systemd-run -q --wait --pipe -p User=aiprivate "$@" curl -s -m 8 -o /dev/null http://1.1.1.1/ >/dev/null 2>&1; }
+if ! net; then
+  echo "   Note: there is no internet now, so the internet block could not be checked. Run this again later."
+elif net -p IPAddressDeny=any -p IPAddressAllow=127.0.0.1; then
   echo "PROBLEM: the internet block does not work on this computer. Stopping My Space."; systemctl disable -q --now local-private; exit 1
 fi
-echo "   Good."
+echo "   Good: the web-reading program cannot see your private files."
 
 echo
-echo "Done. Open http://localhost:8080 on this laptop."
-echo "My Space: http://localhost:8081 (only on this laptop)"
-[ "$HOST" = 0.0.0.0 ] && echo "From another home device: http://$(hostname -I | awk '{print $1}'):8080"
+echo "Done. Open http://localhost:8080 on this computer."
+echo "My Space: http://localhost:8081 (only on this computer)"
+if [ "$HOST" = 0.0.0.0 ]; then echo "From another home device: http://$(hostname -I | awk '{print $1}'):8080"; fi
 command -v ollama >/dev/null || echo "Ollama is missing. Install it before using the AI."
-echo "Log out of Ubuntu and back in once, so you can open the files the AI saves."
+[ "$WSL" ] || echo "Log out of Ubuntu and back in once, so you can open the files the AI saves."
