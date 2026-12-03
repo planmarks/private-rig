@@ -94,7 +94,35 @@ function personal(m) {
   msg.setAttribute("role", "status");
   p.append(el("h2", "Personal settings"));
   const dirty = () => { setDirty = true; msg.textContent = "Not saved yet."; msg.className = ""; };
-  const read = fields(p, [["name", "Name"], ["email", "Email", { type: "email" }], ["phone", "Phone number", { type: "tel" }], ["address", "Address"]], m, dirty);
+  const read = fields(p, [["name", "Name"], ["email", "Email", { type: "email" }], ["phone", "Phone number", { type: "tel" }], ["address", "Address"],
+    ["headline", "Profession", { max: 150, hint: "For example: Electrician and web designer" }], ["links", "Links", { max: 400, hint: "Website, LinkedIn, GitHub" }],
+    ["about", "About me", { rows: 4, wide: true, max: 3000, hint: "A few sentences for the top of your CV" }]], m, dirty);
+  // a list of cards, each with the same fields
+  const cards = (title, hint, list, items, addText) => {
+    const box = el("div"), all = [];
+    const add = (data = {}, fresh) => {
+      const card = el("div", undefined, "cardrow"), r = fields(card, list, data, dirty);
+      card.append(btn("Remove", async () => {
+        if (Object.values(r.inputs).some((i) => i.tagName !== "SELECT" && i.type !== "checkbox" && i.value.trim()) &&
+          !(await question({ title: "Remove this entry?", text: "It is gone after you save.", ok: "Remove", danger: true }))) return;
+        all.splice(all.indexOf(r), 1); card.remove(); dirty();
+      }));
+      all.push(r); box.append(card);
+      if (fresh) Object.values(r.inputs)[0].focus();
+    };
+    items.forEach((i) => add(i));
+    p.append(el("h3", title));
+    if (hint) p.append(el("p", hint, "hint"));
+    p.append(box, btn(addText, () => add({}, true)));
+    return () => all.map((r) => r());
+  };
+  const when = [["start", "Start", { max: 7, hint: "2021 or 09.2021" }], ["end", "End", { max: 7, hint: "2024 or 06.2024" }], ["now", "It still continues", { type: "checkbox" }]];
+  const more = (hint) => ["text", "Description", { rows: 4, wide: true, max: 4000, hint }];
+  const education = cards("Education", "", [["school", "School"], ["degree", "Degree, course or certificate"], ["place", "Place", { max: 100 }], ...when, more("What you studied")], m.education, "Add education");
+  const experience = cards("Experience", "Add jobs, projects and volunteer work. The order does not matter: the CV puts the newest first.",
+    [["kind", "Type", { options: Object.entries(m.kinds), value: "job" }], ["title", "Job title or project name", { max: 150 }], ["org", "Company or client", { max: 150 }], ["place", "Place", { max: 100 }], ...when, ["link", "Link"],
+      more("What you did and what came of it. Start a line with - to make a list.")], m.experience, "Add a job or project");
+  const skills = cards("Skills", "Languages can go here too, such as: English, fluent", [["name", "Skill", { max: 100 }], ["detail", "Level or details (optional)"]], m.skills, "Add a skill");
   p.append(el("h3", "Interests"), el("p", "Write keywords with commas between them, such as: hiking, maps, Lapland", "hint"));
   const list = el("div"), rows = [];
   const add = (i = {}) => {
@@ -112,12 +140,24 @@ function personal(m) {
   own();
   p.append(el("p", "This is used for answers about My Space, here and in Chat. The main Chat cannot see these settings.", "hint"));
   const tools = el("div", undefined, "tools");
+  const save = () => post("/api/me", { ...read(), ...tone(), education: education(), experience: experience(), skills: skills(), interests: rows.map((r) => { const v = r(); return { name: v.name, keywords: v.keywords.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20) }; }) });
+  const bad = (e) => { msg.textContent = e.message; msg.className = "error"; };
   tools.append(btn("Save personal settings", async () => {
+    try { await save(); setDirty = false; msg.textContent = "Saved."; msg.className = ""; } catch (e) { bad(e); }
+  }, "main"), btn("Export CV", async () => {
     try {
-      await post("/api/me", { ...read(), ...tone(), interests: rows.map((r) => { const v = r(); return { name: v.name, keywords: v.keywords.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20) }; }) });
-      setDirty = false; msg.textContent = "Saved."; msg.className = "";
-    } catch (e) { msg.textContent = e.message; msg.className = "error"; }
-  }, "main"));
+      await save(); setDirty = false; msg.textContent = "Saved."; msg.className = "";
+      const r = await openForm("Export CV", "Export PDF", (box) => {
+        box.append(el("p", "Your settings are saved. Choose what goes in the CV.", "hint"));
+        return fields(box, [["lang", "Language of the headings", { options: [["en", "English"], ["et", "Estonian"]], note: "Your own text is not translated." }],
+          ["address", "Include my address", { type: "checkbox" }], ["interests", "Include my interests", { type: "checkbox" }]], { lang: "en", address: true, interests: true });
+      }, (get) => post("/api/me/cv", get()));
+      if (!r) return;
+      msg.textContent = `Saved as ${r.path}. `;
+      msg.append(btn("Open it", () => view(r.path)));
+      await download(r.path);
+    } catch (e) { bad(e); }
+  }));
   p.append(tools, msg);
   return p;
 }

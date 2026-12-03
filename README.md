@@ -58,7 +58,8 @@ Open My Space and click **Ask**. Choose **Personal**, **Business** or **Both**, 
 
 - Code finds matching passages, and only those go to the AI model. Every answer lists its files.
 - The model runs on this computer. My Space refuses Ollama's cloud models, because they would send text away.
-- Questions and answers are not saved. They disappear when you lock My Space or click Start over.
+- On the My Space page, questions and answers are not saved. In a saved chat they are: see below.
+- Simple counts and lists, such as "How many clients do we have?", are counted by code, not by the model.
 - Scans, photos and files in Inbox are not used.
 
 ## Settings, companies and invoices
@@ -66,6 +67,7 @@ Open My Space and click **Ask**. Choose **Personal**, **Business** or **Both**, 
 In My Space, **Settings** holds your personal details and your companies. Each company has its own folder in
 `knowledge/business` with its documents, portfolio, clients, sent invoices and received invoices.
 
+- **Export CV** makes a PDF from your education, experience and skills. It is saved in `knowledge/me/CV`.
 - **Invoices**: choose a company and a client, add services, then Export PDF. Sent PDFs go to `Invoices sent/<year>`.
 - Numbers are year, month and five digits. Each month starts at 10001. A number is never used twice.
 - Prices take a comma or a point for cents, such as `0,5`. `10,800` is refused because it is unclear.
@@ -77,6 +79,12 @@ In My Space, **Settings** holds your personal details and your companies. Each c
 Choose **My Space** below the message box, or let Auto choose it. The answer appears in a frame that belongs to My Space.
 The chat program cannot read inside it. It works only on the computer itself. Type the My Space password only on the
 page at port 8081.
+
+## Saved chats
+
+A chat is saved when you send a second message. Open **History** on the chat page to continue or delete it.
+Chats are in `/var/lib/local-ai/chats`. Answers from My Space are kept by My Space in `/var/lib/local-private/answers`, and
+the chat program cannot read them. After you delete a chat, My Space deletes its answers the next time you use it in Chat.
 
 ## Where things are
 

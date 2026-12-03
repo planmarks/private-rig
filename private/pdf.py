@@ -44,6 +44,18 @@ def day(v):
     return date.fromisoformat(v).strftime("%d.%m.%Y") if v else ""
 
 
+def clean(t):
+    return "".join(ch for ch in str(t) if unicodedata.category(ch) not in ("Cc", "Cf"))
+
+
+def fonts(d):
+    pair = next((f for f in FONTS if all(Path(x).is_file() for x in f)), None)
+    if not pair:
+        raise files.Bad("The font for PDFs is missing. Run the installer again.")
+    d.add_font("main", "", pair[0])
+    d.add_font("main", "B", pair[1])
+
+
 class Doc(FPDF):
     words, number, draft = None, "", False
 
@@ -62,19 +74,14 @@ class Doc(FPDF):
 
 def make(inv, logo: Path, draft=False):
     w = WORDS[inv["lang"]]
-    pair = next((f for f in FONTS if all(Path(x).is_file() for x in f)), None)
-    if not pair:
-        raise files.Bad("The invoice font is missing. Run the installer again.")
     d = Doc(format="A4")
     d.words, d.number, d.draft = w, inv["number"], draft
-    d.add_font("main", "", pair[0])
-    d.add_font("main", "B", pair[1])
+    fonts(d)
     d.set_auto_page_break(False)
     d.set_margins(0, 0, 0)
     d.c_margin = 0.8
     d.set_title(f"{w['number']} {inv['number']}")
     d.set_author(inv["seller"]["name"])
-    clean = lambda t: "".join(ch for ch in str(t) if unicodedata.category(ch) not in ("Cc", "Cf"))  # noqa: E731
 
     def new_page():
         d.add_page()

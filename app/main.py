@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import auth, config, jobs, library, llm, places, router, search, thumbs, tickers, weather, wiki
+from . import auth, chats, config, jobs, library, llm, places, router, search, thumbs, tickers, weather, wiki
 from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -80,6 +80,7 @@ class Ask(BaseModel):
     mode: str = Field("auto", pattern="^(auto|chat|news|weather|wikipedia|web|research)$")
     level: str = Field("quick", pattern="^(quick|deep)$")
     history: list[Msg] = Field([], max_length=40)
+    chat: str = Field("", pattern="^([0-9a-f]{16})?$")  # a saved chat that this belongs to
 
 
 def _start(kind, fn, line="main"):
@@ -95,7 +96,90 @@ def ask(b: Ask):
     if not text and b.mode not in ("news", "weather"):
         raise HTTPException(400, "Type a message first.")
     hist = [m.model_dump() for m in b.history]
-    return _start("ask", lambda j: router.handle(j, text, b.mode, b.level, hist))
+    jobs.cancel("title")  # a title can wait; it is tried again after the next answer
+    if not b.chat:
+        return _start("ask", lambda j: router.handle(j, text, b.mode, b.level, hist))
+    _chat(chats.add, b.chat, [{"role": "user", "text": text, "tool": b.mode}])
+
+    def run(j):
+        try:
+            r = router.handle(j, text, b.mode, b.level, hist)
+        except Exception as e:
+            error = "Stopped." if isinstance(e, InterruptedError) else str(e) if isinstance(e, (llm.LLMError, FetchError)) else "Something went wrong."
+            chats.answered(b.chat, {"role": "ai", "text": "", "error": error})
+            raise
+        if r["tool"] != "space":  # the page adds that one, with its key
+            chats.answered(b.chat, {"role": "ai", **{k: r[k] for k in ("text", "tool", "articles", "saved") if r.get(k)}})
+        return r
+    r = _start("ask", run)
+    chats.running(b.chat, r["job"])
+    return r
+
+
+# ---------- saved chats
+
+class ChatTurn(BaseModel):
+    role: str = Field(pattern="^(user|ai)$")
+    text: str = Field("", max_length=100_000)
+    tool: str = Field("", max_length=20)
+    error: str = Field("", max_length=1000)
+    saved: str = Field("", max_length=500)
+    articles: list[dict[str, str]] = Field([], max_length=40)
+    key: str = Field("", pattern="^([0-9a-f]{32})?$")
+    scope: str = Field("", pattern="^(personal|business|both)?$")
+
+
+class ChatTurns(BaseModel):
+    turns: list[ChatTurn] = Field(min_length=1, max_length=10)
+
+    def plain(self):
+        return [{k: v for k, v in t.model_dump().items() if v or k in ("role", "text")} for t in self.turns]
+
+
+def _chat(fn, *a):
+    try:
+        return fn(*a)
+    except chats.Gone:
+        raise HTTPException(404, "This chat was deleted. Start a new one.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/chats")
+def chat_list():
+    return {"chats": chats.listed(), "forget": chats.forget()[:1000]}
+
+
+@app.post("/api/chats")
+def chat_new(b: ChatTurns):
+    return {"id": chats.create(b.plain())}
+
+
+class Keys(BaseModel):
+    keys: list[str] = Field(max_length=1000)
+
+
+@app.post("/api/chats/forgotten")
+def chat_forgotten(b: Keys):
+    chats.forgotten(b.keys)
+    return {"ok": True}
+
+
+@app.get("/api/chats/{i}")
+def chat_get(i: str):
+    return _chat(chats.get, i)
+
+
+@app.post("/api/chats/{i}/add")
+def chat_add(i: str, b: ChatTurns):
+    _chat(chats.add, i, b.plain())
+    return {"ok": True}
+
+
+@app.post("/api/chats/{i}/delete")
+def chat_delete(i: str):
+    _chat(chats.delete, i)
+    return {"ok": True}
 
 
 @app.get("/api/job/{i}")

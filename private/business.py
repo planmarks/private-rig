@@ -123,22 +123,30 @@ def _dir(p: Path):
 
 def me():
     d = _load(files.ROOT / "me" / ".settings.json", {})
-    return {**{k: d.get(k, "") for k in ("name", "email", "phone", "address", "tone", "tone_own")}, "interests": d.get("interests", [])}
+    return {**{k: d.get(k, "") for k in ("name", "email", "phone", "address", "tone", "tone_own", "headline", "links", "about")},
+            **{k: d.get(k, []) for k in ("interests", "education", "experience", "skills")}}
 
 
 def save_me(d):
+    """Fields that are left out keep their saved value."""
+    from . import cv
+    with files._lock:
+        return _save_me({**me(), **d}, cv)
+
+
+def _save_me(d, cv):
     out = {k: line(d.get(k), 300) for k in ("name", "email", "phone", "address", "tone_own")}
     out["tone"] = d.get("tone") if d.get("tone") in TONES else ""
     out["interests"] = [{"name": line(i.get("name"), 80), "keywords": [line(k, 60) for k in i.get("keywords", []) if line(k)][:20]}
                         for i in d.get("interests", []) if line(i.get("name"))][:40]
-    with files._lock:
-        _write(files.ROOT / "me" / ".settings.json", json.dumps(out, ensure_ascii=False, indent=1))
-        rows = [("Name", out["name"]), ("Email", out["email"]), ("Phone", out["phone"]), ("Address", out["address"])]
-        text = "# Personal profile\n\n" + "\n".join(f"- {a}: {b}" for a, b in rows if b)
-        if out["interests"]:
-            text += "\n\n## Interests\n\n" + "\n".join(
-                f"- {i['name']}" + (f": {', '.join(i['keywords'])}" if i["keywords"] else "") for i in out["interests"])
-        _note(files.ROOT / "me", "Personal profile.md", text)
+    out.update(cv.clean(d))
+    _write(files.ROOT / "me" / ".settings.json", json.dumps(out, ensure_ascii=False, indent=1))
+    rows = [("Name", out["name"]), ("Email", out["email"]), ("Phone", out["phone"]), ("Address", out["address"]), ("Links", out["links"])]
+    text = "# Personal profile\n\n" + "\n".join(f"- {a}: {b}" for a, b in rows if b) + cv.note(out)
+    if out["interests"]:
+        text += "\n\n## Interests\n\n" + "\n".join(
+            f"- {i['name']}" + (f": {', '.join(i['keywords'])}" if i["keywords"] else "") for i in out["interests"])
+    _note(files.ROOT / "me", "Personal profile.md", text)
     return out
 
 

@@ -14,6 +14,8 @@ def reply(b):
         t = user.lower()
         tool = next((k for k in ("weather", "news", "research") if k in t), "wikipedia" if "who" in t else "chat")
         return json.dumps({"tool": tool, "detail": ""})
+    if "title" in props:
+        return json.dumps({"title": "About honey"})
     if "ratings" in props:
         ids = [int(i) for i in re.findall(r"(?m)^(\d+)\.", user)]
         return json.dumps({"ratings": [{"id": i, "topic": 1, "score": 5 + i % 5} for i in ids] + [{"id": 9999, "topic": 1, "score": 10}]})

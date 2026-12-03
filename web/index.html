@@ -10,6 +10,7 @@
 <header>
   <strong>Local AI</strong>
   <nav id="nav" hidden>
+    <button id="to-side" type="button" aria-expanded="false" aria-controls="side">History</button>
     <button id="to-chat" type="button">Chat</button>
     <button id="to-space" type="button" hidden>My Space</button>
     <button id="to-options" type="button">Options</button>
@@ -27,6 +28,13 @@
     </form>
     <p id="login-error" class="error" role="alert"></p>
   </section>
+
+  <aside id="side" aria-label="Saved chats" hidden>
+    <div class="newshead"><h2>Chat history</h2><button id="side-close" type="button">Hide</button></div>
+    <button id="chat-new" class="main" type="button">New chat</button>
+    <p id="side-note" class="hint" role="status"></p>
+    <ul id="chats"></ul>
+  </aside>
 
   <section id="chat" hidden>
     <div id="home">

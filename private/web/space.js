@@ -318,6 +318,17 @@ window.addEventListener("beforeunload", (ev) => { if (dirty) ev.preventDefault()
 // asking the AI
 const SCOPES = { personal: "Personal", business: "Business", both: "Both" };
 let scope = "both", turns = [], asking = null;
+let frameKey = "", keepIt = false, answer = null;  // only in the chat page's frame
+async function keepAnswer() {
+  if (EMBED && keepIt && frameKey && answer) await post("/api/kept", { key: frameKey, ...answer }).catch(() => step("This answer could not be saved.", true));
+}
+async function showKept(key) {
+  try {
+    const d = await get("/api/kept/" + key), card = el("div", undefined, "turn"), body = el("div");
+    write(body, d.text, d.sources); card.append(el("strong", d.q), body, sourceList(d)); $("qa-list").replaceChildren(card);
+    window.spaceTurns = { scope: d.scope, list: [{ q: d.q, a: d.text.slice(0, 5000) }] };
+  } catch (e) { step(e.message, true); }
+}
 function showScopes(all) {
   $("qa-scope").textContent = "";
   if (!(scope in all)) { scope = "both"; turns = []; }
@@ -424,7 +435,7 @@ $("qa-form").addEventListener("submit", async (ev) => {
     if (!end) throw new Error("The answer stopped early. Try again.");
     write(body, text, end.sources); card.append(sourceList(end));
     turns.push({ q, a: text.slice(0, 5000) });
-    if (EMBED) window.spaceTurns = { scope, list: turns };
+    if (EMBED) { window.spaceTurns = { scope, list: turns.slice(-1) }; answer = { q, scope, text, sources: end.sources, cut: end.cut, unread: end.unread }; keepAnswer(); }
     step("");
   } catch (e) {
     if (me.signal.aborted) { if (asking === me) { body.append(el("p", "Stopped.", "hint")); step(""); } }
@@ -447,11 +458,14 @@ function askWaiting() {
   if (!waiting || !token) return;
   const w = waiting;
   waiting = null;
+  if (w.show) { showKept(w.show); return; }
   scope = w.scope;
+  turns = [];
   // earlier answers in this chat sit in other My Space frames, which only My Space can read
   for (let i = 0; i < window.parent.frames.length; i++) {
-    try { const f = window.parent.frames[i]; if (f !== window && f.spaceTurns?.scope === scope) turns = f.spaceTurns.list.slice(-2); } catch { /* another site's frame */ }
+    try { const f = window.parent.frames[i]; if (f !== window && f.spaceTurns?.scope === scope) turns.push(...f.spaceTurns.list); } catch { /* another site's frame */ }
   }
+  turns = turns.slice(-2);
   $("qa-q").value = w.question;
   $("qa-form").requestSubmit();
 }
@@ -461,9 +475,21 @@ if (EMBED) {
     if (ev.origin === location.origin && typeof ev.data?.spaceToken === "string") { setToken(ev.data.spaceToken); opened(); return; }
     if (ev.source !== window.parent || !CHAT.includes(ev.origin)) return;
     chat = ev.origin;
-    if (typeof ev.data?.question !== "string" || asking) { tell("ready"); return; }
-    waiting = { question: ev.data.question.slice(0, 1000), scope: ev.data.scope in SCOPES ? ev.data.scope : "both" };
-    if (token) askWaiting(); else tell("locked");
+    const m = ev.data || {}, isKey = (k) => typeof k === "string" && /^[0-9a-f]{32}$/.test(k);
+    if (m.keep === true) { keepIt = true; keepAnswer(); return; }
+    if (Array.isArray(m.forget)) {
+      const keys = m.forget.filter(isKey).slice(0, 1000);
+      if (token && keys.length) post("/api/kept/forget", { keys }).then(() => window.parent.postMessage({ forgot: keys }, chat), () => {});
+      return;
+    }
+    if (asking) return;
+    if (isKey(m.show)) waiting = { show: m.show };
+    else if (typeof m.question === "string") {
+      if (isKey(m.key)) frameKey = m.key;
+      keepIt = keepIt || m.save === true;
+      waiting = { question: m.question.slice(0, 1000), scope: m.scope in SCOPES ? m.scope : "both" };
+    } else { tell("ready"); return; }
+    if (token) { tell("open"); askWaiting(); } else tell("locked");
   });
   new ResizeObserver(() => tell("size")).observe(document.body);
   $("unlock").onclick = () => window.open("/?unlock");

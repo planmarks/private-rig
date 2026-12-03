@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
@@ -12,7 +13,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
-from . import files, store
+from . import cv, files, store
 
 api = APIRouter(prefix="/api")
 S = Field("", max_length=1000)
@@ -23,6 +24,31 @@ class Interest(BaseModel):
     keywords: list[str] = Field([], max_length=20)
 
 
+class Period(BaseModel):
+    start: str = S
+    end: str = S
+    now: bool = False
+    place: str = S
+    text: str = Field("", max_length=5000)
+
+
+class Education(Period):
+    school: str = S
+    degree: str = S
+
+
+class Experience(Period):
+    kind: str = S
+    title: str = S
+    org: str = S
+    link: str = S
+
+
+class Skill(BaseModel):
+    name: str = S
+    detail: str = S
+
+
 class Me(BaseModel):
     name: str = S
     email: str = S
@@ -31,18 +57,37 @@ class Me(BaseModel):
     tone: str = S
     tone_own: str = S
     interests: list[Interest] = Field([], max_length=40)
+    headline: str = S
+    links: str = S
+    about: str = Field("", max_length=4000)
+    education: list[Education] = Field([], max_length=50)
+    experience: list[Experience] = Field([], max_length=100)
+    skills: list[Skill] = Field([], max_length=150)
 
 
 @api.get("/me")
 def me():
-    return {**biz.me(), "tones": biz.TONES}
+    return {**biz.me(), "tones": biz.TONES, "kinds": cv.KINDS}
 
 
 @api.post("/me")
 def me_save(b: Me):
-    biz.save_me(b.model_dump())
+    biz.save_me(b.model_dump(exclude_unset=True))
     store.wake()
     return {"ok": True}
+
+
+class Cv(BaseModel):
+    lang: Literal["en", "et"] = "en"
+    address: bool = True
+    interests: bool = True
+
+
+@api.post("/me/cv")
+def me_cv(b: Cv):
+    path = cv.export(b.lang, b.address, b.interests)
+    store.wake()
+    return {"path": path}
 
 
 class Service(BaseModel):

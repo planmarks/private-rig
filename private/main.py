@@ -4,6 +4,7 @@ import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
@@ -11,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app import auth
+from app import auth, config
 
 from . import ask, files, store
 from .business_api import api
@@ -330,6 +331,57 @@ def ask_(b: Ask):
         async for d in ask.answer(b.question.strip(), b.scope, [(t.q, t.a) for t in b.before]):
             yield json.dumps(d) + "\n"
     return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+
+# answers shown in a saved chat. The chat program knows only the key.
+KEY = r"^[0-9a-f]{32}$"
+
+
+class Source(BaseModel):
+    n: int
+    path: str = Field(max_length=2000)
+    time: float
+    old: bool
+    used: bool
+    text: str = Field(max_length=1000)
+
+
+class Kept(BaseModel):
+    key: str = Field(pattern=KEY)
+    q: str = Field(max_length=1000)
+    scope: str = Field(max_length=40)
+    text: str = Field(max_length=100_000)
+    sources: list[Source] = Field([], max_length=200)
+    cut: bool = False
+    unread: int = 0
+
+
+def _kept(key):
+    return config.STATE / "answers" / f"{key}.json"
+
+
+@app.post("/api/kept")
+def keep(b: Kept):
+    config.atomic_write(_kept(b.key), b.model_dump_json())
+    return {"ok": True}
+
+
+@app.get("/api/kept/{key}")
+def kept(key: str):
+    if not re.fullmatch("[0-9a-f]{32}", key) or not _kept(key).is_file():
+        raise HTTPException(404, "This answer was not saved.")
+    return json.loads(_kept(key).read_text(encoding="utf-8"))
+
+
+class Keys(BaseModel):
+    keys: list[Annotated[str, Field(pattern=KEY)]] = Field(max_length=1000)
+
+
+@app.post("/api/kept/forget")
+def forget(b: Keys):
+    for k in b.keys:
+        _kept(k).unlink(missing_ok=True)
+    return {"ok": True}
 
 
 @app.get("/api/models")

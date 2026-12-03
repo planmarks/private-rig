@@ -60,6 +60,12 @@ def get(i):
     return _jobs.get(i)
 
 
+def cancel(kind):
+    for j in list(_jobs.values()):
+        if j.kind == kind:
+            j.cancel()
+
+
 def active(kind):
     """The id of a waiting or running job of this kind."""
     return next((j.id for j in list(_jobs.values()) if j.kind == kind and j.status in ("waiting", "running")), None)

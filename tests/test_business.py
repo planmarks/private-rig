@@ -52,6 +52,45 @@ def test_personal(c):  # noqa: F811
     (ROOT / "me/.settings.json").unlink()
 
 
+def test_cv(c):  # noqa: F811
+    long = "\n".join(f"- Point {n} with several words, so that the list is long enough to need a new page" for n in range(40))
+    d = {"name": "Kim Õun", "email": "k@x.ee", "address": "Pikk 1", "headline": "Maker", "about": "I make things.", "tone": "formal",
+         "interests": [{"name": "Hiking", "keywords": ["maps"]}],
+         "education": [{"school": "Old School", "start": "2001", "end": "2005"}, {"school": "Uni", "degree": "BSc Бакалавр", "start": "9.2010", "end": "2013-06"}, {}],
+         "experience": [{"kind": "job", "title": "First job", "org": "A", "start": "2014", "end": "2016", "text": long},
+                        {"kind": "job", "title": "Now job " + "very " * 25 + "long", "org": "B", "start": "01/2020", "now": True},
+                        {"kind": "project", "title": "W" * 140, "link": "https://x.ee/" + "a" * 200}],
+         "skills": [{"name": "Python", "detail": "10 years"}, {"name": "Welding"}]}
+    assert c.post("/api/me", json=d).status_code == 200
+    m = c.get("/api/me").json()
+    assert len(m["education"]) == 2 and m["education"][1]["start"] == "09.2010" and m["education"][1]["end"] == "06.2013"
+    assert c.post("/api/me", json={"name": "Kim Õun", "phone": "55"}).status_code == 200  # an older page keeps the rest
+    assert c.get("/api/me").json()["skills"] == m["skills"]
+    note = (ROOT / "me/Personal profile.md").read_text(encoding="utf-8")
+    assert "## Skills" in note and "First job" in note
+    r = c.post("/api/me/cv", json={"lang": "en", "address": False, "interests": True}).json()
+    pdf = PdfReader(ROOT / r["path"])
+    t = "\n".join(p.extract_text() for p in pdf.pages)
+    assert r["path"].startswith("me/CV/CV Kim Õun") and len(pdf.pages) > 1 and "Kim Õun" in pdf.metadata.title
+    spots = [t.index(x) for x in ("Kim Õun", "Profile", "Work experience", "Now job", "01.2020 – present", "First job", "Projects", "Education", "BSc Бакалавр",
+                                  "Old School", "Skills", "Python: 10 years", "Welding", "Interests", "Hiking: maps")]
+    assert spots == sorted(spots) and "Pikk 1" not in t and "formal" not in t.lower()
+    t = PdfReader(ROOT / c.post("/api/me/cv", json={"lang": "et"}).json()["path"]).pages[0].extract_text()
+    assert "Töökogemus" in t and "Pikk 1" in t
+    for bad in ({"education": [{"degree": "", "start": "2001"}]}, {"experience": [{"title": "x", "start": "13.2001"}]}, {"skills": [{"detail": "x"}]},
+                {"experience": [{"title": "x", "start": "2010", "end": "2009"}]}, {"experience": [{"title": "x", "end": "2010", "now": True}]}):
+        assert c.post("/api/me", json=bad).status_code == 400
+    assert c.get("/api/me").json()["experience"] == m["experience"]
+    assert c.post("/api/me/cv", json={"lang": "xx"}).status_code == 422
+    assert TestClient(main.app, base_url="http://localhost:8081").post("/api/me/cv", json={}).status_code == 401
+    for p in (ROOT / "me/CV").iterdir():
+        p.unlink()
+    (ROOT / "me/CV").rmdir()
+    (ROOT / "me/Personal profile.md").unlink()
+    (ROOT / "me/.settings.json").unlink()
+    assert c.post("/api/me/cv", json={}).status_code == 400
+
+
 def test_company_folders_and_rules(c, co):  # noqa: F811
     d = ROOT / biz.folder(co)
     assert d.name == "Test Firm OÜ" and d.parent == ROOT / "business"
@@ -212,3 +251,38 @@ def test_hidden_details_are_not_reachable(c, co):  # noqa: F811
     assert c.get("/api/raw", params={"path": p}).status_code == 400
     assert json.loads((ROOT / p).read_text(encoding="utf-8"))["id"] == co
     assert not [x for x, _ in files.walk() if "/." in x]
+
+
+def test_counts_are_exact(c, co, monkeypatch):  # noqa: F811
+    from private import ask
+    c.post(f"/api/company/{co}/clients/add", json={"clients": [{"name": f"Klient {n}", "address": "Pikk tee 5, Tartu " * 5} for n in range(31)]})
+    store.scan()
+    monkeypatch.setattr(ask, "models", None)  # simple counts need no model
+    for q in ("How many clients do we have?", "how many clients does Test: Firm O\u00dc have", "What is the total number of my customers?", "Count all clients"):
+        _, text, end = asked(c, q)
+        assert "32 clients" in text and end["sources"][0]["path"].endswith("Clients.md"), q
+    for q in ("List all our clients", "Who are my clients?"):
+        assert asked(c, q, "business")[1].count("\n- ") == 32, q
+    _, text, _ = asked(c, "List them all", "business", [{"q": "How many clients do we have?", "a": "32"}])
+    assert text.count("\n- ") == 32
+    assert "32 clients" in asked(c, "How many clients do we have?", f"company:{co}")[1]
+    assert "1 company" in asked(c, "How many companies do I have?", "business")[1]
+    monkeypatch.undo()
+    from private import facts
+    found, plain = facts.find("Which clients are in Tartu?", "", "both")
+    assert found and not plain  # something else is asked, so the model answers, with the exact list
+    assert "has 32 clients" in facts.sources(found)[0]["text"]
+    assert facts.find("How many clients do we have?", "", "personal") == ([], False)
+    assert facts.find("When does the rent end?", "How many clients do we have?", "both") == ([], False)
+
+
+def test_kept_answers(c):  # noqa: F811
+    k = "a" * 32
+    d = {"key": k, "q": "q", "scope": "both", "text": "secret", "sources": [{"n": 1, "path": "me/a.md", "time": 1, "old": False, "used": True, "text": "x"}]}
+    t = TestClient(main.app, base_url="http://localhost:8081")
+    assert t.post("/api/kept", json=d).status_code == 401 and t.get("/api/kept/" + k).status_code == 401
+    assert t.post("/api/kept/forget", json={"keys": [k]}).status_code == 401
+    assert c.post("/api/kept", json={**d, "key": "../x"}).status_code == 422
+    assert c.post("/api/kept", json=d).status_code == 200 and c.get("/api/kept/" + k).json()["text"] == "secret"
+    assert c.post("/api/kept/forget", json={"keys": ["../" + k]}).status_code == 422
+    assert c.post("/api/kept/forget", json={"keys": [k]}).status_code == 200 and c.get("/api/kept/" + k).status_code == 404

@@ -641,3 +641,58 @@ def test_first_setup(monkeypatch):
     setup.model("qwen3.5:2b")
     assert set(config.load()["models"].values()) == {"qwen3.5:2b"}
     config.update(lambda s: s["models"].update(before))
+
+
+def _wait(client, job):
+    for _ in range(100):
+        j = client.get("/api/job/" + job).json()
+        if j["status"] in ("done", "failed", "stopped"):
+            return j
+        time.sleep(0.05)
+
+
+def test_saved_chats(client):
+    from app import chats
+    client.post("/api/login", json={"password": "correct horse battery"})
+    assert TestClient(main.app).get("/api/chats").status_code == 401
+    i = client.post("/api/chats", json={"turns": [{"role": "user", "text": "Tell me about honey", "tool": "chat"}, {"role": "ai", "text": "It is sweet.", "tool": "chat"}]}).json()["id"]
+    assert client.get("/api/chats").json()["chats"][0]["title"] == "Tell me about honey"
+    _wait(client, client.post("/api/ask", json={"text": "And more?", "mode": "chat", "chat": i}).json()["job"])
+    d = client.get("/api/chats/" + i).json()
+    assert [t["role"] for t in d["turns"]] == ["user", "ai", "user", "ai"] and d["job"] is None and d["turns"][3]["text"]
+    for _ in range(100):
+        if chats.get(i)["titled"]:
+            break
+        time.sleep(0.05)
+    assert chats.get(i)["title"] == "About honey"
+    k = "b" * 32
+    assert client.post(f"/api/chats/{i}/add", json={"turns": [{"role": "user", "text": "q"}, {"role": "ai", "tool": "space", "key": k, "scope": "both"}]}).status_code == 200
+    client.post(f"/api/chats/{i}/delete", json={})
+    assert client.get("/api/chats/" + i).status_code == 404 and client.get("/api/chats").json() == {"chats": [], "forget": [k]}
+    assert client.post("/api/ask", json={"text": "x", "mode": "chat", "chat": i}).status_code == 404
+    client.post("/api/chats/forgotten", json={"keys": [k]})
+    assert client.get("/api/chats").json()["forget"] == []
+    for bad in ("../auth", "x", "0" * 16):
+        assert client.get("/api/chats/" + bad).status_code == 404
+
+
+def test_failed_answer_is_in_the_chat(client, monkeypatch):
+    i = client.post("/api/chats", json={"turns": [{"role": "user", "text": "a"}, {"role": "ai", "text": "b"}]}).json()["id"]
+
+    def fail(*a):
+        raise llm.LLMError("No model")
+    monkeypatch.setattr(router, "handle", fail)
+    assert _wait(client, client.post("/api/ask", json={"text": "x", "mode": "chat", "chat": i}).json()["job"])["status"] == "failed"
+    assert client.get("/api/chats/" + i).json()["turns"][-1]["error"] == "No model"
+    client.post(f"/api/chats/{i}/delete", json={})
+
+
+def test_a_question_does_not_wait_for_a_title(client):
+    def slow(j):
+        for _ in range(200):
+            time.sleep(0.05)
+            j.check()
+    title = jobs.start("title", slow)
+    t = time.time()
+    _wait(client, client.post("/api/ask", json={"text": "hello", "mode": "chat"}).json()["job"])
+    assert title.status == "stopped" and time.time() - t < 5

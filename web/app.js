@@ -29,12 +29,14 @@ async function api(path, body) {
 function show(name) {
   for (const s of ["login", "chat", "options"]) $(s).hidden = s !== name;
   $("nav").hidden = name === "login";
+  $("to-side").hidden = name !== "chat";
+  showSide(name === "chat" && sideOpen);
   for (const n of ["chat", "options"]) {
     if (n === name) $("to-" + n).setAttribute("aria-current", "page"); else $("to-" + n).removeAttribute("aria-current");
   }
   if (name === "login") closeNews();
   if (name === "options") loadOptions();
-  if (name === "chat") { loadNow(); loadPrices(); }
+  if (name === "chat") { loadNow(); loadPrices(); loadChats(); }
 }
 
 // Safe text display: builds elements, never uses raw HTML.
@@ -251,20 +253,27 @@ function addMsg(cls) {
 }
 
 // My Space answers in its own frame. This page can send a question in, but cannot read what is inside.
-function askSpace(box, text) {
+function askSpace(box, text, key, files, again) {
   box.textContent = "";
   box.append(el("div", NAMES.space, "steps"));
   if (!LOCAL) { box.append(el("p", "My Space works only on the computer that runs Local AI.", "error")); return; }
   const origin = `http://${location.hostname}:8081`, f = el("iframe", undefined, "space");
+  f.dataset.key = key;
   f.title = "Answer from My Space"; f.src = origin + "/embed";
   const on = (ev) => {
     if (!f.isConnected) { window.removeEventListener("message", on); return; }
     if (ev.origin !== origin || ev.source !== f.contentWindow) return;
+    if (ev.data?.space === "open" && forget.length) f.contentWindow.postMessage({ forget }, origin);
+    if (Array.isArray(ev.data?.forgot)) {
+      const gone = ev.data.forgot.filter((k) => forget.includes(k));
+      forget = forget.filter((k) => !gone.includes(k));
+      if (gone.length) api("/api/chats/forgotten", { keys: gone }).catch(() => {});
+    }
     const h = Number(ev.data?.height);
     if (h > 0) f.style.height = Math.min(Math.max(h, 90), 4000) + "px";
   };
   window.addEventListener("message", on);
-  f.onload = () => f.contentWindow.postMessage({ question: text, scope: $("scope").value }, origin);
+  f.onload = () => f.contentWindow.postMessage(again ? { show: key } : { question: text, scope: files, key, save: !!chatId }, origin);
   box.append(f);
 }
 
@@ -272,25 +281,58 @@ $("ask").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const text = $("text").value.trim();
   if (!text && mode !== "news" && mode !== "weather") return;
-  const used = mode;
+  const used = mode, no = chatNo;
+  if (used === "space" && text.length > 1000) { addMsg("ai").append(el("p", "Questions for My Space can be up to 1000 letters.", "error")); return; }
   closeNews();
   $("home").hidden = true;
+  $("send").disabled = true;
   addMsg("user").textContent = text || NAMES[used];
   $("text").value = "";
   if (used === "space") {
-    if (text.length > 1000) { addMsg("ai").append(el("p", "Questions for My Space can be up to 1000 letters.", "error")); return; }
-    askSpace(addMsg("ai"), text); return;
+    try {
+      await saveChat();
+      if (no !== chatNo) return;
+      await spaceTurn(addMsg("ai"), text, text, used);
+    } catch (e) { if (no === chatNo) addMsg("ai").append(el("p", e.message, "error")); }
+    if (no === chatNo) $("send").disabled = false;
+    return;
   }
-  $("send").disabled = true;
   const box = addMsg("ai"), steps = el("div", "Starting", "steps"), stop = el("button", "Stop");
   stop.type = "button";
   box.append(steps, stop);
+  let mine = "";
   try {
-    const { job } = await api("/api/ask", { text, mode: used, level: $("level").value, history: history.slice(-12) });
+    await saveChat();
+    if (no !== chatNo) return;
+    const { job } = await api("/api/ask", { text, mode: used, level: $("level").value, history: history.slice(-12), chat: mine = chatId });
+    if (no !== chatNo) { if (!mine) stopJob(job); return; }
+    if (!chatId) firstJob = job;
     stop.onclick = () => { stop.disabled = true; api("/api/job/" + job + "/stop", {}).catch(() => {}); };
     const r = await follow(job, (j) => { steps.textContent = j.status === "waiting" ? "Waiting for another job" : j.steps.at(-1) || "Starting"; });
+    if (no !== chatNo) return;
+    firstJob = null;
+    if (r.tool === "space") await spaceTurn(box, text.slice(0, 1000), text, used, true);
+    else {
+      showAnswer(box, r);
+      turn({ role: "user", text, tool: used }, { role: "ai", ...answerOf(r) });
+      if (text) history.push(...pair(text, r.text));
+    }
+    if (chatId) { loadChats(); setTimeout(loadChats, 8000); }
+  } catch (e) {
+    if (no !== chatNo) return;
+    firstJob = null;
     box.textContent = "";
-    if (r.tool === "space") { $("send").disabled = false; askSpace(box, text.slice(0, 1000)); return; }
+    box.append(el("p", e.message, "error"));
+    turn({ role: "user", text, tool: used }, { role: "ai", error: e.message });
+  }
+  $("send").disabled = false;
+  box.scrollIntoView({ block: "nearest" });
+});
+
+const answerOf = ({ text, tool, articles, saved }) => Object.fromEntries(Object.entries({ text, tool, articles, saved }).filter(([, v]) => v));
+const pair = (q, a) => [{ role: "user", content: q }, { role: "assistant", content: a.replace(/^!\[\]\(\/api\/thumb\/.*\)$/gm, "").slice(0, 4000) }];
+function showAnswer(box, r) {
+    box.textContent = "";
     if (r.tool) box.append(el("div", NAMES[r.tool], "steps"));
     render(box, r.text);
     if (r.articles) {
@@ -305,14 +347,103 @@ $("ask").addEventListener("submit", async (ev) => {
       box.append(ol);
     }
     if (r.saved) box.append(el("div", "Saved: " + r.saved, "steps"));
-    if (text) history.push({ role: "user", content: text }, { role: "assistant", content: r.text.replace(/^!\[\]\(\/api\/thumb\/.*\)$/gm, "").slice(0, 4000) });
-  } catch (e) {
-    box.textContent = "";
-    box.append(el("p", e.message, "error"));
+}
+
+// Saved chats. The first question and answer stay only on the page; from the second question on, the chat is saved.
+let chatId = "", chatNo = 0, first = [], firstJob = null, forget = [], sideOpen = window.innerWidth >= 1080;
+try { if (localStorage.getItem("side") && window.innerWidth >= 1080) sideOpen = localStorage.getItem("side") === "1"; } catch { /* default */ }
+const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+function turn(...t) { if (!chatId) first.push(...t); }
+async function saveChat() {
+  if (chatId || first.length < 2) return;
+  const no = chatNo, { id } = await api("/api/chats", { turns: first });
+  if (no !== chatNo) return;
+  chatId = id; first = [];
+  for (const f of document.querySelectorAll("#messages iframe.space")) f.contentWindow.postMessage({ keep: true }, new URL(f.src).origin);
+  loadChats();
+}
+async function spaceTurn(box, q, text, tool, asked) {
+  const key = newKey(), files = $("scope").value, t = [{ role: "user", text, tool }, { role: "ai", text: "", tool: "space", key, scope: files }];
+  if (chatId) await api(`/api/chats/${chatId}/add`, { turns: asked ? t.slice(1) : t });
+  else turn(...t);
+  askSpace(box, q, key, files);
+  if (chatId) { loadChats(); setTimeout(loadChats, 8000); }
+}
+function newChat() {
+  chatNo++;
+  if (firstJob) stopJob(firstJob);
+  firstJob = null; chatId = ""; first = []; history = [];
+  $("messages").textContent = ""; $("home").hidden = false; $("send").disabled = false;
+  closeNews();
+  markChat();
+}
+function markChat() { for (const li of $("chats").children) li.classList.toggle("on", li.dataset.id === chatId); }
+function showSide(on) {
+  $("side").hidden = !on;
+  $("to-side").setAttribute("aria-expanded", on);
+  document.body.classList.toggle("sided", on);
+}
+function setSide(on) {
+  sideOpen = on; showSide(on);
+  try { if (window.innerWidth >= 1080) localStorage.setItem("side", on ? "1" : "0"); } catch { /* not remembered */ }
+  if (on) loadChats();
+}
+async function loadChats() {
+  let r;
+  try { r = await api("/api/chats"); } catch { return; }
+  forget = r.forget;
+  $("chats").textContent = "";
+  $("side-note").textContent = r.chats.length ? "" : "A chat is saved here when you send a second message.";
+  for (const c of r.chats) {
+    const li = el("li"), go = el("button", undefined, "go"), del = el("button", "Delete", "del");
+    li.dataset.id = c.id; go.type = del.type = "button"; go.title = c.title;
+    go.append(el("span", c.title), el("small", new Date(c.time * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })));
+    go.onclick = () => openChat(c.id);
+    del.setAttribute("aria-label", "Delete chat " + c.title);
+    del.onclick = async () => {
+      if (!confirm(`Delete the chat "${c.title}"? This cannot be undone.`)) return;
+      try { await api(`/api/chats/${c.id}/delete`, {}); } catch (e) { $("side-note").textContent = e.message; return; }
+      if (c.id === chatId) newChat();
+      loadChats();
+    };
+    li.append(go, del); $("chats").append(li);
   }
+  markChat();
+}
+async function openChat(id) {
+  if (window.innerWidth < 1080) setSide(false);
+  if (id === chatId) return;
+  newChat();
+  const no = chatNo;
+  let d;
+  try { d = await api("/api/chats/" + id); } catch (e) { if (no === chatNo) $("side-note").textContent = e.message; return; }
+  if (no !== chatNo) return;
+  chatId = id; $("home").hidden = true;
+  let q = null;
+  for (const t of d.turns) {
+    if (t.role === "user") { addMsg("user").textContent = t.text || NAMES[t.tool] || ""; q = t; continue; }
+    const box = addMsg("ai");
+    if (t.error) box.append(el("p", t.error, "error"));
+    else if (t.key) askSpace(box, "", t.key, t.scope, true);
+    else { showAnswer(box, { ...t, text: t.text || "" }); if (q?.text) history.push(...pair(q.text, t.text || "")); }
+  }
+  markChat();
+  if (!d.job) return;
+  $("send").disabled = true;
+  const box = addMsg("ai"), steps = el("div", "Starting", "steps"), stop = el("button", "Stop");
+  stop.type = "button"; stop.onclick = () => { stop.disabled = true; stopJob(d.job); };
+  box.append(steps, stop);
+  try {
+    const r = await follow(d.job, (j) => { steps.textContent = j.status === "waiting" ? "Waiting for another job" : j.steps.at(-1) || "Starting"; });
+    if (no !== chatNo) return;
+    if (r.tool === "space") await spaceTurn(box, q.text.slice(0, 1000), q.text, q.tool, true);
+    else { showAnswer(box, r); if (q?.text) history.push(...pair(q.text, r.text)); }
+  } catch (e) { if (no !== chatNo) return; box.textContent = ""; box.append(el("p", e.message, "error")); }
   $("send").disabled = false;
-  box.scrollIntoView({ block: "nearest" });
-});
+}
+$("chat-new").onclick = () => { newChat(); if (window.innerWidth < 1080) setSide(false); $("text").focus(); };
+$("side-close").onclick = () => setSide(false);
+$("to-side").onclick = () => setSide($("side").hidden);
 
 $("text").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !$("send").disabled) { e.preventDefault(); $("ask").requestSubmit(); }
@@ -666,6 +797,6 @@ $("to-chat").onclick = () => show("chat");
 $("to-space").hidden = !LOCAL;
 $("to-space").onclick = () => { location.href = "http://localhost:8081/"; };
 $("to-options").onclick = () => { note(""); fillForms = true; show("options"); };
-$("logout").onclick = act(async () => { await api("/api/logout", {}); history = []; $("messages").textContent = ""; $("home").hidden = false; show("login"); });
+$("logout").onclick = act(async () => { await api("/api/logout", {}); newChat(); $("chats").textContent = ""; show("login"); });
 
 api("/api/options").then(() => show("chat")).catch(() => show("login"));
