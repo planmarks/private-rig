@@ -1,0 +1,48 @@
+[Unit]
+Description=Local AI: My Space (private files)
+After=network.target
+
+[Service]
+User=aiprivate
+Group=aiprivate
+UMask=0007
+WorkingDirectory=/opt/local-ai
+ExecStart=/opt/local-ai/venv/bin/uvicorn private.main:app --host 127.0.0.1 --port 8081 --no-server-header --no-access-log
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=LOCALAI_STATE=/var/lib/local-private
+
+# Private files: this program can only talk to the laptop itself.
+IPAddressDeny=any
+# only these two, so name lookups through the system helper at 127.0.0.53 are blocked too
+IPAddressAllow=127.0.0.1 ::1
+StateDirectory=local-private
+StateDirectoryMode=0700
+ProtectSystem=strict
+ReadWritePaths=/srv/ai-workspace/knowledge
+InaccessiblePaths=-/srv/ai-workspace/digests -/srv/ai-workspace/research -/srv/ai-workspace/invoices -/srv/ai-library -/var/lib/local-ai -/run/systemd/resolve -/run/dbus
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=1500M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

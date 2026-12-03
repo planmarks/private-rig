@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Space</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/space.css">
+</head>
+<body>
+<header>
+  <strong>My Space</strong>
+  <nav id="nav" hidden>
+    <button id="to-chat" type="button">Chat</button>
+    <button id="lock" type="button">Lock</button>
+  </nav>
+</header>
+<main>
+  <section id="login" hidden>
+    <h1>My Space</h1>
+    <p class="hint">Your private files. This part cannot reach the internet.</p>
+    <form id="login-form">
+      <label for="pw">My Space password</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <button class="main">Open</button>
+    </form>
+    <p id="login-error" class="error" role="alert"></p>
+  </section>
+
+  <section id="space" hidden>
+    <form id="find" role="search">
+      <input id="q" type="search" placeholder="Search names and text inside files" aria-label="Search your files">
+    </form>
+    <div id="tabs" role="group" aria-label="Part of My Space"></div>
+    <div class="panel" id="box">
+      <div id="crumbs"></div>
+      <div id="tools" class="tools">
+        <button id="up" class="main" type="button">Upload</button>
+        <button id="note" type="button">New note</button>
+        <button id="dir" type="button">New folder</button>
+        <input id="pick" type="file" multiple hidden>
+      </div>
+      <p id="msg" role="status"></p>
+      <div id="list"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="view" aria-labelledby="view-title">
+  <div class="newshead"><h2 id="view-title"></h2><button id="view-close" type="button">Close</button></div>
+  <p id="view-info" class="hint"></p>
+  <div id="view-body"></div>
+  <p id="view-msg" role="status"></p>
+  <div id="view-tools" class="tools"></div>
+</dialog>
+
+<dialog id="ask" aria-labelledby="ask-title">
+  <form id="ask-form">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text"></p>
+    <label id="ask-label" for="ask-input"></label>
+    <input id="ask-input" maxlength="150" autocomplete="off">
+    <select id="ask-select" aria-label="Folder"></select>
+    <div class="tools">
+      <button class="main" id="ask-ok"></button>
+      <button id="ask-no" type="button">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<script src="/space.js"></script>
+</body>
+</html>

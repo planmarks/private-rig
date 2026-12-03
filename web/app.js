@@ -633,6 +633,9 @@ $("login-form").addEventListener("submit", async (ev) => {
   catch (e) { $("login-error").textContent = e.message; }
 });
 $("to-chat").onclick = () => show("chat");
+// My Space is a separate program that only opens on the laptop itself
+$("to-space").hidden = !["localhost", "127.0.0.1"].includes(location.hostname);
+$("to-space").onclick = () => { location.href = "http://localhost:8081/"; };
 $("to-options").onclick = () => { note(""); fillForms = true; show("options"); };
 $("logout").onclick = act(async () => { await api("/api/logout", {}); history = []; $("messages").textContent = ""; $("home").hidden = false; show("login"); });
 

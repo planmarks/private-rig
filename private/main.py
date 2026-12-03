@@ -1,0 +1,309 @@
+"""My Space: the web server for private files. The system blocks this program from the internet."""
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from app import auth
+
+from . import files, store
+
+auth.AGE = 12 * 3600
+HERE = Path(__file__).resolve().parent
+PAGES = {"": HERE / "web/index.html", "space.js": HERE / "web/space.js", "space.css": HERE / "web/space.css",
+         "style.css": HERE.parent / "web/style.css"}
+HOSTS = {"localhost", "127.0.0.1"}
+
+
+@asynccontextmanager
+async def start(_):
+    store.setup()
+    threading.Thread(target=store.forever, daemon=True).start()
+    yield
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=start)
+
+
+def token(req):
+    return req.headers.get("authorization", "").removeprefix("Bearer ")
+
+
+@app.middleware("http")
+async def guard(req: Request, call_next):
+    host = (urlsplit("//" + req.headers.get("host", "")).hostname or "")
+    if host not in HOSTS:
+        return JSONResponse({"detail": "Open this page on the laptop at http://localhost:8081"}, 403)
+    if req.method not in ("GET", "HEAD", "POST"):
+        return JSONResponse({"detail": "Not allowed"}, 405)
+    path = req.url.path
+    if path.startswith("/api/"):
+        # the key travels in a header, not a cookie, so the chat program can never receive it
+        if path != "/api/login" and not auth.valid(token(req)):
+            return JSONResponse({"detail": "Please log in"}, 401)
+        if req.method == "POST" and path != "/api/upload":
+            size = req.headers.get("content-length", "")
+            if not size.isdigit() or int(size) > 3_000_000:
+                return JSONResponse({"detail": "Too long"}, 413)
+            if not req.headers.get("content-type", "").startswith("application/json"):
+                return JSONResponse({"detail": "JSON only"}, 415)
+    r = await call_next(req)
+    r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                                            "img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.exception_handler(files.Bad)
+async def bad(_, e):
+    return JSONResponse({"detail": str(e)}, 400)
+
+
+@app.exception_handler(PermissionError)
+async def denied(_, e):
+    return JSONResponse({"detail": "This program may not open or change that. Run the installer again to fix file permissions."}, 403)
+
+
+@app.exception_handler(OSError)
+async def broken(_, e):
+    return JSONResponse({"detail": f"The disk refused: {e.strerror or type(e).__name__}"}, 500)
+
+
+class Login(BaseModel):
+    password: str = Field(max_length=500)
+
+
+@app.post("/api/login")
+def login(b: Login, req: Request):
+    try:
+        t = auth.login(b.password, req.client.host)
+    except PermissionError:
+        raise HTTPException(429, "Too many wrong tries. Wait 5 minutes.")
+    if not t:
+        raise HTTPException(401, "Wrong password")
+    return {"token": t}
+
+
+@app.post("/api/logout")
+def logout(req: Request):
+    auth.logout(token(req))
+    return {"ok": True}
+
+
+@app.get("/api/list")
+def list_(path: str = "", space: str = ""):
+    if space in files.SPACES and not path:
+        tops = files.SPACES[space]
+        if len(tops) == 1:
+            return files.listing(tops[0])
+        return [x for x in files.listing("") if x["name"] in tops]
+    return files.listing(path)
+
+
+@app.get("/api/folders")
+def folders():
+    return files.folders()
+
+
+@app.get("/api/search")
+def search(q: str, space: str = ""):
+    out = []
+    for r in store.search(q[:200], files.SPACES.get(space)):
+        try:
+            st = files.locate(r["path"]).stat()
+        except (files.Bad, OSError):
+            continue  # removed a moment ago
+        out.append({**r, "name": r["path"].rsplit("/", 1)[-1], "folder": False, "size": st.st_size, "time": st.st_mtime})
+    return out
+
+
+@app.post("/api/upload")
+async def upload(req: Request, dir: str, name: str):
+    folder = files.locate(dir)
+    if not folder.is_dir() or not files.name_ok(name):
+        raise files.Bad("That file name is not allowed.")
+    size = req.headers.get("content-length", "")
+    if not size.isdigit() or int(size) > files.MAX:
+        raise HTTPException(413, "Files can be up to 500 MB.")
+    if not files.room(int(size)):
+        raise HTTPException(507, "The disk is almost full.")
+    tmp, got = files._temp(folder), 0
+    try:
+        with files.open_new(tmp) as f:
+            async for chunk in req.stream():
+                got += len(chunk)
+                if got > int(size):
+                    raise HTTPException(413, "The file is bigger than it said.")
+                await run_in_threadpool(f.write, chunk)
+        if got != int(size):
+            raise HTTPException(400, "The upload stopped early. Try again.")
+        path = await run_in_threadpool(files.put, tmp, folder, name)
+    finally:
+        tmp.unlink(missing_ok=True)
+    store.wake()
+    return {"path": path}
+
+
+def _file(path):
+    p = files.locate(path)
+    if not p.is_file():
+        raise files.Bad("That is a folder.")
+    return p
+
+
+@app.get("/api/file")
+def file(path: str):
+    """What the preview shows."""
+    p = _file(path)
+    st, ext = p.stat(), store.kind(p.name)
+    out = {"path": path, "name": p.name, "size": st.st_size, "time": st.st_mtime, "kind": ext, "edit": False, "text": "",
+           "state": store.state(path)}
+    if ext in store.PLAIN and st.st_size <= store.SMALL:
+        raw = p.read_bytes()
+        out["state"] = "ok"
+        try:
+            out["text"], out["edit"] = raw.decode("utf-8"), ext in files.EDIT
+        except UnicodeDecodeError:
+            out["text"] = raw.decode("utf-8", "replace")
+        out["hash"] = store.sha(raw)
+    else:
+        out["text"] = store.body(path)[:200_000]
+    return out
+
+
+@app.get("/api/raw")
+def raw(path: str):
+    return FileResponse(_file(path), media_type="application/octet-stream")
+
+
+class Save(BaseModel):
+    path: str = Field(max_length=2000)
+    text: str = Field(max_length=store.SMALL)
+    hash: str
+
+
+@app.post("/api/save")
+def save(b: Save):
+    p = _file(b.path)
+    if store.kind(p.name) not in files.EDIT:
+        raise files.Bad("This kind of file cannot be changed here.")
+    with files._lock:
+        old = p.read_bytes()
+        if store.sha(old) != b.hash:
+            raise HTTPException(409, "This file changed somewhere else, for example in Obsidian. Copy your text, then open it again.")
+        new = b.text.replace("\r\n", "\n")
+        if b"\r\n" in old:
+            new = new.replace("\n", "\r\n")  # keep the file's own line ends
+        store.keep(b.path, old)
+        files.save(b.path, new.encode())
+        store.keep(b.path, new.encode())
+    store.wake()
+    return {"hash": store.sha(new.encode())}
+
+
+@app.get("/api/versions")
+def versions(path: str):
+    _file(path)
+    return store.versions(path)
+
+
+@app.get("/api/version")
+def version(path: str, id: int):
+    v = store.version(path, id)
+    if v is None:
+        raise HTTPException(404, "That version is gone.")
+    return {"text": v.decode("utf-8", "replace")}
+
+
+class New(BaseModel):
+    dir: str = Field("", max_length=2000)
+    name: str = Field(min_length=1, max_length=150)
+
+
+@app.post("/api/folder")
+def folder(b: New):
+    return {"path": files.new_folder(b.dir, b.name.strip())}
+
+
+@app.post("/api/note")
+def note(b: New):
+    path = files.new_note(b.dir, b.name.strip())
+    store.wake()
+    return {"path": path}
+
+
+class Move(BaseModel):
+    path: str = Field(max_length=2000)
+    dir: str = Field(max_length=2000)
+    name: str = Field("", max_length=150)
+
+
+@app.post("/api/move")
+def move(b: Move):
+    with store._scan:  # so the watcher does not see the file in two places
+        new = files.move(b.path, b.dir, b.name.strip() or None)
+        if new != b.path:
+            store.forget(new, ("files", "docs"))
+            store.moved(b.path, new)
+    store.wake()
+    return {"path": new}
+
+
+class Path_(BaseModel):
+    path: str = Field(max_length=2000)
+
+
+@app.post("/api/trash")
+def trash(b: Path_):
+    with store._scan:
+        i = files.to_trash(b.path)
+        store.trash_add(i, b.path)
+        store.forget(b.path, ("files", "docs"))
+        store.moved(b.path, "trash:" + i, ("versions",))
+    return {"id": i}
+
+
+@app.get("/api/trash")
+def trash_list():
+    return store.trash_list()
+
+
+class Item(BaseModel):
+    id: str = Field(max_length=40)
+
+
+@app.post("/api/restore")
+def restore(b: Item):
+    old = store.trash_path(b.id)
+    if old is None:
+        raise files.Bad("That item is gone.")
+    with store._scan:
+        new = files.restore(b.id, old)
+        store.trash_remove(b.id)
+        store.moved("trash:" + b.id, new, ("versions",))
+    store.wake()
+    return {"path": new}
+
+
+@app.post("/api/purge")
+def purge(b: Item):
+    if store.trash_path(b.id) is None:
+        raise files.Bad("That item is gone.")
+    with store._scan:
+        files.purge(b.id)
+        store.forget("trash:" + b.id, ("versions",))
+        store.trash_remove(b.id)
+    return {"ok": True}
+
+
+@app.get("/{name:path}")
+def page(name: str):
+    if name not in PAGES:
+        raise HTTPException(404, "Not found")
+    return FileResponse(PAGES[name])

@@ -61,7 +61,7 @@ def logout(token):
 
 
 if __name__ == "__main__":
-    first = getpass.getpass("Choose a password for the AI page (10+ characters): ")
+    first = getpass.getpass(f"Choose a password for {' '.join(sys.argv[1:]) or 'the AI page'} (10+ characters): ")
     if first != getpass.getpass("Type it again: "):
         sys.exit("The passwords do not match.")
     try:
