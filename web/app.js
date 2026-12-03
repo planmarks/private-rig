@@ -8,9 +8,10 @@ const el = (tag, text, cls) => {
 };
 const HINTS = {
   auto: "Ask anything", chat: "Chat with the model (offline)", news: "Special topic, or leave empty",
-  weather: "Place, or leave empty", wikipedia: "Ask offline Wikipedia", web: "Search the web", research: "What should I research?",
+  weather: "Place, or leave empty", wikipedia: "Ask offline Wikipedia", web: "Search the web", research: "What should I research?", space: "Ask about your own files",
 };
-const NAMES = { auto: "Auto", chat: "Chat", news: "News", weather: "Weather", wikipedia: "Wikipedia", web: "Web search", research: "Research" };
+const NAMES = { auto: "Auto", chat: "Chat", news: "News", weather: "Weather", wikipedia: "Wikipedia", web: "Web search", research: "Research", space: "My Space" };
+const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
 let mode = "auto";
 let history = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -249,6 +250,24 @@ function addMsg(cls) {
   return d;
 }
 
+// My Space answers in its own frame. This page can send a question in, but cannot read what is inside.
+function askSpace(box, text) {
+  box.textContent = "";
+  box.append(el("div", NAMES.space, "steps"));
+  if (!LOCAL) { box.append(el("p", "My Space works only on the computer that runs Local AI.", "error")); return; }
+  const origin = `http://${location.hostname}:8081`, f = el("iframe", undefined, "space");
+  f.title = "Answer from My Space"; f.src = origin + "/embed";
+  const on = (ev) => {
+    if (!f.isConnected) { window.removeEventListener("message", on); return; }
+    if (ev.origin !== origin || ev.source !== f.contentWindow) return;
+    const h = Number(ev.data?.height);
+    if (h > 0) f.style.height = Math.min(Math.max(h, 90), 4000) + "px";
+  };
+  window.addEventListener("message", on);
+  f.onload = () => f.contentWindow.postMessage({ question: text, scope: $("scope").value }, origin);
+  box.append(f);
+}
+
 $("ask").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const text = $("text").value.trim();
@@ -258,6 +277,10 @@ $("ask").addEventListener("submit", async (ev) => {
   $("home").hidden = true;
   addMsg("user").textContent = text || NAMES[used];
   $("text").value = "";
+  if (used === "space") {
+    if (text.length > 1000) { addMsg("ai").append(el("p", "Questions for My Space can be up to 1000 letters.", "error")); return; }
+    askSpace(addMsg("ai"), text); return;
+  }
   $("send").disabled = true;
   const box = addMsg("ai"), steps = el("div", "Starting", "steps"), stop = el("button", "Stop");
   stop.type = "button";
@@ -267,6 +290,7 @@ $("ask").addEventListener("submit", async (ev) => {
     stop.onclick = () => { stop.disabled = true; api("/api/job/" + job + "/stop", {}).catch(() => {}); };
     const r = await follow(job, (j) => { steps.textContent = j.status === "waiting" ? "Waiting for another job" : j.steps.at(-1) || "Starting"; });
     box.textContent = "";
+    if (r.tool === "space") { $("send").disabled = false; askSpace(box, text.slice(0, 1000)); return; }
     if (r.tool) box.append(el("div", NAMES[r.tool], "steps"));
     render(box, r.text);
     if (r.articles) {
@@ -305,6 +329,7 @@ async function openArticle(a) {
 $("reader-close").onclick = () => $("reader").close();
 
 for (const k of Object.keys(NAMES)) {
+  if (k === "space" && !LOCAL) continue;
   const b = el("button", NAMES[k]);
   b.type = "button";
   b.onclick = () => {
@@ -312,6 +337,7 @@ for (const k of Object.keys(NAMES)) {
     for (const x of $("modes").children) x.setAttribute("aria-pressed", x === b);
     $("text").placeholder = HINTS[k];
     $("level-row").hidden = k !== "research";
+    $("scope-row").hidden = k !== "space";
     $("text").focus();
   };
   b.setAttribute("aria-pressed", k === "auto");
@@ -561,12 +587,13 @@ const loadOptions = act(async () => {
     row.append(sel); $("tools").append(row);
   }
   const hw = o.hardware;
+  const vram = Math.max(0, ...(hw?.cards || []).map((c) => c.gb));
   $("hardware").textContent = hw ? `This computer: ${hw.ram} GB memory, ${hw.cards.map((c) => `${c.name} with ${c.gb} GB`).join(", ") || "no usable graphics card"}. Suggested model: ${hw.model}.` : "";
   $("disk").textContent = "Free disk space: " + gb(o.free);
   $("models").textContent = "";
   for (const m of o.models) {
     const li = el("li", `${m.name}, ${gb(m.size)}`);
-    if (m.size > 3.6e9) li.append(el("span", " Too big for the 4 GB graphics card, so it will be slow.", "error"));
+    if (vram && m.size > vram * 0.9e9) li.append(el("span", ` Too big for the ${vram} GB graphics card, so it will be slower.`, "error"));
     const b = el("button", "Remove");
     b.onclick = act(async () => {
       if (!confirm(`Remove ${m.name}? You can download it again later.`)) return;
@@ -636,7 +663,7 @@ $("login-form").addEventListener("submit", async (ev) => {
 });
 $("to-chat").onclick = () => show("chat");
 // My Space is a separate program that only opens on the computer itself
-$("to-space").hidden = !["localhost", "127.0.0.1"].includes(location.hostname);
+$("to-space").hidden = !LOCAL;
 $("to-space").onclick = () => { location.href = "http://localhost:8081/"; };
 $("to-options").onclick = () => { note(""); fillForms = true; show("options"); };
 $("logout").onclick = act(async () => { await api("/api/logout", {}); history = []; $("messages").textContent = ""; $("home").hidden = false; show("login"); });

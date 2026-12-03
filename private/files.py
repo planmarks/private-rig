@@ -13,9 +13,9 @@ ROOT = config.WORKSPACE / "knowledge"
 TRASH = ".trash"
 # folders the page is built around; they cannot be moved or deleted
 TOP = {"inbox": "Inbox", "me": "About me", "documents": "Documents", "essays": "Essays", "notes": "Notes",
-       "portfolio": "Portfolio", "business": "Business files", "work": "Work", "projects": "Projects"}
-SPACES = {"inbox": ["inbox"], "personal": ["me", "documents", "essays", "notes", "portfolio"],
-          "business": ["business", "work", "projects"]}
+       "portfolio": "Portfolio", "business": "Companies", "work": "Work", "projects": "Projects"}
+SPACES = {"inbox": ["inbox"], "personal": ["me", "documents", "essays", "notes"],
+          "business": ["business", "portfolio", "work", "projects"]}
 EDIT = {"md", "txt", "csv"}
 MAX = 500_000_000
 FREE = 2_000_000_000  # always leave this much disk space

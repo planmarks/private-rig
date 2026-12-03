@@ -59,11 +59,13 @@ if ($wsl -lt [version]'2.4.4') {
     $wsl = Get-WslVersion
     if (-not $wsl -or $wsl -lt [version]'2.4.4') { Stop-Setup 'WSL is too old. Run "wsl --update" in a terminal, then run this again.' }
 }
-$names = @(Invoke-Wsl -l -q | ForEach-Object { "$_".Trim() })
+$names = @(Invoke-Wsl -l -q 2>$null | ForEach-Object { "$_".Trim() })
 if ($names -notcontains $Distro) {
     if (-not (Confirm-Step '   Download Ubuntu 24.04 (several hundred MB) as a separate Linux called LocalAI?')) { Stop-Setup 'Nothing was changed.' }
     Invoke-Wsl --install Ubuntu-24.04 --name $Distro --no-launch
-    if ($LASTEXITCODE -ne 0) { Stop-Setup 'Ubuntu did not install. Restart the computer and run this again.' }
+    # wsl reports success even when Windows must restart first, so look for the result itself
+    $names = @(Invoke-Wsl -l -q 2>$null | ForEach-Object { "$_".Trim() })
+    if ($names -notcontains $Distro) { Stop-Setup 'Windows must restart before Ubuntu can be added. Restart the computer, then run this installer again.' }
     Invoke-Wsl -d $Distro -u root -- touch /etc/local-ai-marker
 }
 # never change a Linux that someone else made
@@ -71,7 +73,9 @@ Invoke-Wsl -d $Distro -u root -- test -f /etc/local-ai-marker
 if ($LASTEXITCODE -ne 0) { Stop-Setup "There is already a Linux called $Distro that this installer did not make." }
 
 Write-Host '3. Copying the program'
-$tar = Join-Path $env:TEMP ('local-ai-' + [guid]::NewGuid().ToString('N') + '.tar')
+# a new name each time: files from an earlier run can belong to another Linux user and block the copy
+$name = 'local-ai-' + [guid]::NewGuid().ToString('N')
+$tar = Join-Path $env:TEMP "$name.tar"
 $setup = Join-Path $PSScriptRoot 'wsl-setup.sh'
 try {
     & tar.exe -C $Source --exclude .git --exclude venv --exclude .venv --exclude __pycache__ -cf $tar .
@@ -81,13 +85,14 @@ try {
     $share = "\\wsl.localhost\$Distro\var\tmp"
     for ($i = 0; $i -lt 20 -and -not (Test-Path $share); $i++) { Start-Sleep -Seconds 1 }
     if (-not (Test-Path $share)) { Stop-Setup 'The Linux part did not start. Restart the computer and run this again.' }
-    Copy-Item $tar "$share\local-ai.tar" -Force
-    Copy-Item $setup "$share\wsl-setup.sh" -Force
-    Invoke-Wsl -d $Distro -u root -- bash /var/tmp/wsl-setup.sh /var/tmp/local-ai.tar
+    Copy-Item $tar "$share\$name.tar" -Force
+    Copy-Item $setup "$share\$name.sh" -Force
+    Invoke-Wsl -d $Distro -u root -- bash "/var/tmp/$name.sh" "/var/tmp/$name.tar"
     if ($LASTEXITCODE -ne 0) { Stop-Setup 'Preparing the Linux part failed. Send the messages above.' }
 }
 finally {
     Remove-Item $tar -Force -ErrorAction SilentlyContinue
+    Invoke-Wsl -d $Distro -u root -- rm -f /var/tmp/wsl-setup.sh /var/tmp/local-ai.tar "/var/tmp/$name.sh" "/var/tmp/$name.tar"
     if ($awake -and -not $awake.HasExited) { Stop-Process -Id $awake.Id -Force -ErrorAction SilentlyContinue }
 }
 # a restart of this Linux turns on the closed-off settings

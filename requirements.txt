@@ -7,3 +7,4 @@ trafilatura==2.4.0
 PyYAML==6.0.4
 libzim==4.1.0
 pypdf==7.1.1
+fpdf2==2.9.0

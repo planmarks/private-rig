@@ -38,7 +38,8 @@ async def guard(req: Request, call_next):
         return JSONResponse({"detail": "Please log in"}, 401)
     r = await call_next(req)
     r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
-                                            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                                            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+                                            "frame-src http://localhost:8081 http://127.0.0.1:8081")
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
     r.headers["Cache-Control"] = "no-store"

@@ -1,7 +1,7 @@
 """Decides which tool should handle a message."""
 from . import library, llm, news, research, weather, web, wiki
 
-KINDS = ["chat", "news", "weather", "wikipedia", "web", "research"]
+KINDS = ["chat", "news", "weather", "wikipedia", "web", "research", "space"]
 GUIDE = """Choose the tool for the user's message.
 - news: asks for news, headlines or a digest. Put a special topic in "detail", or leave it empty.
 - weather: asks about weather or a forecast. Put the place in "detail", or leave it empty.
@@ -9,6 +9,8 @@ GUIDE = """Choose the tool for the user's message.
   farming, building, repair, engineering. Also questions about the offline library.
 - web: current facts, prices, products, opening times, or asks to search online.
 - research: asks for research or a detailed report.
+- space: asks about the user's own saved files, notes, documents, contracts, companies, clients, invoices, portfolio or
+  personal details.
 - chat: greetings, writing help, ideas, anything else.
 """
 SCHEMA = {"type": "object", "required": ["tool", "detail"], "properties": {
@@ -32,6 +34,9 @@ def handle(job, text, mode, level, history):
         # research is long and searches a lot, so the user starts it themselves
         return {"tool": "chat", "text": "This looks like a research job. It takes a while and does several web searches. "
                 "To start it, choose **Research** below the message box and send your request again."}
+    if mode == "space":
+        # this program cannot open private files; the page shows My Space's own window instead
+        return {"tool": "space", "text": ""}
     out = _do(job, text, mode, level, history, detail, auto)
     out["tool"] = mode
     return out

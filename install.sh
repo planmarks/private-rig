@@ -40,7 +40,7 @@ yes_to() { local a; read -r -p "$1 [Y/n] " a || a=n; case "$a" in [Nn]*) return 
 
 echo "1. Installing system packages"
 apt-get update -q
-apt-get install -y -q python3 python3-venv curl acl zstd
+apt-get install -y -q python3 python3-venv curl acl zstd fonts-crosextra-carlito
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Python 3.10 or newer is needed."; exit 1; }
 
 echo "   Checking this computer"

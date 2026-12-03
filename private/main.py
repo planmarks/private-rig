@@ -1,23 +1,29 @@
 """My Space: the web server for private files. The system blocks this program from the internet."""
+import json
+import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app import auth
 
-from . import files, store
+from . import ask, files, store
+from .business_api import api
 
 auth.AGE = 12 * 3600
 HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "space.js": HERE / "web/space.js", "space.css": HERE / "web/space.css",
+         "business.js": HERE / "web/business.js", "embed": HERE / "web/index.html",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
+# files that arrive as they are; the rest must be JSON
+RAW = re.compile(r"/api/upload|/api/company/[0-9a-f]{12}/(logo|clients/read)")
 
 
 @asynccontextmanager
@@ -45,15 +51,17 @@ async def guard(req: Request, call_next):
         # the key travels in a header, not a cookie, so the chat program can never receive it
         if path != "/api/login" and not auth.valid(token(req)):
             return JSONResponse({"detail": "Please log in"}, 401)
-        if req.method == "POST" and path != "/api/upload":
+        if req.method == "POST" and not RAW.fullmatch(path):
             size = req.headers.get("content-length", "")
             if not size.isdigit() or int(size) > 3_000_000:
                 return JSONResponse({"detail": "Too long"}, 413)
             if not req.headers.get("content-type", "").startswith("application/json"):
                 return JSONResponse({"detail": "JSON only"}, 415)
     r = await call_next(req)
+    # the chat page may show the Ask window in a frame. The browser keeps the chat page from reading inside it.
+    frame = "http://localhost:8080 http://127.0.0.1:8080" if path == "/embed" else "'none'"
     r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                                            "img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                                            f"img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors {frame}")
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
     r.headers["Cache-Control"] = "no-store"
@@ -300,6 +308,55 @@ def purge(b: Item):
         store.forget("trash:" + b.id, ("versions",))
         store.trash_remove(b.id)
     return {"ok": True}
+
+
+class Turn(BaseModel):
+    q: str = Field(max_length=1000)
+    a: str = Field(max_length=10_000)
+
+
+class Ask(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    scope: str = Field(pattern=r"^(personal|business|both|company:[0-9a-f]{12})$")
+    before: list[Turn] = Field([], max_length=2)
+
+
+@app.post("/api/ask")
+def ask_(b: Ask):
+    if not b.question.strip():
+        raise files.Bad("Write a question first.")
+
+    async def lines():
+        async for d in ask.answer(b.question.strip(), b.scope, [(t.q, t.a) for t in b.before]):
+            yield json.dumps(d) + "\n"
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+
+@app.get("/api/models")
+async def models():
+    try:
+        names = await ask.models()
+    except ask.Trouble as e:
+        raise HTTPException(503, str(e))
+    return {"models": names, "chosen": ask.choose(names)}
+
+
+class Model(BaseModel):
+    name: str = Field(max_length=200)
+
+
+@app.post("/api/model")
+async def model(b: Model):
+    try:
+        if b.name not in await ask.models():
+            raise files.Bad("That model is not on this computer.")
+    except ask.Trouble as e:
+        raise HTTPException(503, str(e))
+    ask.save_model(b.name)
+    return {"ok": True}
+
+
+app.include_router(api)
 
 
 @app.get("/{name:path}")

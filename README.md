@@ -50,7 +50,33 @@ Open http://localhost:8081 on the same computer, or click My Space. It has its o
 2. Open Obsidian and choose "Open folder as vault".
 3. Press Ctrl+L, type `/srv/ai-workspace/knowledge` and open it.
 
-My Space shows the same files. No AI model reads them yet.
+My Space shows the same files.
+
+## Ask about your files
+
+Open My Space and click **Ask**. Choose **Personal**, **Business** or **Both**, then write a question.
+
+- Code finds matching passages, and only those go to the AI model. Every answer lists its files.
+- The model runs on this computer. My Space refuses Ollama's cloud models, because they would send text away.
+- Questions and answers are not saved. They disappear when you lock My Space or click Start over.
+- Scans, photos and files in Inbox are not used.
+
+## Settings, companies and invoices
+
+In My Space, **Settings** holds your personal details and your companies. Each company has its own folder in
+`knowledge/business` with its documents, portfolio, clients, sent invoices and received invoices.
+
+- **Invoices**: choose a company and a client, add services, then Export PDF. Sent PDFs go to `Invoices sent/<year>`.
+- Numbers are year, month and five digits. Each month starts at 10001. A number is never used twice.
+- Prices take a comma or a point for cents, such as `0,5`. `10,800` is refused because it is unclear.
+- Companies not registered for VAT never charge it. Over 40 000 EUR a year, the program asks first. This is only a reminder.
+- The details are kept in `.company.json` and `.invoices.json` in the company folder. Do not edit or delete these.
+
+## My Space in Chat
+
+Choose **My Space** below the message box, or let Auto choose it. The answer appears in a frame that belongs to My Space.
+The chat program cannot read inside it. It works only on the computer itself. Type the My Space password only on the
+page at port 8081.
 
 ## Where things are
 

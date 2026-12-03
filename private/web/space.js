@@ -7,7 +7,8 @@ const el = (tag, text, cls) => {
   return e;
 };
 const btn = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
-const TABS = { all: "All", inbox: "Inbox", personal: "Personal", business: "Business", trash: "Trash" };
+const TABS = { ask: "Ask", all: "All", inbox: "Inbox", personal: "Personal", business: "Business", invoices: "Invoices", trash: "Trash", settings: "Settings" };
+const EMBED = location.pathname === "/embed", PAGES = ["ask", "invoices", "settings"];
 const START = { all: "", inbox: "inbox", personal: "", business: "" };
 const SHOW = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 const WAIT = {
@@ -43,8 +44,11 @@ function setToken(t) {
 }
 function signedOut() {
   setToken("");
-  for (const d of ["view", "ask"]) if ($(d).open) $(d).close();
+  for (const d of ["view", "ask", "form"]) if ($(d).open) $(d).close();
   $("list").textContent = ""; $("view-body").textContent = ""; $("q").value = "";
+  clearAsk();
+  clearBusiness();
+  if (EMBED) { $("space").hidden = true; $("locked").hidden = false; tell("locked"); return; }
   $("space").hidden = $("nav").hidden = true; $("login").hidden = false; $("pw").focus();
 }
 $("login-form").addEventListener("submit", async (ev) => {
@@ -53,15 +57,21 @@ $("login-form").addEventListener("submit", async (ev) => {
   try {
     const r = await post("/api/login", { password: $("pw").value });
     $("pw").value = "";
-    setToken(r.token); opened();
+    setToken(r.token); handBack(); opened();
   } catch (e) { $("login-error").textContent = e.message; }
 });
 $("lock").onclick = async () => { await post("/api/logout", {}).catch(() => {}); signedOut(); };
 $("to-chat").onclick = () => { location.href = "http://localhost:8080/"; };
 
 function opened() {
-  $("login").hidden = true; $("space").hidden = $("nav").hidden = false;
+  $("login").hidden = $("locked").hidden = true; $("space").hidden = false; $("nav").hidden = EMBED;
+  if (EMBED) { tab = "ask"; $("qa").hidden = false; $("box").hidden = true; tell("open"); askWaiting(); return; }
   go("all");
+  if (location.hash.length > 1) {  // a source opened from the chat page
+    const p = decodeURIComponent(location.hash.slice(1));
+    window.history.replaceState(null, "", "/");
+    view(p);
+  }
 }
 
 // small question window; answers with text, or null for cancel
@@ -88,9 +98,9 @@ function question({ title, text = "", label = "", value = "", ok, options, dange
 }
 
 for (const [k, name] of Object.entries(TABS)) {
-  const b = btn(name, () => { if (k === "trash" || !$("q").value.trim()) $("q").value = ""; go(k); });
+  const b = btn(name, () => { if (k === "trash" || PAGES.includes(k) || !$("q").value.trim()) $("q").value = ""; go(k); });
   b.dataset.tab = k;
-  $("tabs").append(b);
+  if (k !== "settings") $("tabs").append(b);  // it has its own button at the top
 }
 function go(k) { tab = k; dir = START[k] || ""; say(""); return load(); }
 
@@ -123,11 +133,20 @@ function crumbs() {
 
 const load = act(async () => {
   const no = ++turn, q = $("q").value.trim();
+  if (PAGES.includes(tab) && q) tab = "all";
   for (const b of $("tabs").children) b.setAttribute("aria-pressed", b.dataset.tab === tab);
+  for (const [id, t] of [["qa", "ask"], ["settings", "settings"], ["invoices", "invoices"]]) $(id).hidden = tab !== t;
+  $("box").hidden = PAGES.includes(tab);
+  if (tab === "ask") { await loadScopes(); await loadModels(); return; }
+  if (tab === "settings") { await showSettings(); return; }
+  if (tab === "invoices") { await showInvoices(); return; }
   crumbs();
   // the first screen of some tabs is a set of folders, so there is no one place to save to
   const place = tab !== "trash" && !q && (dir || tab === "all");
-  $("tools").hidden = !place;
+  const work = !q && (tab === "business" && !dir || /^portfolio(\/|$)|^business\/[^/]+\/Portfolio(\/|$)/.test(dir));
+  $("tools").hidden = !place && !work;
+  for (const id of ["up", "note", "dir"]) $(id).hidden = !place;
+  $("pf-add").hidden = !work;
   let rows;
   if (tab === "trash") rows = await get("/api/trash");
   else if (q) rows = await get("/api/search", { q, space: tab === "all" ? "" : tab });
@@ -208,7 +227,7 @@ async function upload(list) {
   say(`Uploaded ${n}. ` + bad.join(" "), bad.length > 0);
   if (dir === to) load();
 }
-const canDrop = () => !$("space").hidden && !$("tools").hidden;
+const canDrop = () => !$("space").hidden && !$("box").hidden && !$("tools").hidden && !$("up").hidden;
 for (const t of ["dragover", "dragleave", "drop"]) {
   document.addEventListener(t, (ev) => {
     ev.preventDefault();
@@ -296,8 +315,167 @@ $("view").addEventListener("cancel", (ev) => { if (dirty) { ev.preventDefault();
 $("view").onclose = () => { $("view-body").textContent = ""; for (const u of pics.splice(0)) setTimeout(() => URL.revokeObjectURL(u), 60000); load(); };
 window.addEventListener("beforeunload", (ev) => { if (dirty) ev.preventDefault(); });
 
+// asking the AI
+const SCOPES = { personal: "Personal", business: "Business", both: "Both" };
+let scope = "both", turns = [], asking = null;
+function showScopes(all) {
+  $("qa-scope").textContent = "";
+  if (!(scope in all)) { scope = "both"; turns = []; }
+  for (const [k, name] of Object.entries(all)) {
+    const b = btn(name, () => { if (!asking) { scope = k; marks(); clearAsk(); } });
+    b.dataset.scope = k;
+    $("qa-scope").append(b);
+  }
+  marks();
+}
+async function loadScopes() {
+  const { companies } = await get("/api/companies");
+  showScopes({ ...SCOPES, ...Object.fromEntries(companies.map((c) => ["company:" + c.id, c.name])) });
+}
+function marks() { for (const b of $("qa-scope").children) b.setAttribute("aria-pressed", b.dataset.scope === scope); }
+showScopes(SCOPES);
+function clearAsk() {
+  asking?.abort(); asking = null; turns = [];
+  $("qa-list").textContent = ""; $("qa-step").textContent = ""; $("qa-q").value = "";
+}
+const step = (t, bad) => { $("qa-step").textContent = t; $("qa-step").className = bad ? "error" : ""; };
+async function loadModels() {
+  try {
+    const r = await get("/api/models"), s = $("qa-model");
+    s.textContent = "";
+    for (const n of r.models) { const o = el("option", n); o.value = n; s.append(o); }
+    s.value = r.chosen;
+    if (!r.models.length) step("No AI model is downloaded yet. Open Chat, then Options.", true);
+  } catch (e) { step(e.message, true); }
+}
+$("qa-model").onchange = async () => {
+  try { await post("/api/model", { name: $("qa-model").value }); step("Saved."); } catch (e) { step(e.message, true); }
+};
+$("qa-new").onclick = () => { clearAsk(); $("qa-q").focus(); };
+$("qa-stop").onclick = () => asking?.abort();
+$("qa-q").onkeydown = (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $("qa-form").requestSubmit(); } };
+
+// only plain text and our own source buttons; nothing the model writes can become a link
+function write(box, text, sources) {
+  box.textContent = "";
+  let list = null;
+  const line = (to, t) => {
+    for (const part of t.split(/(\*\*[^*]+\*\*|\[\d[\d,\s]*\])/)) {
+      if (/^\*\*[^*]+\*\*$/.test(part)) { to.append(el("b", part.slice(2, -2))); continue; }
+      if (!/^\[\d[\d,\s]*\]$/.test(part)) { to.append(part); continue; }
+      for (const n of part.match(/\d+/g)) {
+        const s = sources?.find((x) => x.n === Number(n));
+        if (!sources) to.append(`[${n}]`);
+        else if (s) { const b = btn(n, () => openSource(s.path), "cite"); b.title = s.path; b.setAttribute("aria-label", "Open source " + n + ", " + s.path); to.append(b); }
+      }
+    }
+  };
+  for (const t of text.split("\n")) {
+    const li = t.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);
+    if (li) { if (!list) { list = el("ul"); box.append(list); } const i = el("li"); line(i, li[1]); list.append(i); continue; }
+    list = null;
+    if (t.trim()) { const p = el("p"); line(p, t.replace(/^#+\s*/, "")); box.append(p); }
+  }
+}
+function sourceList(d) {
+  const box = el("div", undefined, "sources");
+  const used = d.sources.filter((s) => s.used);
+  if (d.cut) box.append(el("p", "The answer was too long and stops early.", "error"));
+  if (d.sources.length && !used.length) box.append(el("p", "The answer names no source, so check it yourself. These are the files it was given:", "error"));
+  const seen = new Map();
+  for (const s of used.length ? used : d.sources) { if (!seen.has(s.path)) seen.set(s.path, []); seen.get(s.path).push(s); }
+  if (seen.size) box.append(el("strong", "Sources"));
+  for (const [path, all] of seen) {
+    const b = btn("", () => openSource(path), "source");
+    b.append(`${all.map((s) => `[${s.n}]`).join(" ")} ${path}${all[0].old ? " (old)" : ""}`, el("small", `Changed ${when(all[0].time)}. “${all[0].text.replace(/\s+/g, " ").slice(0, 160)}…”`));
+    box.append(b);
+  }
+  if (d.unread) box.append(el("p", `${d.unread} of the chosen files have no text that can be read, such as photos, scans or very new files. They were not used.`, "hint"));
+  return box;
+}
+$("qa-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const q = $("qa-q").value.trim();
+  if (!q || asking) return;
+  const me = asking = new AbortController();
+  const card = el("div", undefined, "turn"), body = el("div");
+  card.append(el("strong", q), body);
+  $("qa-list").prepend(card);
+  $("qa-go").disabled = true; $("qa-stop").hidden = false; $("qa-q").value = "";
+  let text = "", end = null;
+  try {
+    const r = await call("/api/ask", { method: "POST", signal: me.signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: q, scope, before: turns.slice(-2) }) });
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let left = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      left += dec.decode(value, { stream: true });
+      const rows = left.split("\n"); left = rows.pop();
+      for (const row of rows) {
+        const d = JSON.parse(row);
+        if (d.error) throw new Error(d.error);
+        if (d.step) step(d.step + "…");
+        if (d.text) { text += d.text; write(body, text); }
+        if (d.done) end = d;
+      }
+    }
+    if (!end) throw new Error("The answer stopped early. Try again.");
+    write(body, text, end.sources); card.append(sourceList(end));
+    turns.push({ q, a: text.slice(0, 5000) });
+    if (EMBED) window.spaceTurns = { scope, list: turns };
+    step("");
+  } catch (e) {
+    if (me.signal.aborted) { if (asking === me) { body.append(el("p", "Stopped.", "hint")); step(""); } }
+    else { step(e.message, true); if (!text) { card.remove(); $("qa-q").value = q; } else body.append(el("p", "This answer is not complete.", "error")); }
+  } finally {
+    if (asking === me || !asking) { asking = null; $("qa-go").disabled = false; $("qa-stop").hidden = true; }
+  }
+});
+
 let typing;
-$("q").oninput = () => { clearTimeout(typing); if (tab === "trash") { tab = "all"; dir = ""; } typing = setTimeout(load, 250); };
+$("q").oninput = () => { clearTimeout(typing); if (tab === "trash" || PAGES.includes(tab)) { tab = "all"; dir = ""; } typing = setTimeout(load, 250); };
 $("find").addEventListener("submit", (ev) => { ev.preventDefault(); load(); });
 
-if (token) get("/api/folders").then(opened, signedOut); else signedOut();
+// inside the chat page: only Ask, nothing that changes files. The chat page gets no text, only a size.
+function openSource(path) { if (EMBED) window.open("/#" + encodeURIComponent(path)); else view(path); }
+const CHAT = ["http://localhost:8080", "http://127.0.0.1:8080"];
+let chat = "", waiting = null;
+function tell(state) { if (EMBED && chat) window.parent.postMessage({ space: state, height: document.documentElement.scrollHeight }, chat); }
+function askWaiting() {
+  if (!waiting || !token) return;
+  const w = waiting;
+  waiting = null;
+  scope = w.scope;
+  // earlier answers in this chat sit in other My Space frames, which only My Space can read
+  for (let i = 0; i < window.parent.frames.length; i++) {
+    try { const f = window.parent.frames[i]; if (f !== window && f.spaceTurns?.scope === scope) turns = f.spaceTurns.list.slice(-2); } catch { /* another site's frame */ }
+  }
+  $("qa-q").value = w.question;
+  $("qa-form").requestSubmit();
+}
+if (EMBED) {
+  document.body.classList.add("embed");
+  window.addEventListener("message", (ev) => {
+    if (ev.origin === location.origin && typeof ev.data?.spaceToken === "string") { setToken(ev.data.spaceToken); opened(); return; }
+    if (ev.source !== window.parent || !CHAT.includes(ev.origin)) return;
+    chat = ev.origin;
+    if (typeof ev.data?.question !== "string" || asking) { tell("ready"); return; }
+    waiting = { question: ev.data.question.slice(0, 1000), scope: ev.data.scope in SCOPES ? ev.data.scope : "both" };
+    if (token) askWaiting(); else tell("locked");
+  });
+  new ResizeObserver(() => tell("size")).observe(document.body);
+  $("unlock").onclick = () => window.open("/?unlock");
+}
+// a tab that was opened only to unlock the frame gives it the key and closes
+function handBack() {
+  if (EMBED || location.search !== "?unlock" || !window.opener) return;
+  window.opener.postMessage({ spaceToken: token }, location.origin);
+  window.close();
+}
+
+// business.js is loaded after this file
+window.addEventListener("DOMContentLoaded", () => {
+  if (token) get("/api/folders").then(() => { handBack(); opened(); }, signedOut); else signedOut();
+});

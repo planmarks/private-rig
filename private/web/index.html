@@ -11,6 +11,7 @@
 <header>
   <strong>My Space</strong>
   <nav id="nav" hidden>
+    <button id="to-settings" type="button">Settings</button>
     <button id="to-chat" type="button">Chat</button>
     <button id="lock" type="button">Lock</button>
   </nav>
@@ -27,17 +28,43 @@
     <p id="login-error" class="error" role="alert"></p>
   </section>
 
+  <section id="locked" hidden>
+    <p>My Space is locked.</p>
+    <button class="main" id="unlock" type="button">Unlock My Space</button>
+    <p class="hint">It opens in a new tab. Type the My Space password only there.</p>
+  </section>
+
   <section id="space" hidden>
     <form id="find" role="search">
       <input id="q" type="search" placeholder="Search names and text inside files" aria-label="Search your files">
     </form>
     <div id="tabs" role="group" aria-label="Part of My Space"></div>
+    <div class="panel" id="qa" hidden>
+      <form id="qa-form">
+        <label for="qa-q">Ask about your files</label>
+        <textarea id="qa-q" rows="2" maxlength="1000" placeholder="For example: When does my rental contract end?"></textarea>
+        <div id="qa-scope" class="tools" role="group" aria-label="Which files to use"></div>
+        <div class="tools">
+          <button class="main" id="qa-go">Ask</button>
+          <button id="qa-stop" type="button" hidden>Stop</button>
+          <button id="qa-new" type="button">Start over</button>
+        </div>
+      </form>
+      <p class="hint">Files in Inbox are not used until you move them. Answers are made on this computer, are not saved, and can be wrong. Check the sources.</p>
+      <p id="qa-step" role="status"></p>
+      <div id="qa-list"></div>
+      <label for="qa-model">AI model</label>
+      <select id="qa-model"></select>
+    </div>
+    <div id="settings" hidden></div>
+    <div id="invoices" hidden></div>
     <div class="panel" id="box">
       <div id="crumbs"></div>
       <div id="tools" class="tools">
         <button id="up" class="main" type="button">Upload</button>
         <button id="note" type="button">New note</button>
         <button id="dir" type="button">New folder</button>
+        <button id="pf-add" type="button" hidden>Add to Portfolio</button>
         <input id="pick" type="file" multiple hidden>
       </div>
       <p id="msg" role="status"></p>
@@ -67,6 +94,15 @@
     </div>
   </form>
 </dialog>
+<dialog id="form" aria-labelledby="form-title">
+  <div class="newshead"><h2 id="form-title"></h2><button id="form-close" type="button">Close</button></div>
+  <form id="form-form">
+    <div id="form-body"></div>
+    <p id="form-msg" role="status"></p>
+    <div class="tools"><button class="main" id="form-ok"></button></div>
+  </form>
+</dialog>
 <script src="/space.js"></script>
+<script src="/business.js"></script>
 </body>
 </html>

@@ -19,3 +19,21 @@
 #ask { max-width:460px; }
 button.danger { color:var(--bad); }
 @media (max-width:600px) { .item { flex-wrap:wrap; } .item .open { flex-basis:100%; } }
+#qa-scope button[aria-pressed=true] { background:var(--main); color:var(--on); border-color:transparent; }
+.turn { border-top:1px solid var(--line); margin-top:18px; padding-top:14px; overflow-wrap:anywhere; }
+button.cite { min-height:0; padding:0 9px; margin:0 2px; font-size:.85rem; border-radius:999px; }
+.sources { margin:12px 0; display:grid; gap:8px; }
+button.source { text-align:left; overflow-wrap:anywhere; font-weight:500; } .source small { display:block; color:var(--soft); font-weight:400; }
+body.embed { background:none; min-height:0; } body.embed::before, body.embed header, body.embed #find, body.embed #tabs, body.embed #qa-form, body.embed #qa-model, body.embed label[for=qa-model], body.embed .turn > strong:first-child { display:none; }
+body.embed main { padding:4px; } body.embed .panel { margin:0; padding:10px 14px; box-shadow:none; } body.embed .turn { border:0; margin:0; padding:0; }
+#form { max-width:720px; width:calc(100% - 24px); }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:0 16px; } .grid .wide { grid-column:1/-1; }
+.cardrow { border:1px solid var(--line); border-radius:18px; padding:12px 16px; margin-top:12px; }
+.ln { display:flex; flex-wrap:wrap; gap:8px; align-items:center; border:1px solid var(--line); border-radius:18px; padding:10px 12px; margin-top:10px; }
+.ln input { min-height:44px; padding:8px 10px; border-radius:12px; flex:1 1 90px; width:auto; min-width:0; } .ln input[type=date] { flex:1 1 150px; } .ln input.what { flex:1 1 60%; } .ln input.link { flex:1 1 100%; } .ln.head input.what { font-weight:700; }
+.ln .acts { display:flex; gap:6px; } .ln .acts button { padding:4px 14px; } .ln .sum { flex:0 0 110px; text-align:right; font-variant-numeric:tabular-nums; }
+.totals { text-align:right; margin-top:14px; font-variant-numeric:tabular-nums; } .totals strong { font-size:1.2rem; }
+.logo { max-width:220px; max-height:80px; background:#fff; border-radius:12px; padding:8px; }
+.warn { border:1px solid var(--bad); border-radius:14px; padding:10px 14px; }
+summary { cursor:pointer; min-height:44px; padding:10px 0; font-weight:600; }
+body.embed #qa > .hint { display:none; }

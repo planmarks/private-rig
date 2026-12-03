@@ -137,7 +137,7 @@ def test_trash_restore_purge(c):
     assert c.post("/api/purge", json={"id": i}).status_code == 200
     assert not (ROOT / ".trash" / i).exists() and not [x for x in c.get("/api/trash").json() if x["id"] == i]
     with store.db() as d:
-        assert not d.execute("select 1 from versions where path like 'trash:%'").fetchall()
+        assert not d.execute("select 1 from versions where path like ?", (f"trash:{i}%",)).fetchall()
 
 
 def docx(text):
@@ -200,3 +200,126 @@ def test_web_program_has_no_private_routes():
     src = "".join(p.read_text(encoding="utf-8") for p in __import__("pathlib").Path(app.__file__).parent.glob("*.py"))
     assert "import private" not in src and "from private" not in src
     assert not [r for r in web.app.routes if "upload" in getattr(r, "path", "")]
+
+
+# ---------- Ask
+
+def asked(c, question, scope="both", before=()):
+    import json
+    r = c.post("/api/ask", json={"question": question, "scope": scope, "before": list(before)})
+    assert r.status_code == 200
+    rows = [json.loads(x) for x in r.text.splitlines()]
+    return rows, "".join(x.get("text", "") for x in rows), rows[-1]
+
+
+@pytest.fixture()
+def notes(c):
+    made = {"me/Rent.md": "# Flat\nThe rental contract of my flat ends on 31 May 2027.",
+            "business/Rent.md": "# Office\nThe rental contract of the office ends on 1 March 2028.",
+            "portfolio/Cafe/Cafe.md": "# Coffee shop website\nRole: designer.",
+            "inbox/Rent.md": "The rental contract in the inbox is secret.",
+            "business/Old/Rent.md": "The rental contract of the office ends on 5 May 2019."}
+    for p, t in made.items():
+        (ROOT / p).parent.mkdir(parents=True, exist_ok=True)
+        (ROOT / p).write_text(t)
+    store.scan()
+    yield
+    for p in made:
+        (ROOT / p).unlink(missing_ok=True)
+    store.scan()
+
+
+def test_portfolio_is_business(c):
+    assert "portfolio" in [x["name"] for x in c.get("/api/list?space=business").json()]
+    assert "portfolio" not in [x["name"] for x in c.get("/api/list?space=personal").json()]
+
+
+def test_ask_needs_login_and_good_input(c):
+    t = TestClient(main.app, base_url="http://localhost:8081")
+    assert t.post("/api/ask", json={"question": "x", "scope": "both"}).status_code == 401
+    assert t.get("/api/models").status_code == 401
+    assert c.post("/api/ask", json={"question": "x", "scope": "inbox"}).status_code == 422
+    assert c.post("/api/ask", json={"question": " ", "scope": "both"}).status_code == 400
+
+
+def test_ask_stays_in_the_chosen_part(c, notes):
+    def paths(scope):
+        return {s["path"] for s in asked(c, "When does the rental contract end?", scope)[2]["sources"]}
+    assert "me/Rent.md" in paths("personal") and "business/Rent.md" in paths("business")
+    assert {p.split("/")[0] for p in paths("personal")} <= set(files.SPACES["personal"])
+    assert {p.split("/")[0] for p in paths("business")} <= set(files.SPACES["business"])
+    assert "inbox/Rent.md" not in paths("both") and "me/Rent.md" in paths("both")
+
+
+def test_only_chosen_text_reaches_the_model(c, notes, monkeypatch):
+    import fake_ollama
+    sent = []
+    old = fake_ollama.reply
+    monkeypatch.setattr(fake_ollama, "reply", lambda b: (sent.append(str(b["messages"])), old(b))[1])
+    asked(c, "When does the rental contract end?", "personal")
+    assert any("31 May 2027" in s for s in sent)
+    assert not any("March 2028" in s or "secret" in s for s in sent)
+
+
+def test_old_files_come_last(notes):
+    from private import ask
+    got = ask.find("When does the office rental contract end?", [], "business")
+    assert got[0]["path"] == "business/Rent.md" and {x["path"]: x["old"] for x in got}["business/Old/Rent.md"]
+
+
+def test_ask_by_folder_name_and_accents(c, notes):
+    from private import ask
+    assert [x["path"] for x in ask.find("What is in my portfolio?", [], "business")] == ["portfolio/Cafe/Cafe.md"]
+    (ROOT / "notes/p.md").write_text("M\u00e4rt likes b\u00f5rsch.", encoding="utf-8")
+    store.scan()
+    assert ask.find("mart", [], "personal")[0]["path"] == "notes/p.md"
+    (ROOT / "notes/p.md").unlink()
+    store.scan()
+
+
+def test_ask_cites_and_nothing_found(c, notes):
+    _, text, end = asked(c, "rental contract", "personal")
+    assert "[1]" in text and end["done"] and end["sources"][0]["used"]
+    _, text, end = asked(c, "zzqqxx", "personal")
+    assert end["sources"] == [] and "found nothing" in text
+
+
+def test_follow_up_uses_the_question_before(c, notes):
+    _, _, end = asked(c, "And what about it?", "personal", [{"q": "When does the rental contract end?", "a": "In May [1]."}])
+    assert end["sources"][0]["path"] == "me/Rent.md"
+
+
+def test_passages_fit(c):
+    from private import ask
+    assert all(len(p) <= ask.PASSAGE + 1 for p in ask.split("x" * 5000 + "\n" + "word " * 2000 + "\n# H\ntext"))
+    for i in range(12):
+        (ROOT / f"notes/big{i}.md").write_text("walrus fact. " * 400)
+    store.scan()
+    got = ask.find("walrus", [], "personal")
+    assert 3 < len(got) and sum(len(x["text"]) for x in got) <= ask.TOTAL
+    assert max([x["path"] for x in got].count(x["path"]) for x in got) <= ask.PER_FILE
+    for i in range(12):
+        (ROOT / f"notes/big{i}.md").unlink()
+    store.scan()
+
+
+def test_cloud_models_are_refused(c, monkeypatch):
+    import fake_ollama
+    from private import ask
+    monkeypatch.setitem(fake_ollama.MODELS, "big:8b", 4_800_000_000)
+    big = {"size": 5_000_000_000}
+    assert ask._local({"name": "qwen3.5:9b", **big})
+    for m in ({"name": "qwen3.5:cloud", **big}, {"name": "gpt-oss:120b-cloud", **big}, {"name": "a", "size": 380},
+              {"name": "a", "remote_host": "https://ollama.com:443", **big}, {"name": "e", "capabilities": ["embedding"], **big}):
+        assert not ask._local(m)
+    assert c.post("/api/model", json={"name": "qwen3.5:cloud"}).status_code == 400
+    assert c.post("/api/model", json={"name": "big:8b"}).status_code == 200
+    assert c.get("/api/models").json()["chosen"] == "big:8b"
+
+
+def test_ask_when_ollama_is_off_or_replaced(c, monkeypatch):
+    from private import ask
+    monkeypatch.setattr(config, "OLLAMA", "http://127.0.0.1:9")
+    assert "not running" in asked(c, "hello rent")[2]["error"]
+    monkeypatch.setattr(ask, "_stranger", lambda: True)
+    assert "nothing was sent" in asked(c, "hello rent")[2]["error"]

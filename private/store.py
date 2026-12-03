@@ -192,16 +192,44 @@ def body(path):
     return r[0] if r else ""
 
 
+def _in(tops):
+    """Anything inside these top folders."""
+    if not tops:
+        return "", []
+    return " and (" + " or ".join("substr(path,1,?)=?" for _ in tops) + ")", [x for t in tops for x in (len(t) + 1, t + "/")]
+
+
+def passages_from(words, tops, limit=25):
+    """The files that match any of the words best, as (path, text)."""
+    if not words:
+        return []
+    cond, args = _in(tops)
+    with db() as c:
+        return c.execute("select path, substr(body,1,300000) from docs where docs match ?" + cond
+                         + " order by bm25(docs,0,4,1) limit ?", (" OR ".join(f'"{w}"*' for w in words), *args, limit)).fetchall()
+
+
+def named(tops, names):
+    """Notes with one of these names, in the chosen folders."""
+    cond, args = _in(tops)
+    with db() as c:
+        rows = c.execute("select path, substr(body,1,5000) from docs where path like '%.md'" + cond, args).fetchall()
+    return [(p, b) for p, b in rows if p.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower() in names]
+
+
+def unread(tops):
+    """How many files have text that could not be read."""
+    cond, args = _in(tops)
+    with db() as c:
+        return c.execute("select count(*) from files where state != 'ok'" + cond, args).fetchone()[0]
+
+
 def search(text, tops=None, limit=40):
     words = re.findall(r"\w+", text)[:10]
     if not words:
         return []
     q = " ".join(f'"{w}"*' for w in words)
-    cond, args = "", []
-    if tops:
-        # each top folder, or anything inside it
-        cond = " and (" + " or ".join("substr(path,1,?)=?" for _ in tops) + ")"
-        args = [x for t in tops for x in (len(t) + 1, t + "/")]
+    cond, args = _in(tops)
     with db() as c:
         rows = c.execute("select path, snippet(docs,2,char(2),char(3),' … ',24) from docs where docs match ?"
                          + cond + " order by bm25(docs,0,6,1) limit ?", (q, *args, limit)).fetchall()
