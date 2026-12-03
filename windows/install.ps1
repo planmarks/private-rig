@@ -102,6 +102,21 @@ Invoke-Wsl -d $Distro -u root -- test -d /run/systemd/system
 if ($LASTEXITCODE -ne 0) { Stop-Setup 'The Linux part did not start correctly. Restart the computer and run this again.' }
 
 Write-Host '4. Installing inside Linux'
+# bring back the news settings if this is a fresh Linux, or keep a copy of them if it is not
+$saved = Join-Path $env:LOCALAPPDATA 'LocalAI-launcher\interests.yaml'
+$yaml = '/srv/ai-workspace/digests/interests.yaml'
+Invoke-Wsl -d $Distro -u root -- test -s $yaml
+if ($LASTEXITCODE -eq 0) {
+    $text = (Invoke-Wsl -d $Distro -u root -- base64 -w0 $yaml) -join ''
+    $null = New-Item -ItemType Directory -Force (Split-Path $saved)
+    if ($text.Length -gt 40) { [IO.File]::WriteAllBytes($saved, [Convert]::FromBase64String($text)) }
+}
+elseif (Test-Path $saved) {
+    Write-Host '   Bringing back your news settings'
+    Copy-Item $saved "\\wsl.localhost\$Distro\var\tmp\interests.yaml" -Force -ErrorAction SilentlyContinue
+    Invoke-Wsl -d $Distro -u root -- install -D -o root -g root -m 0600 /var/tmp/interests.yaml /root/local-ai/interests-saved.yaml
+    Invoke-Wsl -d $Distro -u root -- rm -f /var/tmp/interests.yaml
+}
 Invoke-Wsl -d $Distro -u root --cd /root/local-ai -- env SUDO_USER=localai bash install.sh
 if ($LASTEXITCODE -ne 0) { Stop-Setup 'The installation did not finish. Send the messages above.' }
 

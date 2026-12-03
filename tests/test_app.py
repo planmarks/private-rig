@@ -847,3 +847,51 @@ def test_questions_about_content_are_answered(q):
 def test_plain_title_wins():
     w = {"bowline": 2, "knot": 2, "tie": 2}
     assert wiki._title("Bowline", w) > wiki._title("Portuguese bowline", w)
+
+
+def test_wikipedia_does_not_push_out_other_libraries(monkeypatch):
+    hits = [(f"wikipedia_en_{i}_2026-01.zim", f"p{i}", f"Water pump {i}") for i in range(30)] + [("guides.zim", "x", "Page 9")]
+    texts = {"x": "To repair the water pump, replace the leather gasket. " * 5}
+    monkeypatch.setattr(wiki, "article", lambda b, p: {"title": "Page 9" if p == "x" else f"Water pump {p}", "text": texts.get(p, f"{p} A water pump moves water. " * 9)})
+    got = wiki._best(J(), hits, {"repair": 3, "water": 3, "pump": 3, "gasket": 3})
+    assert got[0]["book"] == "guides.zim" and any(wiki.is_wiki(g["book"]) for g in got)
+
+
+def test_search_in(client, library_docs, tmp_path):
+    docs = library_docs
+    up(client, "Bees.txt", b"Wild honey from the northern forest is dark and strong.")
+    docs.scan()
+    for where, yes in (("", True), ("documents", True), ("other", True), ("wikipedia", False), ("test.zim", False)):
+        found = wiki.answer(J(), "Is northern honey dark?", (), where)
+        assert any(a["book"] == "documents" for a in found.get("articles", [])) is yes, where
+
+
+def test_zim_without_text_index_is_searched(client, library_docs, tmp_path):
+    from libzim.writer import Creator, Item, StringProvider
+
+    class It(Item):
+        def get_path(self): return "a"
+        def get_title(self): return "Notes"
+        def get_mimetype(self): return "text/html"
+        def get_contentprovider(self): return StringProvider("<html><body><p>" + "The zorse drinks at dawn near the river. " * 6 + "</p></body></html>")
+        def get_hints(self): return {}
+    with Creator(config.LIBRARY / "plain.zim").config_indexing(False, "eng") as c:
+        c.set_mainpath("a")
+        c.add_item(It())
+    docs = library_docs
+    docs.scan()
+    assert docs.search(["zorse"])[0][0] == "zim:plain.zim/a" and "plain.zim" not in docs.inside()
+    library.remove("plain.zim")
+    docs.scan()
+    assert not docs.search(["zorse"])
+
+
+def test_news_settings_survive_a_lost_file():
+    config.save_interests({**config.INTERESTS, "feeds": ["https://mine.example/rss"], "source_notes": {"mine.example": "My note"}})
+    f = config.WORKSPACE / "digests/interests.yaml"
+    for broken in (None, "", "{bad: ["):
+        f.unlink(missing_ok=True) if broken is None else f.write_text(broken)
+        d = config.load_interests()
+        assert d["feeds"] == ["https://mine.example/rss"] and d["source_notes"] == {"mine.example": "My note"}
+    f.unlink()
+    (config.STATE / "interests-copy.yaml").unlink()

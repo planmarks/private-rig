@@ -85,6 +85,14 @@
           <option value="deep">Deep: up to 18 pages, 45 minutes</option>
         </select>
       </label>
+      <label id="where-row" hidden>Search in
+        <select id="where">
+          <option value="">Everything</option>
+          <option value="other">Everything except Wikipedia</option>
+          <option value="documents">My documents</option>
+          <option value="wikipedia">Wikipedia only</option>
+        </select>
+      </label>
       <label id="scope-row" hidden>Files
         <select id="scope">
           <option value="both">Both</option>
@@ -147,6 +155,7 @@
       <h3>Sources</h3>
       <label for="feeds">News feeds (RSS), one per line</label><textarea id="feeds" rows="8"></textarea>
       <label for="max">Stories in a digest</label><input id="max" type="number" min="1" max="20">
+      <p id="news-saved" class="hint" role="status">Changes save by themselves.</p>
       <button class="main">Save</button>
     </form>
     </div>

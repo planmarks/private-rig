@@ -304,7 +304,7 @@ $("ask").addEventListener("submit", async (ev) => {
   try {
     await saveChat();
     if (no !== chatNo) return;
-    const { job } = await api("/api/ask", { text, mode: used, level: $("level").value, history: history.slice(-12), chat: mine = chatId });
+    const { job } = await api("/api/ask", { text, mode: used, level: $("level").value, where: $("where").value, history: history.slice(-12), chat: mine = chatId });
     if (no !== chatNo) { if (!mine) stopJob(job); return; }
     if (!chatId) firstJob = job;
     stop.onclick = () => { stop.disabled = true; api("/api/job/" + job + "/stop", {}).catch(() => {}); };
@@ -450,6 +450,14 @@ $("text").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !$("send").disabled) { e.preventDefault(); $("ask").requestSubmit(); }
 });
 
+async function loadWhere() {
+  let names;
+  try { names = await api("/api/library/names"); } catch { return; }
+  const s = $("where"), old = s.value;
+  while (s.options.length > 4) s.remove(4);
+  for (const x of names) { const o = el("option", x.label); o.value = x.file; s.append(o); }
+  s.value = old; if (s.selectedIndex < 0) s.value = "";
+}
 // the user's own documents
 const DOC_STATES = { waiting: "Reading it now", ready: "Ready", empty: "No text found. It may be a scan", locked: "Protected, cannot be read", failed: "Could not be read" };
 let docsTimer = null;
@@ -510,6 +518,8 @@ for (const k of Object.keys(NAMES)) {
     $("text").placeholder = HINTS[k];
     $("level-row").hidden = k !== "research";
     $("scope-row").hidden = k !== "space";
+    $("where-row").hidden = k !== "wikipedia";
+    if (k === "wikipedia") loadWhere();
     $("text").focus();
   };
   b.setAttribute("aria-pressed", k === "auto");
@@ -823,12 +833,34 @@ $("pull").addEventListener("submit", act(async () => {
     loadOptions();
   } catch (e) { $("pull-status").textContent = e.message; }
 }));
-$("interests").addEventListener("submit", act(async () => {
+// News settings save by themselves, so a reinstall or leaving the page cannot lose them
+let newsDirty = false, newsTimer = null;
+const NOTE = /^(?:https?:\/\/)?(?:www\.)?([^\s:\/]+\.[^\s:\/]+)(?:\/[^\s:]*)?\s*(?::|\s[-–]\s)\s*(.+)$/i;
+async function saveNews() {
+  clearTimeout(newsTimer);
+  const badNotes = lines($("notes").value).filter((x) => !NOTE.test(x));
+  if (badNotes.length) throw new Error(`Not saved. Write publication notes as "bbc.com: your note". Fix this line: ${badNotes[0]}`);
+  const feeds = lines($("feeds").value).map((x) => (/^https?:\/\//i.test(x) ? x : "https://" + x.replace(/^\/+/, "")));
+  const badFeed = feeds.find((x) => /\s/.test(x) || !/^https?:\/\/[^/]+\.[^/]+/i.test(x));
+  if (badFeed) throw new Error(`Not saved. This news feed is not a web address: ${badFeed.replace(/^https:\/\//, "")}`);
+  newsDirty = false;
+  try {
   await api("/api/options/interests", { places: [...$("places").children].map((x) => x.read()), focus: $("focus").value, topics: [...$("topics").children].map((x) => x.read()).filter((t) => t.name), show_bias: $("bias").checked,
-    source_notes: Object.fromEntries(lines($("notes").value).map((x) => x.match(/^([^:\s]+)\s*:\s*(.+)$/)).filter(Boolean).map((m) => [m[1], m[2]])),
-    feeds: lines($("feeds").value), max_items: Number($("max").value) });
-  note("Saved."); window.scrollTo(0, 0);
-}));
+    source_notes: Object.fromEntries(lines($("notes").value).map((x) => x.match(NOTE)).filter(Boolean).map((m) => [m[1], m[2]])),
+    feeds, max_items: Number($("max").value) });
+  } catch (e) { newsDirty = true; throw e; }
+}
+function newsChanged() {
+  newsDirty = true;
+  clearTimeout(newsTimer);
+  newsTimer = setTimeout(autoSaveNews, 1200);
+}
+async function autoSaveNews() {
+  try { await saveNews(); $("news-saved").textContent = "Saved."; $("news-saved").className = "hint"; } catch (e) { $("news-saved").textContent = e.message; $("news-saved").className = "error"; }
+}
+for (const e of ["input", "change"]) $("interests").addEventListener(e, (ev) => { if (ev.target.id !== "place-q") newsChanged(); });
+$("interests").addEventListener("click", (ev) => { const b = ev.target.closest("button[type=button]"); if (b && !["place-find", "topic-add"].includes(b.id)) newsChanged(); });
+$("interests").addEventListener("submit", (ev) => { ev.preventDefault(); autoSaveNews(); });
 $("login-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try { await api("/api/login", { password: $("pw").value }); $("pw").value = ""; $("login-error").textContent = ""; show("chat"); }
@@ -838,7 +870,7 @@ $("to-chat").onclick = () => show("chat");
 // My Space is a separate program that only opens on the computer itself
 $("to-space").hidden = !LOCAL;
 $("to-space").onclick = () => { location.href = "http://localhost:8081/"; };
-$("to-options").onclick = () => { note(""); fillForms = true; show("options"); };
+$("to-options").onclick = () => { note(""); if (newsDirty) autoSaveNews(); else fillForms = true; show("options"); };
 $("logout").onclick = act(async () => { await api("/api/logout", {}); newChat(); $("chats").textContent = ""; show("login"); });
 
 api("/api/options").then(() => show("chat")).catch(() => show("login"));

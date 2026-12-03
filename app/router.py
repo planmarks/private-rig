@@ -25,7 +25,7 @@ def route(job, text):
     return tool, llm.plain(r.get("detail", ""))[:80]
 
 
-def handle(job, text, mode, level, history):
+def handle(job, text, mode, level, history, where=""):
     detail, auto = "", mode == "auto"
     if auto and (wiki.asks_about_library(text) or docs.named(text)):
         mode = "wikipedia"
@@ -39,19 +39,19 @@ def handle(job, text, mode, level, history):
     if mode == "space":
         # this program cannot open private files; the page shows My Space's own window instead
         return {"tool": "space", "text": ""}
-    out = _do(job, text, mode, level, history, detail, auto)
+    out = _do(job, text, mode, level, history, detail, auto, where if mode == "wikipedia" and not auto else "")
     out["tool"] = mode
     return out
 
 
-def _do(job, text, mode, level, history, detail, auto):
+def _do(job, text, mode, level, history, detail, auto, where):
     if mode == "weather":
         job.step("Getting the forecast")
         return {"text": weather.forecast(detail if auto else text)}
     if mode == "news":
         return news.digest(job, detail if auto else text)
     if mode == "wikipedia":
-        return wiki.answer(job, text, history)
+        return wiki.answer(job, text, history, where)
     if mode == "web":
         return web.answer(job, text)
     if mode == "research":

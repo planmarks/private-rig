@@ -119,6 +119,7 @@ In Options, **Your documents**, add `.pdf`, `.epub`, `.docx`, `.odt`, `.txt`, `.
 documents to `/srv/ai-library/documents`, `.zim` files to `/srv/ai-library`. They are found within a minute.
 
 - Ask with the **Library** tool, or let Auto choose it. Answers name the page or chapter. *Summarise (name)* reads a whole document.
+- **Search in** (shown with the Library tool) limits the search, for example to everything except Wikipedia.
 - PDF and e-book files packed inside a `.zim` file are read too, up to 3,000 per file.
 - Scans without text, and files with a password or copy protection, cannot be read.
 - The chat program can read these files, and it goes online. Put private papers in My Space instead.

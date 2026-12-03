@@ -93,6 +93,7 @@ class Ask(BaseModel):
     mode: str = Field("auto", pattern="^(auto|chat|news|weather|wikipedia|web|research)$")
     level: str = Field("quick", pattern="^(quick|deep)$")
     history: list[Msg] = Field([], max_length=40)
+    where: str = Field("", max_length=250)  # which part of the library to search
     chat: str = Field("", pattern="^([0-9a-f]{16})?$")  # a saved chat that this belongs to
 
 
@@ -111,12 +112,12 @@ def ask(b: Ask):
     hist = [m.model_dump() for m in b.history]
     jobs.cancel("title")  # a title can wait; it is tried again after the next answer
     if not b.chat:
-        return _start("ask", lambda j: router.handle(j, text, b.mode, b.level, hist))
+        return _start("ask", lambda j: router.handle(j, text, b.mode, b.level, hist, b.where))
     _chat(chats.add, b.chat, [{"role": "user", "text": text, "tool": b.mode}])
 
     def run(j):
         try:
-            r = router.handle(j, text, b.mode, b.level, hist)
+            r = router.handle(j, text, b.mode, b.level, hist, b.where)
         except Exception as e:
             error = "Stopped." if isinstance(e, InterruptedError) else str(e) if isinstance(e, (llm.LLMError, FetchError)) else "Something went wrong."
             chats.answered(b.chat, {"role": "ai", "text": "", "error": error})
@@ -322,6 +323,11 @@ def library_browse(q: str = "", group: str = "", searchable: bool = True, offset
         raise HTTPException(503, str(e))
 
 
+@app.get("/api/library/names")
+def library_names():
+    return [{"file": x["file"], "label": x["label"]} for x in library.installed()]
+
+
 @app.get("/api/library/documents")
 def documents():
     return docs.listed()
@@ -498,8 +504,8 @@ class Interests(BaseModel):
     focus: str = Field("add", pattern="^(add|only)$")
     topics: list[Topic] = Field([], max_length=12)
     show_bias: bool = True
-    source_notes: dict[str, str] = Field({}, max_length=60)
-    feeds: list[str] = Field([], max_length=40)
+    source_notes: dict[str, str] = Field({}, max_length=200)
+    feeds: list[str] = Field([], max_length=100)
     max_items: int = Field(10, ge=1, le=20)
 
 

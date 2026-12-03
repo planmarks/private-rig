@@ -6,6 +6,12 @@ for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
     try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 'http://localhost:8080/'; $ok = $true }
     catch { Start-Sleep -Seconds 1 }
 }
+# a copy of the news settings on Windows, so they survive if the Linux part is deleted
+try {
+    $copy = Join-Path $env:LOCALAPPDATA 'LocalAI-launcher\interests.yaml'
+    $text = (& wsl.exe -d LocalAI -u root -- base64 -w0 /srv/ai-workspace/digests/interests.yaml) -join ''
+    if ($LASTEXITCODE -eq 0 -and $text.Length -gt 40) { [IO.File]::WriteAllBytes($copy, [Convert]::FromBase64String($text)) }
+} catch { }
 if ($ok) { Start-Process 'http://localhost:8080/' }
 else {
     Add-Type -AssemblyName System.Windows.Forms

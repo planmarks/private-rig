@@ -104,6 +104,10 @@ if [ ! -f /var/lib/local-private/auth.json ]; then
   until (cd "$D" && runuser -u aiprivate -- env LOCALAI_STATE=/var/lib/local-private "$D/venv/bin/python" -m app.auth My Space); do echo "Try again."; done
 fi
 
+if [ -f interests-saved.yaml ] && [ ! -s "$W/digests/interests.yaml" ]; then
+  install -o aiagent -g aiworkspace -m 0660 interests-saved.yaml "$W/digests/interests.yaml"
+fi
+rm -f interests-saved.yaml
 if [ "$FIRST" ]; then
   as_ai() { (cd "$D" && umask 0007 && runuser -u aiagent -- "$D/venv/bin/python" -m app.setup "$@"); }
   [ -f "$W/digests/interests.yaml" ] || as_ai place || echo "   Skipped. You can set your place in Options."

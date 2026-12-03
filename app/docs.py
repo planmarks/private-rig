@@ -119,7 +119,8 @@ def split(text):
 def _save(key, stamp, title, parts, state):
     rows = [(place, x) for place, t in parts for x in split(t)]
     with db() as c:
-        c.execute("delete from passages where doc=?", (key,))
+        if c.execute("select 1 from files where key=?", (key,)).fetchone():
+            c.execute("delete from passages where doc=?", (key,))
         c.executemany("insert into passages(doc,n,place,title,body) values(?,?,?,?,?)",
                       [(key, n, place, title, x) for n, (place, x) in enumerate(rows)])
         c.execute("insert or replace into files values(?,?,?,?,?)", (key, stamp, title, state, len(rows)))
@@ -142,6 +143,10 @@ def _stamp(p):
     return f"{st.st_size}-{st.st_mtime_ns}"
 
 
+def _zim_stamp(p):
+    return "2-" + _stamp(p)  # a new number makes older indexes read the file again
+
+
 def scan():
     """Read what is new or changed, and forget what is gone."""
     with _scan:
@@ -162,10 +167,13 @@ def scan():
         from . import wiki
         books = {p.name: p for p in config.LIBRARY.glob("*.zim") if p.is_file() and not p.is_symlink()}
         for book in set(zims) | {k[4:].split("/", 1)[0] for k in known if k.startswith("zim:")}:
-            if book not in books or (book in zims and zims[book] != _stamp(books[book])):
-                gone += [k for k in known if k.startswith(f"zim:{book}/")]
+            if book not in books or (book in zims and zims[book] != _zim_stamp(books[book])):
+                pre = f"zim:{book}/"
                 with db() as c:
+                    c.execute("delete from passages where substr(doc,1,?)=?", (len(pre), pre))
+                    c.execute("delete from files where substr(key,1,?)=?", (len(pre), pre))
                     c.execute("delete from zims where book=?", (book,))
+                known = {k: v for k, v in known.items() if not k.startswith(pre)}
                 zims.pop(book, None)
         with db() as c:
             for k in gone:
@@ -174,7 +182,7 @@ def scan():
                 known.pop(k, None)
         for book, p in books.items():
             if book not in zims and wiki.books().get(book):
-                stamp = _stamp(p)
+                stamp = _zim_stamp(p)
                 _read_zim(book, stamp, known)
                 with db() as c:
                     c.execute("insert or replace into zims values(?,?)", (book, stamp))
@@ -185,6 +193,11 @@ def _read_zim(book, stamp, known):
     for path, title, kind in wiki.documents(book, MOST):
         key = f"zim:{book}/{path}"
         if known.get(key) == stamp:
+            continue
+        if kind == "page":
+            a = wiki.article(book, path)
+            if a:
+                _save(key, stamp, a["title"], [("", a["text"])], "page")
             continue
         raw = wiki.raw(book, path, BIG)
         if raw is None:

@@ -136,11 +136,16 @@ def update(change):
 
 def load_interests() -> dict:
     out = copy.deepcopy(INTERESTS)
-    try:
-        text = (WORKSPACE / "digests/interests.yaml").read_text(encoding="utf-8")
-    except FileNotFoundError:
+    saved = None
+    for f in (WORKSPACE / "digests/interests.yaml", STATE / "interests-copy.yaml"):  # the copy is used if the file is lost or broken
+        try:
+            saved = yaml.safe_load(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError, yaml.YAMLError):
+            continue
+        if isinstance(saved, dict) and saved:
+            break
+    if not isinstance(saved, dict) or not saved:
         return clean_interests(out)
-    saved = yaml.safe_load(text) or {}
     if "places" not in saved and saved.get("location"):  # settings from an older version had one place
         saved["places"] = [{"name": saved["location"], "kind": "city", "news": True, "weather": True}]
     return clean_interests({**out, **{k: v for k, v in saved.items() if k in out}})
@@ -196,9 +201,9 @@ def clean_interests(d: dict) -> dict:
         "topics": [t for t in topics if t["name"]][:12],
         "show_bias": bool(d.get("show_bias", True)),
         "source_notes": {_line(k, 100).lower().removeprefix("www."): _line(v, 300)
-                         for k, v in list(notes.items())[:60] if _line(k, 100) and _line(v, 300)},
+                         for k, v in list(notes.items())[:200] if _line(k, 100) and _line(v, 300)},
         "max_items": max(1, min(20, int(d.get("max_items") or 10))),
-        "feeds": [f for f in _lines(d.get("feeds"), 40, 500) if re.match(r"https?://", f)],
+        "feeds": [f for f in _lines(d.get("feeds"), 100, 500) if re.match(r"https?://", f)],
     }
 
 
@@ -206,6 +211,7 @@ def save_interests(d: dict):
     d = clean_interests(d)
     text = yaml.safe_dump(d, allow_unicode=True, sort_keys=False)
     atomic_write(WORKSPACE / "digests/interests.yaml", text, 0o660)
+    atomic_write(STATE / "interests-copy.yaml", text)
     return d
 
 
