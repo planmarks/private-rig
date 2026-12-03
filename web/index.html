@@ -28,9 +28,22 @@
   </section>
 
   <section id="chat" hidden>
-    <div id="messages" aria-live="polite">
-      <p class="hint">Ask anything, or pick a tool below. Auto picks one for you.</p>
+    <div id="home">
+      <div id="welcome">
+        <h1>How can I help?</h1>
+        <p class="hint">Ask anything, or pick a tool below. Auto picks one for you.</p>
+        <button id="news-go" type="button">Recent News</button>
+      </div>
+      <section id="news" aria-label="Recent news" hidden>
+        <div class="newshead">
+          <h2>Recent News</h2>
+          <button id="news-close" type="button">Close</button>
+        </div>
+        <p id="news-steps" class="steps" role="status"></p>
+        <div id="news-body"></div>
+      </section>
     </div>
+    <div id="messages" aria-live="polite"></div>
     <form id="ask">
       <div id="modes" role="group" aria-label="Tool"></div>
       <label id="level-row" hidden>Depth
@@ -50,9 +63,12 @@
     <h1>Options</h1>
     <p id="options-note" role="status"></p>
 
+    <div class="panel">
     <h2>Model for each tool</h2>
     <div id="tools"></div>
+    </div>
 
+    <div class="panel">
     <h2>Downloaded models</h2>
     <p id="disk"></p>
     <ul id="models"></ul>
@@ -61,7 +77,9 @@
       <button class="main">Download</button>
     </form>
     <p id="pull-status" role="status"></p>
+    </div>
 
+    <div class="panel">
     <h2>News and weather</h2>
     <form id="interests">
       <h3>Places</h3>
@@ -90,7 +108,9 @@
       <label for="max">Stories in a digest</label><input id="max" type="number" min="1" max="20">
       <button class="main">Save</button>
     </form>
+    </div>
 
+    <div class="panel">
     <h2>Web search</h2>
     <label for="search-mode">How to search</label>
     <select id="search-mode">
@@ -99,7 +119,9 @@
     </select>
     <p class="hint">The top service is used first. Keys stay on this laptop.</p>
     <div id="services"></div>
+    </div>
 
+    <div class="panel">
     <h2>Offline libraries</h2>
     <h3>On this laptop</h3>
     <ul id="library"></ul>
@@ -127,6 +149,7 @@
     <h3>Download progress</h3>
     <p id="library-status" role="status"></p>
     <button id="library-stop" type="button" hidden>Stop download</button>
+    </div>
   </section>
 </main>
 

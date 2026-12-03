@@ -28,6 +28,10 @@ async function api(path, body) {
 function show(name) {
   for (const s of ["login", "chat", "options"]) $(s).hidden = s !== name;
   $("nav").hidden = name === "login";
+  for (const n of ["chat", "options"]) {
+    if (n === name) $("to-" + n).setAttribute("aria-current", "page"); else $("to-" + n).removeAttribute("aria-current");
+  }
+  if (name === "login") closeNews();
   if (name === "options") loadOptions();
 }
 
@@ -92,6 +96,45 @@ async function follow(id, onStep) {
   }
 }
 
+// Recent news, shown only before the chat starts
+let newsNo = 0, newsJob = null;
+const stopJob = (job) => api("/api/job/" + job + "/stop", {}).catch(() => {});
+
+function closeNews() {
+  newsNo++;  // anything still running for the old digest is ignored
+  if (newsJob) stopJob(newsJob);
+  newsJob = null;
+  $("news").hidden = true; $("news-body").textContent = ""; $("news-steps").textContent = "";
+  $("welcome").hidden = false; $("home").className = "";
+}
+
+$("news-close").onclick = closeNews;
+$("news-go").onclick = async () => {
+  closeNews();
+  const no = newsNo;
+  $("welcome").hidden = true; $("home").className = "small";
+  $("news").hidden = false;
+  $("news-steps").textContent = "Starting";
+  try {
+    const { job } = await api("/api/ask", { text: "", mode: "news", level: "quick", history: [] });
+    if (no !== newsNo) { stopJob(job); return; }
+    newsJob = job;
+    const r = await follow(job, (j) => {
+      if (no === newsNo) $("news-steps").textContent = j.status === "waiting" ? "Waiting for another job" : j.steps.at(-1) || "Starting";
+    });
+    if (no !== newsNo) return;
+    newsJob = null;
+    $("news-steps").textContent = "";
+    render($("news-body"), r.text);
+    if (r.saved) $("news-body").append(el("div", "Saved: " + r.saved, "steps"));
+  } catch (e) {
+    if (no !== newsNo) return;
+    newsJob = null;
+    $("news-steps").textContent = "";
+    $("news-body").append(el("p", e.message, "error"));
+  }
+};
+
 function addMsg(cls) {
   const d = el("div", undefined, "msg " + cls);
   $("messages").append(d);
@@ -104,6 +147,8 @@ $("ask").addEventListener("submit", async (ev) => {
   const text = $("text").value.trim();
   if (!text && mode !== "news" && mode !== "weather") return;
   const used = mode;
+  closeNews();
+  $("home").hidden = true;
   addMsg("user").textContent = text || NAMES[used];
   $("text").value = "";
   $("send").disabled = true;
@@ -482,6 +527,6 @@ $("login-form").addEventListener("submit", async (ev) => {
 });
 $("to-chat").onclick = () => show("chat");
 $("to-options").onclick = () => { note(""); fillForms = true; show("options"); };
-$("logout").onclick = act(async () => { await api("/api/logout", {}); history = []; $("messages").textContent = ""; show("login"); });
+$("logout").onclick = act(async () => { await api("/api/logout", {}); history = []; $("messages").textContent = ""; $("home").hidden = false; show("login"); });
 
 api("/api/options").then(() => show("chat")).catch(() => show("login"));
