@@ -89,11 +89,16 @@ cp -r app private web requirements.txt "$D/"
 [ -x "$D/venv/bin/pip" ] || python3 -m venv "$D/venv"
 "$D/venv/bin/pip" install -q --disable-pip-version-check -r "$D/requirements.txt"
 # free OSINT programs for Incognito, each in its own folder so their parts do not clash
-for t in sherlock:sherlock-project==0.16.2 maigret:maigret==0.6.7 ghunt:ghunt==2.3.4; do
-  [ -x "$D/osint/${t%%:*}/bin/pip" ] || python3 -m venv "$D/osint/${t%%:*}"
-  "$D/osint/${t%%:*}/bin/pip" install -q --disable-pip-version-check "${t#*:}" ||
-    echo "   Note: ${t%%:*} could not be installed. Incognito works without it; run this again later."
-done
+osint() {  # folder, then what pip installs
+  local t=$1; shift
+  [ -x "$D/osint/$t/bin/pip" ] || python3 -m venv "$D/osint/$t"
+  "$D/osint/$t/bin/pip" install -q --disable-pip-version-check --no-warn-conflicts "$@"
+}
+osint sherlock sherlock-project==0.16.2 || echo "   Note: Sherlock could not be installed. Incognito works without it; run this again later."
+osint maigret maigret==0.6.7 || echo "   Note: Maigret could not be installed. Incognito works without it; run this again later."
+# GHunt without its own list of parts, then our list: the same, but with a newer Pillow that does not need building
+{ osint ghunt --no-deps ghunt==2.3.4 && osint ghunt -r system/ghunt-requirements.txt; } ||
+  echo "   Note: GHunt could not be installed. Incognito works without it; run this again later."
 python3 app/hardware.py --json > "$D/hardware.json"
 "$D/venv/bin/python" -m compileall -q "$D/app" "$D/private"
 chown -R root:root "$D"

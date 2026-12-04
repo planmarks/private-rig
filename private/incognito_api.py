@@ -81,7 +81,7 @@ def incognito():
     t = inc.targets()
     return {"targets": t, "queries": inc.queries(t), "parts": inc.PARTS, "results": d["results"], "progress": inc.progress(),
             "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key")), "tools": d["settings"]["tools"]},
-            "installed": inc.installed(),
+            "installed": inc.installed(), "summary": inc.summary(d["results"]), "history": d["history"][-12:],
             "brokers": inc.brokers(), "statuses": inc.STATUS, "vault": vault.state()}
 
 

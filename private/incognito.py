@@ -42,6 +42,7 @@ def load():
     d.setdefault("results", {})
     d.setdefault("seen", {})
     d.setdefault("brokers", {})
+    d.setdefault("history", [])
     return d
 
 
@@ -161,6 +162,10 @@ def _all(parts):
                             d["seen"].setdefault(x["url"], now)
                 d["results"][p] = {"time": time.time(), **got}
                 _save(d)
+        with files._lock:  # the totals after each run, for "since the last check" and the trend lines
+            d = load()
+            d["history"] = (d["history"] + [{"time": time.time(), **summary(d["results"])}])[-60:]
+            _save(d)
     except Exception as e:  # the page must always learn that it ended
         print("incognito:", type(e).__name__)
         with _lock:
@@ -168,6 +173,20 @@ def _all(parts):
     finally:
         with _lock:
             _run.update(running=False, step="")
+
+
+def summary(res):
+    """The numbers on the dashboard's tiles."""
+    def items(p):
+        return (res.get(p) or {}).get("items") or []
+    pw = items("passwords")
+    leaks = {b["name"].lower() for x in items("breaches") for b in x.get("breaches", [])}
+    sites = {s["url"] for x in items("usernames") for s in x.get("sites", []) if s.get("found") is True}
+    sites |= {a["url"] for x in items("accounts") for a in x.get("accounts", []) if a.get("found") is True}
+    pages = {y["url"]: y.get("new") for x in items("mentions") for y in x.get("results", [])}
+    return {"passwords": sum(1 for x in pw if x["count"] > 0), "passwords_total": len(pw), "breaches": len(leaks),
+            "accounts": len(sites), "google": sum(1 for x in items("google") if x.get("found")),
+            "pages": len(pages), "pages_new": sum(1 for v in pages.values() if v)}
 
 
 def _passwords(_):
