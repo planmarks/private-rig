@@ -372,7 +372,7 @@ def test_several_weather_places(monkeypatch):
     config.save_interests({**config.INTERESTS, "places": [{"name": n, "lat": 1.0, "lon": 2.0, "weather": True} for n in ("Aa", "Bb")]})
     W = __import__("app.weather", fromlist=["x"])
 
-    def one(p, days):
+    def one(p, *days):
         if p["name"] == "Bb":
             raise netguard.FetchError("down")
         return "FORECAST " + p["name"]
@@ -895,3 +895,71 @@ def test_news_settings_survive_a_lost_file():
         assert d["feeds"] == ["https://mine.example/rss"] and d["source_notes"] == {"mine.example": "My note"}
     f.unlink()
     (config.STATE / "interests-copy.yaml").unlink()
+
+
+FRI = __import__("datetime").date(2026, 12, 4)  # a Friday
+
+
+@pytest.mark.parametrize("q,first,last", [
+    ("What's the weather today?", "12-04", "12-04"), ("weather tomorrow in Tartu", "12-05", "12-05"),
+    ("day after tomorrow", "12-06", "12-06"), ("next 3 days", "12-04", "12-06"), ("for the next 2-3 days", "12-04", "12-06"),
+    ("next five days", "12-04", "12-08"), ("a few days", "12-04", "12-06"), ("next Monday", "12-07", "12-07"),
+    ("Friday", "12-04", "12-04"), ("next friday", "12-11", "12-11"), ("this weekend", "12-05", "12-06"),
+    ("December 8th", "12-08", "12-08"), ("8th of December", "12-08", "12-08"), ("on Dec 10", "12-10", "12-10"),
+    ("8.12", "12-08", "12-08"), ("2026-12-09", "12-09", "12-09"), ("from Monday to Wednesday", "12-07", "12-09"),
+    ("next week", "12-07", "12-13"), ("two weeks", "12-04", "12-17"), ("January 2", "01-02", "01-02"),
+    ("Milline ilm on homme Tallinnas?", "12-05", "12-05"), ("järgmised 3 päeva", "12-04", "12-06"), ("8. detsember", "12-08", "12-08"),
+    ("esmaspäeval", "12-07", "12-07"), ("on the 10th", "12-10", "12-10")])
+def test_weather_days(q, first, last):
+    from app import when
+    f, l, _ = when.read(q, FRI)
+    assert (f"{f:%m-%d}", f"{l:%m-%d}") == (first, last), q
+
+
+def test_weather_days_none_and_place():
+    from app import when, weather as W
+    assert when.read("What is the weather like in Tallinn?", FRI) is None and when.read("Sunny days in Riga", FRI) is None
+    for q, place in (("weather tomorrow in Tartu", "Tartu"), ("Will it rain in New York next Monday?", "New York"),
+                     ("Tartu tomorrow", "Tartu"), ("what's the weather like tomorrow?", ""), ("next 3 days", "")):
+        assert W.place_in(when.read(q, FRI)[2])[0] == place, q
+
+
+def test_weather_answer(monkeypatch):
+    W = __import__("app.weather", fromlist=["x"])
+    asked = []
+
+    def get(url, **q):
+        if "geocoding" in url:
+            return {"results": [{"name": q["name"], "country": "Estonia", "latitude": 1, "longitude": 2}]}
+        asked.append(q)
+        days = [str(W.date.fromisoformat(q["start_date"]) + W.timedelta(days=i)) for i in range(
+            (W.date.fromisoformat(q["end_date"]) - W.date.fromisoformat(q["start_date"])).days + 1)]
+        n = len(days)
+        d = {"current": {"time": f"{W.date.today()}T10:00", "temperature_2m": 1, "apparent_temperature": 0, "weather_code": 3, "wind_speed_10m": 4},
+             "daily": {"time": days, "weather_code": [61] * n, "temperature_2m_min": [-1] * n, "temperature_2m_max": [2] * n,
+                       "precipitation_probability_max": [80] * n, "wind_speed_10m_max": [6] * n}}
+        if "hourly" in q:
+            hours = [f"{days[0]}T{h:02d}:00" for h in range(24)]
+            d["hourly"] = {"time": hours, "temperature_2m": list(range(24)), "weather_code": [71] * 24, "precipitation_probability": [50] * 24, "wind_speed_10m": [3] * 24}
+        return d
+    monkeypatch.setattr(W, "_get", get)
+    r = W.answer("What's the weather in Tartu tomorrow?")
+    tomorrow = W.date.today() + W.timedelta(days=1)
+    assert asked[-1]["start_date"] == asked[-1]["end_date"] == str(tomorrow) and "Tartu" in r and "Morning (9:00)" in r and "Now:" not in r
+    r = W.answer("next 3 days in Tartu")
+    assert asked[-1]["end_date"] == str(W.date.today() + W.timedelta(days=2)) and r.count("| 2 °C") == 0 and r.count("-1 to 2 °C") == 3
+    assert "only give forecasts" in W.answer("weather on 2020-01-01 in Tartu") and "reach only 16 days" in W.answer("weather in 40 days in Tartu")
+    assert "this ends on" in W.answer("next 20 days in Tartu")
+    config.save_interests({**config.INTERESTS, "places": [{"name": "Narva", "lat": 1.0, "lon": 2.0, "weather": True}]})
+    assert "Narva" in W.answer("weather tomorrow") and "Narva" in W.answer("tomorrow, do I need an umbrella?")
+    (config.WORKSPACE / "digests/interests.yaml").unlink()
+    (config.STATE / "interests-copy.yaml").unlink(missing_ok=True)
+
+
+def test_weather_place_exact_name_first(monkeypatch):
+    W = __import__("app.weather", fromlist=["x"])
+    monkeypatch.setattr(W, "_get", lambda url, **q: {"results": [
+        {"name": "Tartus", "country": "Syria", "country_code": "SY", "latitude": 1, "longitude": 1},
+        {"name": "Tartu", "country": "Estonia", "country_code": "EE", "latitude": 58, "longitude": 26},
+        {"name": "Paris", "country": "United States", "country_code": "US", "latitude": 3, "longitude": 3}]})
+    assert W._find({"name": "tartu", "lat": None})["country"] == "Estonia"

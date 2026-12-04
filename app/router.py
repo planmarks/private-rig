@@ -4,7 +4,7 @@ from . import docs, library, llm, news, research, weather, web, wiki
 KINDS = ["chat", "news", "weather", "wikipedia", "web", "research", "space"]
 GUIDE = """Choose the tool for the user's message.
 - news: asks for news, headlines or a digest. Put a special topic in "detail", or leave it empty.
-- weather: asks about weather or a forecast. Put the place in "detail", or leave it empty.
+- weather: asks about weather or a forecast. Put only the place name in "detail", or leave it empty. Never put days there.
 - wikipedia: facts and how-to that do not change often: history, science, people, places, definitions, survival,
   farming, building, repair, engineering. Also the offline library, and books or documents in it.
 - web: current facts, prices, products, opening times, or asks to search online.
@@ -47,7 +47,7 @@ def handle(job, text, mode, level, history, where=""):
 def _do(job, text, mode, level, history, detail, auto, where):
     if mode == "weather":
         job.step("Getting the forecast")
-        return {"text": weather.forecast(detail if auto else text)}
+        return {"text": weather.answer(text, detail if auto else "")}
     if mode == "news":
         return news.digest(job, detail if auto else text)
     if mode == "wikipedia":

@@ -8,7 +8,7 @@ const el = (tag, text, cls) => {
 };
 const HINTS = {
   auto: "Ask anything", chat: "Chat with the model (offline)", news: "Special topic, or leave empty",
-  weather: "Place, or leave empty", wikipedia: "Ask offline Wikipedia and your documents", web: "Search the web", research: "What should I research?", space: "Ask about your own files",
+  weather: "Place and days, such as Tartu tomorrow, or leave empty", wikipedia: "Ask offline Wikipedia and your documents", web: "Search the web", research: "What should I research?", space: "Ask about your own files",
 };
 const NAMES = { auto: "Auto", chat: "Chat", news: "News", weather: "Weather", wikipedia: "Library", web: "Web search", research: "Research", space: "My Space" };
 const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
