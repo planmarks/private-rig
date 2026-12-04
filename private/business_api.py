@@ -1,6 +1,7 @@
 """The web addresses for personal details, companies, clients, invoices and portfolio."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -314,3 +315,34 @@ def portfolio(b: Entry):
     r = biz.add_portfolio(b.model_dump())
     store.wake()
     return r
+
+
+# the buttons on a card that Ask made (see actions.py). Only a click inside My Space reaches these: the chat page has no key.
+class Nothing(BaseModel):
+    pass
+
+
+def _draft(i):
+    if not re.fullmatch(r"[0-9a-f]{24}", i):
+        raise files.Bad("This draft is gone. Ask again.")
+    from . import actions
+    return actions
+
+
+@api.post("/action/{i}/preview")
+def action_preview(i: str, _: Nothing):
+    return Response(_draft(i).preview(i), media_type="application/pdf")
+
+
+@api.post("/action/{i}/do")
+def action_do(i: str, _: Nothing):
+    try:
+        return _draft(i).save(i)
+    except biz.Ask as e:
+        raise files.Bad(str(e))
+
+
+@api.post("/action/{i}/cancel")
+def action_cancel(i: str, _: Nothing):
+    _draft(i)._drafts.pop(i, None)
+    return {"ok": True}

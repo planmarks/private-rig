@@ -23,6 +23,8 @@ button.danger { color:var(--bad); }
 .turn { border-top:1px solid var(--line); margin-top:18px; padding-top:14px; overflow-wrap:anywhere; }
 button.cite { min-height:0; padding:0 9px; margin:0 2px; font-size:.85rem; border-radius:999px; }
 .sources { margin:12px 0; display:grid; gap:8px; }
+.action { margin:12px 0; padding:12px 14px; border:1px solid var(--line); border-radius:10px; display:grid; gap:8px; }
+.action dl { display:grid; grid-template-columns:minmax(90px,max-content) 1fr; gap:4px 14px; margin:0; } .action dt { color:var(--soft); } .action dd { margin:0; }
 button.source { text-align:left; overflow-wrap:anywhere; font-weight:500; } .source small { display:block; color:var(--soft); font-weight:400; }
 body.embed { background:none; min-height:0; } body.embed::before, body.embed header, body.embed #find, body.embed #tabs, body.embed #qa-form, body.embed #qa-model, body.embed label[for=qa-model], body.embed .turn > strong:first-child { display:none; }
 body.embed main { padding:4px; } body.embed .panel { margin:0; padding:10px 14px; box-shadow:none; } body.embed .turn { border:0; margin:0; padding:0; }

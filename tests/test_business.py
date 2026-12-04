@@ -286,3 +286,109 @@ def test_kept_answers(c):  # noqa: F811
     assert c.post("/api/kept", json=d).status_code == 200 and c.get("/api/kept/" + k).json()["text"] == "secret"
     assert c.post("/api/kept/forget", json={"keys": ["../" + k]}).status_code == 422
     assert c.post("/api/kept/forget", json={"keys": [k]}).status_code == 200 and c.get("/api/kept/" + k).status_code == 404
+
+
+# ---------- changes asked for in Ask (actions.py)
+
+def said(c, question, draft="", embed=False):
+    r = c.post("/api/ask", json={"question": question, "scope": "both", "draft": draft, "embed": embed})
+    assert r.status_code == 200
+    rows = [json.loads(x) for x in r.text.splitlines()]
+    assert "error" not in rows[-1], rows
+    return "".join(x.get("text", "") for x in rows), rows[-1]
+
+
+@pytest.fixture()
+def model(monkeypatch):
+    """The model's part is only to fill in fields, so the tests give the fields."""
+    from private import actions, ask
+    fills = []
+
+    async def fill(m, d, q):
+        return fills.pop(0) if fills else {}
+
+    async def name():
+        return "test"
+    monkeypatch.setattr(actions, "_fill", fill)
+    monkeypatch.setattr(ask, "_model", name)
+    return fills
+
+
+def test_ask_adds_a_client_only_after_the_click(c, co, model):
+    model.append({"company": "test firm", "name": "Mets OÜ", "email": "m@mets.ee"})
+    text, end = said(c, "Add client Mets OÜ to Test Firm, email m@mets.ee")
+    assert end["state"] == "ready" and "Firm" in end["card"]["title"] and ["Email", "m@mets.ee"] in end["card"]["rows"]
+    names = lambda: [x["name"] for x in next(f for f in c.get("/api/companies").json()["companies"] if f["id"] == co)["clients"]]  # noqa: E731
+    assert "Mets OÜ" not in names()
+    _, again = said(c, "yes", end["draft"], embed=True)  # a typed yes from the chat page's frame saves nothing
+    assert again["state"] == "ready" and "Mets OÜ" not in names()
+    assert again["draft"] == end["draft"]  # nothing changed, so the card stays good
+    r = c.post(f"/api/action/{again['draft']}/do", json={})
+    assert r.status_code == 200 and "Mets OÜ" in names()
+    assert c.post(f"/api/action/{again['draft']}/do", json={}).status_code == 400  # never twice
+
+
+def test_ask_makes_an_invoice_and_asks_for_what_is_missing(c, co, model):
+    model.append({"client": "Õun", "lines": [{"text": "Design", "qty": "3", "unit": "h"}]})
+    text, end = said(c, "Make an invoice for Õun AS: 3 hours of design")
+    assert end["state"] == "asking" and "price of 'Design'" in text
+    model.append({"client": "Õun", "lines": [{"text": "Design", "qty": "3", "unit": "h", "price": "40 EUR"}]})
+    first = end["draft"]
+    text, end = said(c, "40 euros an hour", first)
+    assert c.post(f"/api/action/{first}/do", json={}).status_code == 400  # an older card cannot save the newer version
+    assert end["state"] == "ready" and end["card"]["preview"] and ["Total", "120.00 €"] in end["card"]["rows"]
+    pdf = c.post(f"/api/action/{end['draft']}/preview", json={})
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    assert c.get(f"/api/company/{co}/invoices").json()["invoices"] == []
+    r = c.post(f"/api/action/{end['draft']}/do", json={}).json()
+    assert (ROOT / r["path"]).is_file()
+    assert c.get(f"/api/company/{co}/invoices").json()["invoices"][0]["total"] == "120.00"
+
+
+def test_ask_needs_a_known_client(c, co, model):
+    model.append({"client": "Nobody Ltd", "lines": [{"text": "Design", "qty": "1", "price": "10"}]})
+    text, end = said(c, "Make an invoice for Nobody Ltd, design 10 €")
+    assert end["state"] == "asking" and "not a client" in text
+
+
+def test_ask_changes_an_invoice_and_keeps_its_number(c, co, model):
+    made = c.post(f"/api/company/{co}/invoice", json=inv(c, co)).json()
+    old = c.get(f"/api/company/{co}/invoices").json()["invoices"][0]
+    lines = [{**x, "price": "99"} if not x.get("heading") else x for x in old["lines"]]
+    model.append({"lines": lines})
+    text, end = said(c, "Change the last invoice: every price is 99")
+    assert end["state"] == "ready" and made["number"] in end["card"]["title"]
+    r = c.post(f"/api/action/{end['draft']}/do", json={}).json()
+    now = c.get(f"/api/company/{co}/invoices").json()["invoices"]
+    assert len(now) == 1 and now[0]["number"] == made["number"] and now[0]["total"] != old["total"]
+    assert (ROOT / r["path"]).is_file() and list((ROOT / r["path"]).parent.glob("Replaced/*.pdf"))
+
+
+def test_ask_adds_a_portfolio_entry_with_blanks(c, model):
+    model.append({"title": "Bakery website", "role": "Designer"})
+    text, end = said(c, "Add a portfolio entry: Bakery website, I was the designer")
+    assert end["state"] == "asking" and "tell me: client" in text.lower()
+    model.append({"skip": True})
+    text, end = said(c, "I don't have the rest", end["draft"])
+    assert end["state"] == "ready" and ["Client", "not provided"] in end["card"]["rows"]
+    r = c.post(f"/api/action/{end['draft']}/do", json={}).json()
+    note = (ROOT / r["path"]).read_text(encoding="utf-8")
+    assert "Bakery website" in note and "My role: Designer" in note and "Client: not provided" in note
+    __import__("shutil").rmtree((ROOT / r["path"]).parent)
+    store.scan()
+
+
+def test_ask_cancel_and_plain_questions(c, co, model):
+    model.append({"title": "X"})
+    _, end = said(c, "add a portfolio entry")
+    text, end = said(c, "cancel", end["draft"])
+    assert end["state"] == "done" and "Nothing was saved" in text
+    from private import actions
+    assert actions.kind_of("How many invoices did I make in May?") is None
+    assert actions.kind_of("Muuda arvet 20261210001") == "change"
+
+
+def test_auto_sends_changes_to_my_space():
+    from app.router import changes_space
+    assert changes_space("Make an invoice for Õun AS") and changes_space("Lisa klient Mets OÜ") and changes_space("add a portfolio entry")
+    assert not changes_space("What did I invoice Õun AS?") and not changes_space("weather tomorrow")

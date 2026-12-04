@@ -74,11 +74,28 @@ In My Space, **Settings** holds your personal details and your companies. Each c
 - Companies not registered for VAT never charge it. Over 40 000 EUR a year, the program asks first. This is only a reminder.
 - The details are kept in `.company.json` and `.invoices.json` in the company folder. Do not edit or delete these.
 
+## Changes by asking
+
+In Ask, in My Space in Chat, or in Auto, you can write for example:
+
+- "Add client Mets OÜ to Firm OÜ, reg 12345678, email info@mets.ee"
+- "Make an invoice for Mets OÜ: 3 hours of design at 40 €"
+- "Change invoice 20261210001: the price is 45 €" or "Change the last invoice for Mets OÜ"
+- "Add a portfolio entry: Bakery website, I was the designer"
+
+The model only fills in the fields. If something needed is missing, it asks. For a portfolio entry, say you don't have
+the rest and the blanks become "not provided". Say "cancel" to stop.
+
+Nothing is saved until you click the button on the card (**Add client**, **Make invoice**, **Save changes** or **Save entry**).
+Invoices also have **Preview**. In Chat only a click saves: a typed "yes" works only on the My Space page, so the chat
+program can never change your files. A changed invoice keeps its number and its month; the old PDF is kept in
+`Invoices sent/<year>/Replaced`.
+
 ## My Space in Chat
 
 Choose **My Space** below the message box, or let Auto choose it. The answer appears in a frame that belongs to My Space.
 The chat program cannot read inside it. It works only on the computer itself. Type the My Space password only on the
-page at port 8081.
+page at port 8081. When My Space asks you for missing details, your next message in Auto goes to My Space too.
 
 ## Saved chats
 

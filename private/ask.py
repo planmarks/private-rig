@@ -256,9 +256,21 @@ async def _phrases(model, question, history):
         return []
 
 
-async def answer(question, scope, turns):
+async def _model():
+    model = choose(await models())
+    if not model:
+        raise Trouble("No AI model is downloaded on this computer. Open Chat, then Options, to download one.")
+    return model
+
+
+async def answer(question, scope, turns, draft="", embed=False):
     """Yields dicts for the page: step, text, done or error."""
     try:
+        from . import actions
+        if actions.wants(question, draft):  # add a client, make or change an invoice, add to the portfolio
+            async for e in actions.handle(question, draft, embed, _model):
+                yield e
+            return
         from . import facts
         lists, plain = await run_in_threadpool(facts.find, question, turns[-1][0] if turns else "", scope)
         exact = await run_in_threadpool(facts.sources, lists)
@@ -267,9 +279,7 @@ async def answer(question, scope, turns):
             yield {"done": True, "cut": False, "unread": 0, "sources": [
                 {"n": i, **{k: s[k] for k in ("path", "time", "old")}, "used": True, "text": s["text"].removeprefix("COMPLETE LIST, counted by the program. ")[:400]} for i, s in enumerate(exact, 1)]}
             return
-        model = choose(await models())
-        if not model:
-            raise Trouble("No AI model is downloaded on this computer. Open Chat, then Options, to download one.")
+        model = await _model()
         history = _history(turns)
         yield {"step": "Thinking about what to look for"}
         phrases = await _phrases(model, question, history)

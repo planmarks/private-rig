@@ -320,6 +320,8 @@ class Ask(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     scope: str = Field(pattern=r"^(personal|business|both|company:[0-9a-f]{12})$")
     before: list[Turn] = Field([], max_length=2)
+    draft: str = Field("", pattern=r"^([0-9a-f]{24})?$")  # a change being prepared, see actions.py
+    embed: bool = False  # asked inside the chat page's frame: a typed yes cannot save there
 
 
 @app.post("/api/ask")
@@ -328,7 +330,7 @@ def ask_(b: Ask):
         raise files.Bad("Write a question first.")
 
     async def lines():
-        async for d in ask.answer(b.question.strip(), b.scope, [(t.q, t.a) for t in b.before]):
+        async for d in ask.answer(b.question.strip(), b.scope, [(t.q, t.a) for t in b.before], b.draft, b.embed):
             yield json.dumps(d) + "\n"
     return StreamingResponse(lines(), media_type="application/x-ndjson")
 

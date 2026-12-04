@@ -269,6 +269,8 @@ function askSpace(box, text, key, files, again) {
       forget = forget.filter((k) => !gone.includes(k));
       if (gone.length) api("/api/chats/forgotten", { keys: gone }).catch(() => {});
     }
+    // My Space asked for missing details: the next Auto message goes to it. Only the newest frame counts.
+    if (typeof ev.data?.waiting === "boolean" && f === [...document.querySelectorAll("#messages iframe.space")].at(-1)) spaceWaiting = ev.data.waiting;
     const h = Number(ev.data?.height);
     if (h > 0) f.style.height = Math.min(Math.max(h, 90), 4000) + "px";
   };
@@ -281,7 +283,7 @@ $("ask").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const text = $("text").value.trim();
   if (!text && mode !== "news" && mode !== "weather") return;
-  const used = mode, no = chatNo;
+  const used = mode === "auto" && spaceWaiting && text ? "space" : mode, no = chatNo;
   if (used === "space" && text.length > 1000) { addMsg("ai").append(el("p", "Questions for My Space can be up to 1000 letters.", "error")); return; }
   closeNews();
   $("home").hidden = true;
@@ -297,6 +299,7 @@ $("ask").addEventListener("submit", async (ev) => {
     if (no === chatNo) $("send").disabled = false;
     return;
   }
+  spaceWaiting = false;
   const box = addMsg("ai"), steps = el("div", "Starting", "steps"), stop = el("button", "Stop");
   stop.type = "button";
   box.append(steps, stop);
@@ -351,6 +354,7 @@ function showAnswer(box, r) {
 }
 
 // Saved chats. The first question and answer stay only on the page; from the second question on, the chat is saved.
+let spaceWaiting = false;
 let chatId = "", chatNo = 0, first = [], firstJob = null, forget = [], sideOpen = window.innerWidth >= 1080;
 try { if (localStorage.getItem("side") && window.innerWidth >= 1080) sideOpen = localStorage.getItem("side") === "1"; } catch { /* default */ }
 const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -372,6 +376,7 @@ async function spaceTurn(box, q, text, tool, asked) {
 }
 function newChat() {
   chatNo++;
+  spaceWaiting = false;
   if (firstJob) stopJob(firstJob);
   firstJob = null; chatId = ""; first = []; history = [];
   $("messages").textContent = ""; $("home").hidden = false; $("send").disabled = false;

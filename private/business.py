@@ -3,6 +3,7 @@
 The details sit in hidden files inside the private folder. Readable notes are made from them, for you and for Ask.
 """
 import json
+import os
 import re
 import secrets
 import time
@@ -511,6 +512,38 @@ def export(i, b):
         path = _place(p, inv)
         _list_note(p, co, done)
     return {"number": inv["number"], "path": path}
+
+
+def reissue(i, num, b):
+    """Change an invoice that was made already. It keeps its number. The old PDF is kept in a 'Replaced' folder."""
+    from . import pdf
+    with files._lock:
+        p, co, inv = build(i, b)
+        done = _load(p / INVOICES, [])
+        old = next((x for x in done if x["number"] == num), None)
+        if not old:
+            raise files.Bad("That invoice is not in the list.")
+        if inv["date"][:7].replace("-", "") != num[:6]:
+            raise files.Bad(f"The date must stay in {num[:4]}-{num[4:6]}, because the number {num} belongs to that month.")
+        note, must = limit_note(co, [x for x in done if x is not old], inv)
+        if must and not b.get("agree"):
+            raise Ask(note)
+        word = "Invoice" if inv["lang"] == "en" else "Arve"
+        inv.update(number=num, key=old.get("key", ""), made=old.get("made", 0), changed=time.time(),
+                   file=f"{word} {num} {safe_name(inv['client']['name'], 100)}.pdf")
+        if old.get("cancelled"):
+            inv["cancelled"] = True
+        pdf.make(inv, p / LOGO)  # if it cannot be made, nothing changes
+        was = p / SENT / old["date"][:4] / old["file"]
+        if was.is_file() and not was.is_symlink():
+            box = _dir(was.parent / "Replaced")
+            stem = was.name[:-4] if was.name.lower().endswith(".pdf") else was.name
+            os.rename(was, box / files.free_name(box, f"{stem} replaced {time.strftime('%Y-%m-%d %H%M')}.pdf"))
+        done[done.index(old)] = inv
+        _write(p / INVOICES, json.dumps(done, ensure_ascii=False, indent=1))
+        path = _place(p, inv)
+        _list_note(p, co, done)
+    return {"number": num, "path": path}
 
 
 def _list_note(p, co, done):

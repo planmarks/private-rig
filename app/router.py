@@ -1,4 +1,7 @@
 """Decides which tool should handle a message."""
+import re
+import unicodedata
+
 from . import docs, library, llm, news, research, weather, web, wiki
 
 KINDS = ["chat", "news", "weather", "wikipedia", "web", "research", "space"]
@@ -10,11 +13,25 @@ GUIDE = """Choose the tool for the user's message.
 - web: current facts, prices, products, opening times, or asks to search online.
 - research: asks for research or a detailed report.
 - space: asks about the user's own saved files, notes, documents, contracts, companies, clients, invoices, portfolio or
-  personal details.
+  personal details. Also asks to add a client, make or change an invoice, or add a portfolio entry.
 - chat: greetings, writing help, ideas, anything else.
 """
 SCHEMA = {"type": "object", "required": ["tool", "detail"], "properties": {
     "tool": {"type": "string", "enum": KINDS}, "detail": {"type": "string"}}}
+
+
+# asks to change something in My Space: code decides, so a small model cannot send it elsewhere
+ACT = [(r"\b(invoices?|bill|arve\w*)\b", r"\b(make|create|new|generate|prepare|write|issue|draft|change|modify|edit|fix|update|correct|"
+        r"amend|re-?export|redo|re-?issue|bill|koosta\w*|tee|teha|loo|genereeri\w*|muuda\w*|paranda\w*)\b"),
+       (r"\b(clients?|customers?|klien\w*)\b", r"\b(add|new|save|register|lisa\w*|salvesta\w*|uus|uue)\b"),
+       (r"\b(portfol\w*|portfoolio\w*)\b", r"\b(add|new|save|create|make|lisa\w*|salvesta\w*|uus|uue|loo|tee)\b")]
+
+
+def changes_space(text):
+    t = "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+    if re.match(r"^\W*(how|what|which|when|who|where|why|list|show|did|does|is|are|was|kas|mitu|mis|millal|kes|kus)\b", t):
+        return False
+    return any(re.search(a, t) and re.search(b, t) for a, b in ACT)
 
 
 def route(job, text):
@@ -27,7 +44,9 @@ def route(job, text):
 
 def handle(job, text, mode, level, history, where=""):
     detail, auto = "", mode == "auto"
-    if auto and (wiki.asks_about_library(text) or docs.named(text)):
+    if auto and changes_space(text):
+        mode = "space"
+    elif auto and (wiki.asks_about_library(text) or docs.named(text)):
         mode = "wikipedia"
     elif auto:
         job.step("Understanding your request")

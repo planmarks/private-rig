@@ -319,6 +319,7 @@ window.addEventListener("beforeunload", (ev) => { if (dirty) ev.preventDefault()
 const SCOPES = { personal: "Personal", business: "Business", both: "Both" };
 let scope = "both", turns = [], asking = null;
 let frameKey = "", keepIt = false, answer = null;  // only in the chat page's frame
+let draft = "";  // a change Ask is preparing: a client, an invoice or a portfolio entry (see actions.py)
 async function keepAnswer() {
   if (EMBED && keepIt && frameKey && answer) await post("/api/kept", { key: frameKey, ...answer }).catch(() => step("This answer could not be saved.", true));
 }
@@ -346,7 +347,7 @@ async function loadScopes() {
 function marks() { for (const b of $("qa-scope").children) b.setAttribute("aria-pressed", b.dataset.scope === scope); }
 showScopes(SCOPES);
 function clearAsk() {
-  asking?.abort(); asking = null; turns = [];
+  asking?.abort(); asking = null; turns = []; draft = "";
   $("qa-list").textContent = ""; $("qa-step").textContent = ""; $("qa-q").value = "";
 }
 const step = (t, bad) => { $("qa-step").textContent = t; $("qa-step").className = bad ? "error" : ""; };
@@ -416,7 +417,7 @@ $("qa-form").addEventListener("submit", async (ev) => {
   let text = "", end = null;
   try {
     const r = await call("/api/ask", { method: "POST", signal: me.signal, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: q, scope, before: turns.slice(-2) }) });
+      body: JSON.stringify({ question: q, scope, before: turns.slice(-2), draft, embed: EMBED }) });
     const reader = r.body.getReader(), dec = new TextDecoder();
     let left = "";
     for (;;) {
@@ -434,8 +435,11 @@ $("qa-form").addEventListener("submit", async (ev) => {
     }
     if (!end) throw new Error("The answer stopped early. Try again.");
     write(body, text, end.sources); card.append(sourceList(end));
+    draft = end.state === "asking" || end.state === "ready" ? end.draft : "";
+    if (end.card) card.append(actionCard(end.card, end.draft));
+    if (end.saved) card.append(btn("Open it", () => openSource(end.saved)));
     turns.push({ q, a: text.slice(0, 5000) });
-    if (EMBED) { window.spaceTurns = { scope, list: turns.slice(-1) }; answer = { q, scope, text, sources: end.sources, cut: end.cut, unread: end.unread }; keepAnswer(); }
+    if (EMBED) { window.spaceTurns = { scope, list: turns.slice(-1), draft }; answer = { q, scope, text, sources: end.sources, cut: end.cut, unread: end.unread }; keepAnswer(); tell("size"); }
     step("");
   } catch (e) {
     if (me.signal.aborted) { if (asking === me) { body.append(el("p", "Stopped.", "hint")); step(""); } }
@@ -449,11 +453,53 @@ let typing;
 $("q").oninput = () => { clearTimeout(typing); if (tab === "trash" || PAGES.includes(tab)) { tab = "all"; dir = ""; } typing = setTimeout(load, 250); };
 $("find").addEventListener("submit", (ev) => { ev.preventDefault(); load(); });
 
-// inside the chat page: only Ask, nothing that changes files. The chat page gets no text, only a size.
+// the card for a change Ask prepared. Only a click here saves: the chat page cannot click inside this frame.
+function actionCard(c, id) {
+  const box = el("div", undefined, "action"), dl = el("dl"), tools = el("div", undefined, "tools"), msg = el("p", "", "hint");
+  msg.setAttribute("role", "status");
+  for (const [k, v] of c.rows) dl.append(el("dt", k), el("dd", v));
+  box.append(el("strong", c.title), dl);
+  if (c.note?.trim()) box.append(el("p", c.note.trim(), "hint"));
+  const finish = (t, bad) => {
+    msg.textContent = t; msg.className = bad ? "error" : "hint";
+    if (bad) return;
+    tools.replaceChildren();
+    if (draft === id) draft = "";
+    if (EMBED && window.spaceTurns) window.spaceTurns.draft = draft;
+    if (EMBED && answer) { answer.text += "\n\n" + t; keepAnswer(); }
+    tell("size");
+  };
+  const go = btn(c.ok, async () => {
+    go.disabled = true;
+    try {
+      const r = await post(`/api/action/${id}/do`, {});
+      finish(r.text);
+      if (r.path) tools.append(btn("Open it", () => openSource(r.path)));
+      if (!EMBED) load();
+    } catch (e) { go.disabled = false; finish(e.message, true); }
+  }, "main");
+  tools.append(go);
+  if (c.preview) tools.append(btn("Preview", async () => {
+    const w = window.open("", "_blank");
+    try {
+      const r = await call(`/api/action/${id}/preview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const u = keepUrl(new Blob([await r.arrayBuffer()], { type: "application/pdf" }));
+      if (w) w.location = u; else throw new Error("The browser blocked the new tab. Allow pop-ups for this page.");
+    } catch (e) { w?.close(); finish(e.message, true); }
+  }));
+  tools.append(btn("Cancel", async () => {
+    await post(`/api/action/${id}/cancel`, {}).catch(() => {});
+    finish("Cancelled. Nothing was saved.");
+  }));
+  box.append(tools, msg);
+  return box;
+}
+
+// inside the chat page: Ask, and the cards above. The chat page gets no text, only a size and whether Ask waits for an answer.
 function openSource(path) { if (EMBED) window.open("/#" + encodeURIComponent(path)); else view(path); }
 const CHAT = ["http://localhost:8080", "http://127.0.0.1:8080"];
 let chat = "", waiting = null;
-function tell(state) { if (EMBED && chat) window.parent.postMessage({ space: state, height: document.documentElement.scrollHeight }, chat); }
+function tell(state) { if (EMBED && chat) window.parent.postMessage({ space: state, height: document.documentElement.scrollHeight, waiting: !!draft }, chat); }
 function askWaiting() {
   if (!waiting || !token) return;
   const w = waiting;
@@ -461,9 +507,14 @@ function askWaiting() {
   if (w.show) { showKept(w.show); return; }
   scope = w.scope;
   turns = [];
-  // earlier answers in this chat sit in other My Space frames, which only My Space can read
+  // earlier answers in this chat sit in other My Space frames, which only My Space can read. The newest one says if a change waits.
   for (let i = 0; i < window.parent.frames.length; i++) {
-    try { const f = window.parent.frames[i]; if (f !== window && f.spaceTurns?.scope === scope) turns.push(...f.spaceTurns.list); } catch { /* another site's frame */ }
+    try {
+      const f = window.parent.frames[i];
+      if (f === window || !f.spaceTurns) continue;
+      draft = typeof f.spaceTurns.draft === "string" ? f.spaceTurns.draft : "";
+      if (f.spaceTurns.scope === scope) turns.push(...f.spaceTurns.list);
+    } catch { /* another site's frame */ }
   }
   turns = turns.slice(-2);
   $("qa-q").value = w.question;
