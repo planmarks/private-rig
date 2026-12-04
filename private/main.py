@@ -16,11 +16,12 @@ from app import auth, config
 
 from . import ask, files, store
 from .business_api import api
+from .incognito_api import api as incognito_api
 
 auth.AGE = 12 * 3600
 HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "space.js": HERE / "web/space.js", "space.css": HERE / "web/space.css",
-         "business.js": HERE / "web/business.js", "embed": HERE / "web/index.html",
+         "business.js": HERE / "web/business.js", "incognito.js": HERE / "web/incognito.js", "embed": HERE / "web/index.html",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
 # files that arrive as they are; the rest must be JSON
@@ -31,6 +32,8 @@ RAW = re.compile(r"/api/upload|/api/company/[0-9a-f]{12}/(logo|clients/read)")
 async def start(_):
     store.setup()
     threading.Thread(target=store.forever, daemon=True).start()
+    from . import incognito
+    threading.Thread(target=incognito.forever, daemon=True).start()
     yield
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=start)
@@ -101,7 +104,9 @@ def login(b: Login, req: Request):
 
 @app.post("/api/logout")
 def logout(req: Request):
+    from . import vault
     auth.logout(token(req))
+    vault.lock()
     return {"ok": True}
 
 
@@ -411,6 +416,7 @@ async def model(b: Model):
 
 
 app.include_router(api)
+app.include_router(incognito_api)
 
 
 @app.get("/{name:path}")

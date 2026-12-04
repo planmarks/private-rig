@@ -352,4 +352,5 @@ def test_page_scripts_share_no_names():
                 depth += ch in "([{" or -(ch in ")]}")
                 start = start or (ch == "," and depth == 0)
         return out
-    assert not names("space.js") & names("business.js")
+    s, b, i = names("space.js"), names("business.js"), names("incognito.js")
+    assert not s & b and not s & i and not b & i

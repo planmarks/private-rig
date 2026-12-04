@@ -1,0 +1,136 @@
+"""Web addresses for the password vault and the Incognito tab."""
+from typing import Literal
+
+from fastapi import APIRouter
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from . import business as biz
+from . import incognito as inc
+from . import vault
+
+api = APIRouter(prefix="/api")
+
+
+# ---------- password vault
+
+class VaultPassword(BaseModel):
+    password: str = Field(min_length=1, max_length=500)
+
+
+class Entry(BaseModel):
+    where: str = Field("", max_length=200)
+    password: str = Field("", max_length=500)
+
+
+class Entries(BaseModel):
+    entries: list[Entry] = Field([], max_length=1000)
+
+
+class NewPassword(BaseModel):
+    old: str = Field(min_length=1, max_length=500)
+    new: str = Field(min_length=1, max_length=500)
+
+
+@api.get("/vault")
+def vault_state():
+    return vault.state()
+
+
+@api.get("/vault/entries")
+def vault_entries():
+    return {"entries": vault.entries()}  # only while open
+
+
+@api.post("/vault/create")
+async def vault_create(b: VaultPassword):
+    return {"entries": await run_in_threadpool(vault.create, b.password)}  # scrypt takes a moment
+
+
+@api.post("/vault/unlock")
+async def vault_unlock(b: VaultPassword):
+    return {"entries": await run_in_threadpool(vault.unlock, b.password)}
+
+
+@api.post("/vault/save")
+def vault_save(b: Entries):
+    return {"entries": vault.save([e.model_dump() for e in b.entries])}
+
+
+@api.post("/vault/password")
+async def vault_password(b: NewPassword):
+    await run_in_threadpool(vault.change, b.old, b.new)
+    return {"ok": True}
+
+
+class Nothing(BaseModel):
+    pass
+
+
+@api.post("/vault/lock")
+def vault_lock(_: Nothing):
+    vault.lock()
+    return {"ok": True}
+
+
+# ---------- Incognito
+
+@api.get("/incognito")
+def incognito():
+    d = inc.load()
+    t = inc.targets()
+    return {"targets": t, "queries": inc.queries(t), "parts": inc.PARTS, "results": d["results"], "progress": inc.progress(),
+            "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key"))},
+            "brokers": inc.brokers(), "statuses": inc.STATUS, "vault": vault.state()}
+
+
+class Run(BaseModel):
+    parts: list[str] = Field([], max_length=10)
+
+
+@api.post("/incognito/run")
+def incognito_run(b: Run):
+    inc.start(b.parts)
+    return inc.progress()
+
+
+@api.get("/incognito/progress")
+def incognito_progress():
+    return inc.progress()
+
+
+class Settings(BaseModel):
+    auto: bool = False
+    hibp_key: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9]*$")  # None keeps the saved key, "" removes it
+
+
+@api.post("/incognito/settings")
+def incognito_settings(b: Settings):
+    from . import files
+    with files._lock:
+        d = inc.load()
+        d["settings"]["auto"] = b.auto
+        if b.hibp_key is not None:
+            d["settings"]["hibp_key"] = b.hibp_key
+        inc._save(d)
+    return {"ok": True}
+
+
+class Broker(BaseModel):
+    id: str = Field(max_length=40)
+    status: str = Field("", max_length=20)
+    note: str = Field("", max_length=300)
+
+
+@api.post("/incognito/broker")
+def incognito_broker(b: Broker):
+    inc.set_broker(b.id, b.status, b.note)
+    return {"ok": True}
+
+
+@api.get("/incognito/letter")
+def incognito_letter(kind: Literal["erase", "access"] = "erase"):
+    return {"text": inc.letter(kind)}
+
+
+__all__ = ["api", "biz"]

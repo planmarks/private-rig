@@ -122,10 +122,21 @@ def _dir(p: Path):
 
 # ---------- personal
 
+# profiles you can link in Settings. They are for Incognito, not for the CV.
+SOCIAL = {"facebook": "Facebook", "instagram": "Instagram", "x": "X (Twitter)", "linkedin": "LinkedIn", "tiktok": "TikTok",
+          "youtube": "YouTube", "threads": "Threads", "bluesky": "Bluesky", "mastodon": "Mastodon", "reddit": "Reddit",
+          "pinterest": "Pinterest", "snapchat": "Snapchat", "telegram": "Telegram", "discord": "Discord", "twitch": "Twitch",
+          "github": "GitHub", "gitlab": "GitLab", "stackoverflow": "Stack Overflow", "medium": "Medium", "behance": "Behance",
+          "dribbble": "Dribbble", "upwork": "Upwork", "fiverr": "Fiverr", "xing": "XING"}
+LISTS = {"other_emails": 20, "other_phones": 20, "usernames": 40, "other_links": 30}  # most entries in each list
+
+
 def me():
     d = _load(files.ROOT / "me" / ".settings.json", {})
+    social = d.get("social") if isinstance(d.get("social"), dict) else {}
     return {**{k: d.get(k, "") for k in ("name", "email", "phone", "address", "tone", "tone_own", "headline", "links", "about")},
-            **{k: d.get(k, []) for k in ("interests", "education", "experience", "skills")}}
+            **{k: d.get(k, []) for k in ("interests", "education", "experience", "skills", *LISTS)},
+            "social": {k: social.get(k, "") for k in SOCIAL}}
 
 
 def save_me(d):
@@ -141,6 +152,10 @@ def _save_me(d, cv):
     out["interests"] = [{"name": line(i.get("name"), 80), "keywords": [line(k, 60) for k in i.get("keywords", []) if line(k)][:20]}
                         for i in d.get("interests", []) if line(i.get("name"))][:40]
     out.update(cv.clean(d))
+    for k, most in LISTS.items():
+        out[k] = list(dict.fromkeys(x for x in (line(v, 300) for v in d.get(k) or []) if x))[:most]
+    social = d.get("social") if isinstance(d.get("social"), dict) else {}
+    out["social"] = {k: line(social.get(k), 300) for k in SOCIAL if line(social.get(k), 300)}
     _write(files.ROOT / "me" / ".settings.json", json.dumps(out, ensure_ascii=False, indent=1))
     rows = [("Name", out["name"]), ("Email", out["email"]), ("Phone", out["phone"]), ("Address", out["address"]), ("Links", out["links"])]
     text = "# Personal profile\n\n" + "\n".join(f"- {a}: {b}" for a, b in rows if b) + cv.note(out)

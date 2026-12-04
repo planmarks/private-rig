@@ -2,7 +2,7 @@
 $env:WSL_UTF8 = 1
 Start-Process wsl.exe -ArgumentList '-d LocalAI -u localai -- sleep infinity' -WindowStyle Hidden
 # after Shut Down on the page, Linux may still run with the services stopped
-Start-Process wsl.exe -ArgumentList '-d LocalAI -u root -- sh -c "systemctl start ollama; systemctl start local-ai local-private local-ai-gpu"' -WindowStyle Hidden -Wait
+Start-Process wsl.exe -ArgumentList '-d LocalAI -u root -- sh -c "systemctl start ollama; systemctl start local-ai local-private local-ai-check local-ai-gpu"' -WindowStyle Hidden -Wait
 $ok = $false
 for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
     try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 'http://localhost:8080/'; $ok = $true }

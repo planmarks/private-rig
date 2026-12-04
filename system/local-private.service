@@ -12,6 +12,8 @@ Restart=on-failure
 RestartSec=5
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=LOCALAI_STATE=/var/lib/local-private
+# the key for the online check helper (Incognito)
+LoadCredential=check-key:/etc/local-ai/check.key
 
 # Private files: this program can only talk to the computer itself.
 IPAddressDeny=any

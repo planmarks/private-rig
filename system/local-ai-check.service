@@ -1,0 +1,43 @@
+[Unit]
+Description=Local AI: online checks for Incognito (internet, but no files)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# a throwaway user that owns nothing
+DynamicUser=yes
+WorkingDirectory=/opt/local-ai
+ExecStart=/opt/local-ai/venv/bin/uvicorn app.check:app --host 127.0.0.1 --port 8082 --no-server-header --no-access-log
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONDONTWRITEBYTECODE=1
+# the key that only My Space knows
+LoadCredential=check-key:/etc/local-ai/check.key
+
+# It reads the web, so it gets no files at all.
+ProtectSystem=strict
+InaccessiblePaths=-/srv/ai-workspace -/srv/ai-library -/var/lib/local-ai -/var/lib/local-private -/etc/local-ai
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=500M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

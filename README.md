@@ -116,6 +116,8 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | My Space password, search index, earlier versions | `/var/lib/local-private` |
 | Program | `/opt/local-ai` |
 | Settings, password, search key | `/var/lib/local-ai` |
+| Password vault (encrypted), Incognito results | `knowledge/me/.password-vault`, `knowledge/me/.incognito.json` |
+| Key for the Incognito check helper | `/etc/local-ai/check.key` (root only) |
 
 The main program cannot see `knowledge` or `invoices`, because it reads web pages.
 
@@ -128,6 +130,7 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Weather: the places you choose or search for go to Open-Meteo.
 - Chat and Library questions stay on the computer.
 - Offline libraries are downloaded from Kiwix and its mirrors.
+- Incognito (only when you run it): see below for what goes where. Passwords never leave the computer.
 - Chosen models are downloaded from Ollama or Hugging Face.
 
 ## Add your own library files
@@ -152,7 +155,34 @@ writing now, and a log of each step. Graphics card numbers come from a small hel
 itself may not see the card. What My Space asks is not shown, only that its model is loaded.
 
 **Shut down** stops the chat, My Space and Ollama. To start again: on Windows, open Local AI from the Start menu. On
-Ubuntu, restart the computer, or run `sudo systemctl start ollama local-ai local-private local-ai-gpu`.
+Ubuntu, restart the computer, or run `sudo systemctl start ollama local-ai local-private local-ai-check local-ai-gpu`.
+
+## Password vault and Incognito
+
+**Settings** has more fields for Incognito: other emails, other phone numbers, usernames and social media links. They are
+not put in the CV.
+
+**Password vault** (in Settings) keeps your passwords, one per line, locked with a vault password of its own (at least
+10 characters). The file is encrypted (scrypt and AES-GCM). It locks after 15 minutes without use and when you sign out.
+After 5 wrong tries it waits a minute. If you forget the vault password, nobody can open it.
+
+**Incognito** (in My Space) checks where your details show up online, with free tools:
+
+| Check | What is sent, and where |
+|---|---|
+| Passwords in leaks | The first 5 letters of each password's SHA-1 fingerprint, to Have I Been Pwned. Never the password. Needs the vault open. |
+| Emails in leaks | Each email, to XposedOrNot (free), or to Have I Been Pwned if you add a paid key. |
+| Where your emails show | Gravatar (a fingerprint of the email) and GitHub's commit search. |
+| Accounts with your usernames | Each username, to about 35 sites. 12 big sites that block checks get links to check yourself. |
+| Pages that mention you | Your name, emails, phone numbers and usernames, in quotes, to DuckDuckGo. |
+| Data brokers | Nothing is sent. A list of about 30 companies with search and removal links, where you note what you found, and a GDPR letter to send yourself. |
+
+My Space has no internet, so the online part runs in a small helper, `local-ai-check` (port 8082, this computer only).
+It has internet but cannot see any files, and only My Space has its key.
+
+Limits: there is no free way to find which sites have your phone number, so phone numbers are only searched on the web.
+Usernames found on a site may belong to someone else. DuckDuckGo may ask for a human check; Incognito then stops and does not
+try to get around it. Sign-in and password-reset pages are never used to test for accounts.
 
 ## Problems
 

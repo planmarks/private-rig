@@ -64,11 +64,16 @@ class Me(BaseModel):
     education: list[Education] = Field([], max_length=50)
     experience: list[Experience] = Field([], max_length=100)
     skills: list[Skill] = Field([], max_length=150)
+    other_emails: list[str] = Field([], max_length=biz.LISTS["other_emails"])
+    other_phones: list[str] = Field([], max_length=biz.LISTS["other_phones"])
+    usernames: list[str] = Field([], max_length=biz.LISTS["usernames"])
+    other_links: list[str] = Field([], max_length=biz.LISTS["other_links"])
+    social: dict[str, str] = Field({}, max_length=len(biz.SOCIAL))
 
 
 @api.get("/me")
 def me():
-    return {**biz.me(), "tones": biz.TONES, "kinds": cv.KINDS}
+    return {**biz.me(), "tones": biz.TONES, "kinds": cv.KINDS, "social_names": biz.SOCIAL}
 
 
 @api.post("/me")

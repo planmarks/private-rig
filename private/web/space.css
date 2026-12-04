@@ -39,3 +39,6 @@ body.embed main { padding:4px; } body.embed .panel { margin:0; padding:10px 14px
 .warn { border:1px solid var(--bad); border-radius:14px; padding:10px 14px; }
 summary { cursor:pointer; min-height:44px; padding:10px 0; font-weight:600; }
 body.embed #qa > .hint { display:none; }
+.vaultrow { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; } .vaultrow input { flex:1 1 200px; min-width:0; }
+#incognito ul { margin:6px 0 12px; } #incognito details { margin-top:10px; } #incognito summary { cursor:pointer; font-weight:500; }
+#incognito .item .acts select, #incognito .item .acts input { min-height:40px; } #incognito .item .acts input { width:12em; }

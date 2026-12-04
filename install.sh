@@ -131,21 +131,26 @@ fi
 rm -f "$MARK"
 
 echo "5. Starting the services"
+# a key so that only My Space can use the online check helper
+install -d -o root -g root -m 0700 /etc/local-ai
+if [ ! -s /etc/local-ai/check.key ]; then (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " 
+" > /etc/local-ai/check.key); fi
+chmod 0600 /etc/local-ai/check.key
 sed "s/@HOST@/$HOST/" system/local-ai.service > /etc/systemd/system/local-ai.service
-cp system/local-private.service system/local-ai-gpu.service system/local-ai-stop.service system/local-ai-stop.path /etc/systemd/system/
+cp system/local-private.service system/local-ai-check.service system/local-ai-gpu.service system/local-ai-stop.service system/local-ai-stop.path /etc/systemd/system/
 rm -f /var/lib/local-ai/stop-request
 systemctl daemon-reload
-systemctl enable -q local-ai local-private local-ai-gpu local-ai-stop.path
-systemctl restart local-ai local-private local-ai-gpu local-ai-stop.path
+systemctl enable -q local-ai local-private local-ai-check local-ai-gpu local-ai-stop.path
+systemctl restart local-ai local-private local-ai-check local-ai-gpu local-ai-stop.path
 if [ "$HOST" = 0.0.0.0 ] && command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   echo "Your firewall is on. To let home devices in, run this with your own network range:"
   echo "  sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp"
 fi
 
-for s in local-ai:8080 local-private:8081; do
+for s in local-ai:8080 local-private:8081 local-ai-check:8082; do
   OK=
   for _ in $(seq 20); do
-    curl -fs -o /dev/null "http://127.0.0.1:${s#*:}/" && OK=1 && break
+    curl -s -o /dev/null "http://127.0.0.1:${s#*:}/" && OK=1 && break
     sleep 1
   done
   [ "$OK" ] || { echo "${s%:*} did not start. Send this output:"; journalctl -u "${s%:*}" -n 30 --no-pager; exit 1; }

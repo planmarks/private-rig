@@ -7,8 +7,8 @@ const el = (tag, text, cls) => {
   return e;
 };
 const btn = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
-const TABS = { ask: "Ask", all: "All", inbox: "Inbox", personal: "Personal", business: "Business", invoices: "Invoices", trash: "Trash", settings: "Settings" };
-const EMBED = location.pathname === "/embed", PAGES = ["ask", "invoices", "settings"];
+const TABS = { ask: "Ask", all: "All", inbox: "Inbox", personal: "Personal", business: "Business", invoices: "Invoices", trash: "Trash", incognito: "Incognito", settings: "Settings" };
+const EMBED = location.pathname === "/embed", PAGES = ["ask", "invoices", "settings", "incognito"];
 const START = { all: "", inbox: "inbox", personal: "", business: "" };
 const SHOW = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 const WAIT = {
@@ -135,11 +135,12 @@ const load = act(async () => {
   const no = ++turn, q = $("q").value.trim();
   if (PAGES.includes(tab) && q) tab = "all";
   for (const b of $("tabs").children) b.setAttribute("aria-pressed", b.dataset.tab === tab);
-  for (const [id, t] of [["qa", "ask"], ["settings", "settings"], ["invoices", "invoices"]]) $(id).hidden = tab !== t;
+  for (const [id, t] of [["qa", "ask"], ["settings", "settings"], ["invoices", "invoices"], ["incognito", "incognito"]]) $(id).hidden = tab !== t;
   $("box").hidden = PAGES.includes(tab);
   if (tab === "ask") { await loadScopes(); await loadModels(); return; }
   if (tab === "settings") { await showSettings(); return; }
   if (tab === "invoices") { await showInvoices(); return; }
+  if (tab === "incognito") { await showIncognito(); return; }
   crumbs();
   // the first screen of some tabs is a set of folders, so there is no one place to save to
   const place = tab !== "trash" && !q && (dir || tab === "all");
