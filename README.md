@@ -118,6 +118,7 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | Settings, password, search key | `/var/lib/local-ai` |
 | Password vault (encrypted), Incognito results | `knowledge/me/.password-vault`, `knowledge/me/.incognito.json` |
 | Key for the Incognito check helper | `/etc/local-ai/check.key` (root only) |
+| Sherlock, Maigret, GHunt | `/opt/local-ai/osint`; GHunt's sign-in and Maigret's site list in `/var/lib/local-ai-check` |
 
 The main program cannot see `knowledge` or `invoices`, because it reads web pages.
 
@@ -173,16 +174,32 @@ After 5 wrong tries it waits a minute. If you forget the vault password, nobody 
 | Passwords in leaks | The first 5 letters of each password's SHA-1 fingerprint, to Have I Been Pwned. Never the password. Needs the vault open. |
 | Emails in leaks | Each email, to XposedOrNot (free), or to Have I Been Pwned if you add a paid key. |
 | Where your emails show | Gravatar (a fingerprint of the email) and GitHub's commit search. |
-| Accounts with your usernames | Each username, to about 35 sites. 12 big sites that block checks get links to check yourself. |
+| Accounts with your usernames | Each username, to about 35 sites, plus Sherlock (about 400 sites) and Maigret (500, or all of about 3,000). 12 big sites that block checks get links to check yourself. |
+| Google accounts behind your emails | Each email, to Google, through GHunt. Only after you sign GHunt in (below). Shows what others can see: name, picture, Maps reviews, public calendar. |
 | Pages that mention you | Your name, emails, phone numbers and usernames, in quotes, to DuckDuckGo. |
 | Data brokers | Nothing is sent. A list of about 30 companies with search and removal links, where you note what you found, and a GDPR letter to send yourself. |
 
 My Space has no internet, so the online part runs in a small helper, `local-ai-check` (port 8082, this computer only).
-It has internet but cannot see any files, and only My Space has its key.
+It has internet but cannot see any files, and only My Space has its key. Sherlock, Maigret and GHunt are free open-source
+programs; the installer puts each in its own folder under `/opt/local-ai/osint`, and they run inside the same helper.
+Choose which ones to use in Incognito's settings.
+
+### GHunt sign-in
+
+GHunt needs a Google account to ask Google. Use a spare Google account, not your main one: GHunt keeps a key to that
+account in `/var/lib/local-ai-check`, and Google may limit accounts that are used this way. On the laptop, run:
+
+```
+sudo -u aicheck env HOME=/var/lib/local-ai-check /opt/local-ai/osint/ghunt/bin/ghunt login
+```
+
+and follow GHunt's own steps (its browser extension "GHunt Companion" is the easiest). To sign out, run the same with
+`login --clean`. Without the sign-in, the Google check just says it is not signed in; everything else works.
 
 Limits: there is no free way to find which sites have your phone number, so phone numbers are only searched on the web.
 Usernames found on a site may belong to someone else. DuckDuckGo may ask for a human check; Incognito then stops and does not
-try to get around it. Sign-in and password-reset pages are never used to test for accounts.
+try to get around it. Maigret's Cloudflare bypass is never used either. Sign-in and password-reset pages are never used to
+test for accounts. Sherlock and Maigret find many sites, so expect some wrong hits: open each one before you act on it.
 
 ## Problems
 

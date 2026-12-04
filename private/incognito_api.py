@@ -80,7 +80,8 @@ def incognito():
     d = inc.load()
     t = inc.targets()
     return {"targets": t, "queries": inc.queries(t), "parts": inc.PARTS, "results": d["results"], "progress": inc.progress(),
-            "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key"))},
+            "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key")), "tools": d["settings"]["tools"]},
+            "installed": inc.installed(),
             "brokers": inc.brokers(), "statuses": inc.STATUS, "vault": vault.state()}
 
 
@@ -102,6 +103,7 @@ def incognito_progress():
 class Settings(BaseModel):
     auto: bool = False
     hibp_key: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9]*$")  # None keeps the saved key, "" removes it
+    tools: dict[str, bool] | None = None
 
 
 @api.post("/incognito/settings")
@@ -112,6 +114,8 @@ def incognito_settings(b: Settings):
         d["settings"]["auto"] = b.auto
         if b.hibp_key is not None:
             d["settings"]["hibp_key"] = b.hibp_key
+        if b.tools is not None:
+            d["settings"]["tools"] = {k: bool(b.tools.get(k, v)) for k, v in inc.TOOLS.items()}
         inc._save(d)
     return {"ok": True}
 

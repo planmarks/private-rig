@@ -1,4 +1,5 @@
 import hashlib
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -98,12 +99,18 @@ def test_handles():
     assert inc.handle("not a link") == ""
 
 
-def fake(calls, page="a"):
+def fake(calls, page="a", signed_in=True):
     sha = hashlib.sha1(b"Secret-Hunter-77").hexdigest().upper()
 
-    def call(path, body):
+    def call(path, body, seconds=180):
         calls.append((path, body))
-        return {"/pwned-range": lambda: {sha[:5]: {sha[5:]: 42}},
+        u = body.get("username", "")
+        return {"/tools": lambda: {"sherlock": True, "maigret": True, "ghunt": True, "ghunt_signed_in": signed_in},
+                "/sherlock": lambda: {"checked": 400, "sites": [{"site": "GitHub", "url": "https://www.github.com/" + u, "found": True},
+                                                                 {"site": "Odd", "url": "https://odd.io/" + u, "found": None}]},
+                "/maigret": lambda: {"sites": [{"site": "Keybase", "url": "https://keybase.io/" + u, "found": True, "info": {"fullname": "Kim"}}]},
+                "/ghunt": lambda: {"found": body["email"] == "kim@x.ee", "name": "Kim", "id": "123"},
+                "/pwned-range": lambda: {sha[:5]: {sha[5:]: 42}},
                 "/email-breaches": lambda: {"source": "XposedOrNot", "breaches": [{"name": "Big", "domain": "big.com", "date": "2020", "data": ["Emails"]}]},
                 "/email-accounts": lambda: {"accounts": [{"site": "Gravatar", "found": False, "url": "https://g"}]},
                 "/username": lambda: {"sites": [{"site": "GitHub", "url": "https://github.com/" + body.get("username", ""), "found": True}], "by_hand": []},
@@ -124,7 +131,13 @@ def test_checks(c, clean, monkeypatch):  # noqa: F811
     sent = [b for p, b in calls if p == "/pwned-range"][0]["prefixes"]
     assert all(len(x) == 5 for x in sent) and "Secret" not in str(calls)  # only 5 letters of each fingerprint
     assert [x["email"] for x in r["results"]["breaches"]["items"]] == ["kim@x.ee", "two@y.com"]
-    assert len(r["results"]["usernames"]["items"]) == 3
+    names = r["results"]["usernames"]["items"]
+    assert len(names) == 3 and not names[0]["errors"]
+    s = {x["site"]: x for x in names[0]["sites"]}
+    assert s["GitHub"]["by"] == ["Built-in check", "Sherlock"]  # the same page from two programs is one row
+    assert s["Keybase"]["info"] == {"fullname": "Kim"} and s["Odd"]["found"] is None
+    assert names[0]["checked"] == {"Built-in check": "1 sites", "Sherlock": "400 sites", "Maigret": "500 sites"}
+    assert [x["found"] for x in r["results"]["google"]["items"]] == [True, False]
     assert all(not x["new"] for row in r["results"]["mentions"]["items"] for x in row["results"])  # the first check has nothing new
     monkeypatch.setattr(inc, "call", fake(calls, "b"))
     inc._all(["mentions"])
@@ -133,9 +146,14 @@ def test_checks(c, clean, monkeypatch):  # noqa: F811
     # the passwords part asks for the vault
     vault.lock()
     inc._run["errors"] = []
-    inc._all(["passwords", "breaches"])
+    monkeypatch.setattr(inc, "call", fake(calls, "b", signed_in=False))
+    c.post("/api/incognito/settings", json={"tools": {"sherlock": False, "maigret_all": True}})
+    n = len(calls)
+    inc._all(["usernames"])
+    assert {p for p, b in calls[n:] if p in ("/sherlock", "/maigret")} == {"/maigret"} and calls[-1][1]["all"] is True
+    inc._all(["passwords", "breaches", "google"])
     errs = inc.progress()["errors"]
-    assert errs and "unlock the password vault" in errs[0]
+    assert errs and "unlock the password vault" in errs[0] and "GHunt is not signed in" in errs[1]
     # the helper is off: stop and say so
     def off(path, body):
         raise inc.Off("The online check helper is not running.")
@@ -162,11 +180,11 @@ def test_brokers_and_letter(c, clean):  # noqa: F811
 
 def test_incognito_settings(c, clean):  # noqa: F811
     assert c.post("/api/incognito/settings", json={"auto": True, "hibp_key": "abc123"}).status_code == 200
-    assert c.get("/api/incognito").json()["settings"] == {"auto": True, "hibp": True}
+    assert c.get("/api/incognito").json()["settings"] == {"auto": True, "hibp": True, "tools": inc.TOOLS}
     c.post("/api/incognito/settings", json={"auto": False})  # no key given: the key stays
     assert inc.load()["settings"]["hibp_key"] == "abc123"
     c.post("/api/incognito/settings", json={"auto": False, "hibp_key": ""})
-    assert c.get("/api/incognito").json()["settings"] == {"auto": False, "hibp": False}
+    assert c.get("/api/incognito").json()["settings"] == {"auto": False, "hibp": False, "tools": inc.TOOLS}
     assert c.post("/api/incognito/settings", json={"hibp_key": "a b"}).status_code == 422
 
 
@@ -190,6 +208,58 @@ def test_check_helper_needs_the_key(monkeypatch):
     r = t.post("/pwned-range", json={"prefixes": ["abcde"]}, headers={"x-check-key": KEY}).json()
     assert r == {"ABCDE": {"0018A45C4D1DEF81644B54AB7F969B88D65": 3}}  # padding lines (:0) dropped
     assert got == [("https://api.pwnedpasswords.com/range/ABCDE", {"Add-Padding": "true"})]
+
+
+def test_tool_programs(monkeypatch, tmp_path):
+    import json as js
+    monkeypatch.setenv("LOCALAI_CHECK_KEY", KEY)
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(check, "OSINT", tmp_path / "osint")
+    t, h = TestClient(check.app), {"x-check-key": KEY}
+    assert t.post("/tools", json={}, headers=h).json() == {"sherlock": False, "maigret": False, "ghunt": False, "ghunt_signed_in": False}
+    assert t.post("/sherlock", json={"username": "kim"}, headers=h).status_code == 409
+    for n in ("sherlock", "maigret", "ghunt"):
+        (tmp_path / "osint" / n / "bin").mkdir(parents=True)
+        (tmp_path / "osint" / n / "bin" / n).write_text("")
+    assert t.post("/sherlock", json={"username": "-o"}, headers=h).status_code == 422  # never an option
+    assert t.post("/ghunt", json={"email": "-x@y.com"}, headers=h).status_code == 422
+    ran = []
+
+    def run(cmd, out, seconds):
+        ran.append([str(x) for x in cmd])
+        d = Path(out)
+        if cmd[0].name == "sherlock":
+            (d / "out").mkdir()
+            (d / "out/kim.csv").write_text("username,name,url_main,url_user,exists,http_status,response_time_s\n"
+                                          "kim,GitHub,https://github.com/,https://github.com/kim,Claimed,200,1\n"
+                                          "kim,GitLab,https://gitlab.com/,https://gitlab.com/kim,Available,200,1\n"
+                                          "kim,Odd,https://odd.io/,https://odd.io/kim,WAF,403,1\n", encoding="utf-8")
+        if cmd[0].name == "maigret":
+            (d / "out").mkdir()
+            (d / "out/report_kim_simple.json").write_text(js.dumps({
+                "GitHub": {"url_user": "https://github.com/kim", "status": {"status": "Claimed", "url": "https://github.com/kim", "ids": {"fullname": "Kim", "_extractor": "x"}}},
+                "Nope": {"status": {"status": "Available"}}, "Bad": "x"}), encoding="utf-8")
+        if cmd[0].name == "ghunt":
+            if "nobody" in cmd[-1]:
+                return 1, "[-] The target wasn't found."
+            (d / "out.json").write_text(js.dumps({"PROFILE_CONTAINER": {"profile": {"personId": "42", "names": {"PROFILE": {"fullname": "Kim"}},
+                "profilePhotos": {"PROFILE": {"isDefault": False, "url": "https://p"}}}, "maps": {"reviews": [1, 2], "photos": []}, "calendar": {"x": 1}}}))
+        return 0, ""
+    monkeypatch.setattr(check, "_run", run)
+    r = t.post("/sherlock", json={"username": "kim"}, headers=h).json()
+    assert r == {"checked": 3, "sites": [{"site": "GitHub", "url": "https://github.com/kim", "found": True}, {"site": "Odd", "url": "https://odd.io/kim", "found": None}]}
+    assert ran[-1][-2:] == ["--", "kim"] and "--cloudflare-bypass" not in ran[-1]
+    r = t.post("/maigret", json={"username": "kim", "all": True}, headers=h).json()
+    assert r == {"sites": [{"site": "GitHub", "url": "https://github.com/kim", "found": True, "info": {"fullname": "Kim"}}]}
+    assert "-a" in ran[-1] and ran[-1][-2:] == ["--", "kim"] and "--cloudflare-bypass" not in ran[-1] and "--use-disabled-sites" not in ran[-1]
+    assert t.post("/ghunt", json={"email": "kim@x.ee"}, headers=h).status_code == 409  # not signed in
+    (tmp_path / ".malfrats/ghunt").mkdir(parents=True)
+    (tmp_path / ".malfrats/ghunt/creds.m").write_text("x")
+    assert t.post("/tools", json={}, headers=h).json()["ghunt_signed_in"] is True
+    r = t.post("/ghunt", json={"email": "Kim@X.ee"}, headers=h).json()
+    assert r["found"] and r["id"] == "42" and r["name"] == "Kim" and r["own_photo"] and r["maps_reviews"] == 2 and r["calendar"]
+    assert ran[-1][-2:] == ["--", "kim@x.ee"]
+    assert t.post("/ghunt", json={"email": "nobody@x.ee"}, headers=h).json() == {"found": False}
 
 
 def test_username_check(monkeypatch):

@@ -4,8 +4,13 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-# a throwaway user that owns nothing
-DynamicUser=yes
+# its own user, which owns only /var/lib/local-ai-check (Maigret's site list, GHunt's Google sign-in)
+User=aicheck
+Group=aicheck
+UMask=0077
+StateDirectory=local-ai-check
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/local-ai-check
 WorkingDirectory=/opt/local-ai
 ExecStart=/opt/local-ai/venv/bin/uvicorn app.check:app --host 127.0.0.1 --port 8082 --no-server-header --no-access-log
 Restart=on-failure
@@ -14,7 +19,7 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 # the key that only My Space knows
 LoadCredential=check-key:/etc/local-ai/check.key
 
-# It reads the web, so it gets no files at all.
+# It reads the web, so it gets no files at all. Sherlock, Maigret and GHunt run inside these same walls.
 ProtectSystem=strict
 InaccessiblePaths=-/srv/ai-workspace -/srv/ai-library -/var/lib/local-ai -/var/lib/local-private -/etc/local-ai
 ProtectHome=yes
@@ -36,8 +41,8 @@ LockPersonality=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
-MemoryMax=500M
-TasksMax=64
+MemoryMax=1500M
+TasksMax=256
 
 [Install]
 WantedBy=multi-user.target

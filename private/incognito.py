@@ -19,7 +19,9 @@ from . import files, vault
 
 CHECK = os.environ.get("LOCALAI_CHECK", "http://127.0.0.1:8082")
 PARTS = {"passwords": "Passwords in leaks", "breaches": "Emails in leaks", "accounts": "Where your emails show",
-         "usernames": "Accounts with your usernames", "mentions": "Pages that mention you"}
+         "usernames": "Accounts with your usernames", "google": "Google accounts behind your emails",
+         "mentions": "Pages that mention you"}
+TOOLS = {"sherlock": True, "maigret": True, "maigret_all": False}  # which extra username programs to use
 WEEK = 7 * 86400
 _run = {"running": False, "step": "", "done": 0, "total": 0, "errors": [], "started": 0.0}
 _lock = threading.Lock()
@@ -36,6 +38,7 @@ def _file():
 def load():
     d = biz._load(_file(), {})
     d.setdefault("settings", {"hibp_key": "", "auto": False})
+    d["settings"].setdefault("tools", dict(TOOLS))
     d.setdefault("results", {})
     d.setdefault("seen", {})
     d.setdefault("brokers", {})
@@ -54,9 +57,9 @@ def _key():
     return os.environ.get("LOCALAI_CHECK_KEY", "")
 
 
-def call(path, body):
+def call(path, body, seconds=180):
     try:
-        r = httpx.post(CHECK + path, json=body, headers={"x-check-key": _key()}, timeout=180, trust_env=False)
+        r = httpx.post(CHECK + path, json=body, headers={"x-check-key": _key()}, timeout=seconds, trust_env=False)
     except httpx.HTTPError:
         raise Off("The online check helper is not running. Run the installer again, or restart the computer.")
     if r.status_code == 403:
@@ -133,7 +136,8 @@ def _step(text, add=0):
 def _all(parts):
     try:
         t = targets()
-        jobs = {"passwords": [None], "breaches": t["emails"], "accounts": t["emails"], "usernames": t["usernames"], "mentions": queries(t)}
+        jobs = {"passwords": [None], "breaches": t["emails"], "accounts": t["emails"], "usernames": t["usernames"],
+                "google": t["emails"], "mentions": queries(t)}
         with _lock:
             _run["total"] = sum(len(jobs[p]) for p in parts)
         for p in parts:
@@ -199,11 +203,71 @@ def _accounts(emails):
     return {"items": rows}
 
 
+def installed():
+    """Which extra programs the check helper has. None if the helper is not running."""
+    try:
+        return call("/tools", {}, 10)
+    except (Off, files.Bad):
+        return None
+
+
+def _site_key(url):
+    s = urlsplit(url.lower())
+    return (s.netloc.removeprefix("www.") + s.path).rstrip("/")
+
+
 def _usernames(users):
+    use, have = load()["settings"]["tools"], installed() or {}
     rows = []
     for u in users:
         _step(f"Looking for the username {u} on about 35 sites")
-        rows.append({"username": u, **call("/username", {"username": u})})
+        got = call("/username", {"username": u})
+        sites, checked, errors = {}, {"Built-in check": f"{len(got['sites'])} sites"}, []
+
+        def add(rows_, by):
+            for s in rows_:
+                k = _site_key(s["url"])
+                x = sites.setdefault(k, {"site": s["site"], "url": s["url"], "found": s["found"], "by": [], "info": {}})
+                x["by"].append(by)
+                if s["found"] is True:
+                    x["found"] = True
+                x["info"].update(s.get("info") or {})
+        add(got["sites"], "Built-in check")
+        if use.get("sherlock") and have.get("sherlock"):
+            _step(f"Looking for the username {u} with Sherlock (about 400 sites)")
+            try:
+                r = call("/sherlock", {"username": u}, 960)
+                add(r["sites"], "Sherlock")
+                checked["Sherlock"] = f"{r['checked']} sites"
+            except files.Bad as e:
+                errors.append(f"Sherlock: {e}")
+        if use.get("maigret") and have.get("maigret"):
+            n = "about 3,000" if use.get("maigret_all") else "500"
+            _step(f"Looking for the username {u} with Maigret ({n} sites, this can take a while)")
+            try:
+                r = call("/maigret", {"username": u, "all": bool(use.get("maigret_all"))}, 1860)
+                add(r["sites"], "Maigret")
+                checked["Maigret"] = f"{n} sites"
+            except files.Bad as e:
+                errors.append(f"Maigret: {e}")
+        rows.append({"username": u, "sites": list(sites.values()), "by_hand": got["by_hand"], "checked": checked, "errors": errors})
+        _step("", 1)
+    return {"items": rows}
+
+
+def _google(emails):
+    have = installed() or {}
+    if not have.get("ghunt"):
+        raise files.Bad("GHunt is not installed. Run the installer again.")
+    if not have.get("ghunt_signed_in"):
+        raise files.Bad("GHunt is not signed in to Google yet. See the README, “GHunt sign-in”.")
+    rows = []
+    for e in emails:
+        _step(f"Looking for a Google account behind {e} with GHunt")
+        try:
+            rows.append({"email": e, **call("/ghunt", {"email": e}, 330)})
+        except files.Bad as x:
+            rows.append({"email": e, "found": None, "error": str(x)})
         _step("", 1)
     return {"items": rows}
 

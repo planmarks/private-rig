@@ -85,8 +85,11 @@ function incPart(k, name, r, d) {
   }
   if (k === "usernames") for (const x of items) {
     const found = x.sites.filter((s) => s.found === true), unsure = x.sites.filter((s) => s.found === null);
-    p.append(el("h3", `${x.username}: found on ${found.length} of ${x.sites.length} sites`));
-    for (const s of found) p.append(row(s.site, "Found. Is this you?", incLink("Open", s.url)));
+    p.append(el("h3", `${x.username}: found on ${found.length} sites`));
+    p.append(el("p", "Checked with: " + Object.entries(x.checked || {}).map(([k, v]) => `${k} (${v})`).join(", "), "hint"));
+    for (const e of x.errors || []) p.append(el("p", e, "error"));
+    const about = (s) => [`Found by ${(s.by || []).join(", ")}. Is this you?`, ...Object.entries(s.info || {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)].join(" · ");
+    for (const s of found) p.append(row(s.site, about(s), incLink("Open", s.url)));
     if (unsure.length) {
       const more = el("details");
       more.append(el("summary", `${unsure.length} sites did not give a clear answer`));
@@ -97,6 +100,15 @@ function incPart(k, name, r, d) {
     hand.append(el("summary", `Check yourself on ${x.by_hand.length} big sites that block automatic checks`));
     for (const s of x.by_hand) hand.append(row(s.site, "", incLink("Open", s.url)));
     p.append(hand);
+  }
+  if (k === "google") for (const x of items) {
+    if (x.error) { p.append(row(x.email, x.error)); continue; }
+    if (!x.found) { p.append(row(x.email, "No public Google account found.")); continue; }
+    const facts = [x.name && `Name shown: ${x.name}`, x.own_photo ? "Has its own profile picture" : "Default profile picture",
+      x.last_edit && `Profile last changed: ${x.last_edit}`, `Maps: ${x.maps_reviews} reviews, ${x.maps_photos} photos`,
+      x.calendar ? "Calendar is PUBLIC" : "Calendar not public", x.games ? "Has a Play Games profile" : "",
+      x.services?.length ? "Services: " + x.services.join(", ") : ""].filter(Boolean).join(" · ");
+    p.append(row(x.email + (x.id ? ` (Google ID ${x.id})` : ""), facts, ...(x.maps ? [incLink("Maps profile", x.maps)] : [])));
   }
   if (k === "mentions") {
     const all = items.flatMap((x) => x.results), fresh = all.filter((x) => x.new);
@@ -163,10 +175,17 @@ function incSettings(d) {
     ["hibp_key", "Have I Been Pwned key (optional)", { type: "password", max: 100, note: d.settings.hibp ? "A key is saved. Leave empty to keep it." : "Without a key, emails are checked with the free XposedOrNot. A paid key from haveibeenpwned.com gives more complete results." }]],
   { auto: d.settings.auto });
   f.inputs.hibp_key.autocomplete = "off";
+  const has = d.installed, tl = d.settings.tools;
+  p.append(el("h3", "Extra programs"), el("p", has === null ? "The online check helper is not running, so it is not known which programs are installed." :
+    ["Sherlock", "Maigret", "GHunt"].map((n) => `${n}: ${has[n.toLowerCase()] ? "installed" : "not installed"}`).join(" · ") +
+    (has.ghunt ? (has.ghunt_signed_in ? " · GHunt is signed in to Google" : " · GHunt is not signed in to Google (see the README)") : ""), "hint"));
+  const t = fields(p, [["sherlock", "Use Sherlock for usernames (about 400 sites, 1 to 2 minutes each)", { type: "checkbox" }],
+    ["maigret", "Use Maigret for usernames (500 sites, a few minutes each)", { type: "checkbox" }],
+    ["maigret_all", "Maigret: check all of about 3,000 sites (much slower, more wrong hits)", { type: "checkbox" }]], tl);
   const tools = el("div", undefined, "tools");
   tools.append(btn("Save", async () => {
     const v = f();
-    try { await post("/api/incognito/settings", { auto: v.auto, hibp_key: v.hibp_key || null }); msg.textContent = "Saved."; msg.className = ""; f.inputs.hibp_key.value = ""; }
+    try { await post("/api/incognito/settings", { auto: v.auto, hibp_key: v.hibp_key || null, tools: t() }); msg.textContent = "Saved."; msg.className = ""; f.inputs.hibp_key.value = ""; }
     catch (e) { msg.textContent = e.message; msg.className = "error"; }
   }, "main"));
   if (d.settings.hibp) tools.append(btn("Remove the key", async () => { try { await post("/api/incognito/settings", { auto: f().auto, hibp_key: "" }); await showIncognito(); } catch (e) { msg.textContent = e.message; msg.className = "error"; } }));

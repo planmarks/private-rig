@@ -58,6 +58,8 @@ usermod -aG aiworkspace "$PERSON"
 # private files have their own user, which the web-reading program is not part of
 getent group aiprivate >/dev/null || groupadd --system aiprivate
 id aiprivate >/dev/null 2>&1 || useradd --system -g aiprivate --home-dir /nonexistent --shell /usr/sbin/nologin aiprivate
+# the Incognito check helper: internet, no files. Its own folder keeps GHunt's Google sign-in.
+id aicheck >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/local-ai-check --shell /usr/sbin/nologin aicheck
 W=/srv/ai-workspace
 for d in "" digests research; do
   install -d -o "$PERSON" -g aiworkspace -m 2770 "$W/$d"
@@ -86,6 +88,12 @@ rm -rf "$D/app" "$D/web" "$D/private"
 cp -r app private web requirements.txt "$D/"
 [ -x "$D/venv/bin/pip" ] || python3 -m venv "$D/venv"
 "$D/venv/bin/pip" install -q --disable-pip-version-check -r "$D/requirements.txt"
+# free OSINT programs for Incognito, each in its own folder so their parts do not clash
+for t in sherlock:sherlock-project==0.16.2 maigret:maigret==0.6.7 ghunt:ghunt==2.3.4; do
+  [ -x "$D/osint/${t%%:*}/bin/pip" ] || python3 -m venv "$D/osint/${t%%:*}"
+  "$D/osint/${t%%:*}/bin/pip" install -q --disable-pip-version-check "${t#*:}" ||
+    echo "   Note: ${t%%:*} could not be installed. Incognito works without it; run this again later."
+done
 python3 app/hardware.py --json > "$D/hardware.json"
 "$D/venv/bin/python" -m compileall -q "$D/app" "$D/private"
 chown -R root:root "$D"

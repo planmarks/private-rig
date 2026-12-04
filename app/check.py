@@ -244,3 +244,145 @@ def mentions(b: Query):
             out.append({"url": url[:500], "title": (title or "")[:200], "text": (text or "")[:300]})
     time.sleep(1.5)  # gently: searches come one after another
     return {"results": out}
+
+
+# ---------- Sherlock, Maigret and GHunt: free OSINT programs, each in its own folder under /opt/local-ai/osint
+# They run here, so they too have internet but no files. Only names and emails that passed the checks above are
+# given to them, after "--", so nothing can look like an option.
+
+OSINT = Path(os.environ.get("LOCALAI_OSINT", "/opt/local-ai/osint"))
+SAFE_NAME = r"^[A-Za-z0-9_][A-Za-z0-9._-]{1,59}$"
+
+
+def _home():
+    """Where the programs keep their own files: Maigret's site list and GHunt's sign-in."""
+    return Path(os.environ.get("STATE_DIRECTORY") or os.environ.get("HOME") or "/tmp")
+
+
+def _bin(tool):
+    p = OSINT / tool / "bin" / tool
+    return p if p.is_file() else None
+
+
+def _ghunt_signed_in():
+    return (_home() / ".malfrats/ghunt/creds.m").is_file()
+
+
+def _run(cmd, out_dir, seconds):
+    """(exit code, last lines of output). The program gets a clean environment and an empty folder."""
+    import subprocess
+    env = {"HOME": str(_home()), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1", "TERM": "dumb"}
+    try:
+        r = subprocess.run([str(c) for c in cmd], cwd=out_dir, env=env, capture_output=True, timeout=seconds, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "It took too long and was stopped.")
+    return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")[-2000:]
+
+
+class Nothing(BaseModel):
+    pass
+
+
+@app.post("/tools")
+def tools(_: Nothing):
+    return {"sherlock": bool(_bin("sherlock")), "maigret": bool(_bin("maigret")), "ghunt": bool(_bin("ghunt")),
+            "ghunt_signed_in": bool(_bin("ghunt")) and _ghunt_signed_in()}
+
+
+class Tool(BaseModel):
+    username: str = Field(min_length=2, max_length=60, pattern=SAFE_NAME)
+    all: bool = False
+
+
+def _need(tool):
+    b = _bin(tool)
+    if not b:
+        raise HTTPException(409, f"{tool.title()} is not installed. Run the installer again.")
+    return b
+
+
+@app.post("/sherlock")
+def sherlock(b: Tool):
+    import csv
+    import tempfile
+    exe = _need("sherlock")
+    with tempfile.TemporaryDirectory() as d:
+        _, log = _run([exe, "--csv", "--print-all", "--no-color", "--timeout", "15", "-fo", "out", "--", b.username], d, 900)
+        f = Path(d) / "out" / f"{b.username}.csv"
+        if not f.is_file():
+            raise HTTPException(502, "Sherlock did not finish." + (" " + log.strip().splitlines()[-1][:200] if log.strip() else ""))
+        rows = list(csv.DictReader(f.open(encoding="utf-8", newline="")))
+    found = {"Claimed": True, "Available": False}
+    sites = [{"site": r.get("name", "")[:100], "url": r.get("url_user", "")[:500], "found": found.get(r.get("exists", ""))} for r in rows]
+    return {"checked": len(sites), "sites": [s for s in sites if s["found"] is not False and s["url"].startswith("http")]}
+
+
+def _short(v):
+    return str(v)[:200]
+
+
+@app.post("/maigret")
+def maigret(b: Tool):
+    """Never with --cloudflare-bypass or disabled sites: no getting around bot checks."""
+    import tempfile
+    exe = _need("maigret")
+    scope = ["-a"] if b.all else ["--top-sites", "500"]
+    with tempfile.TemporaryDirectory() as d:
+        _, log = _run([exe, "-J", "simple", "-fo", "out", "--no-color", "--no-progressbar", "--no-recursion", "--timeout", "15",
+                       *scope, "--", b.username], d, 1800)
+        f = Path(d) / "out" / f"report_{b.username}_simple.json"
+        if not f.is_file():
+            raise HTTPException(502, "Maigret did not finish." + (" " + log.strip().splitlines()[-1][:200] if log.strip() else ""))
+        data = json.loads(f.read_text(encoding="utf-8"))
+    sites = []
+    for name, r in data.items() if isinstance(data, dict) else []:
+        st = (r.get("status") or {}) if isinstance(r, dict) else {}
+        if not isinstance(st, dict) or st.get("status") != "Claimed":
+            continue
+        ids = st.get("ids") or {}
+        info = {k: _short(v) for k, v in list(ids.items())[:12] if not k.startswith("_") and v not in (None, "")} if isinstance(ids, dict) else {}
+        sites.append({"site": _short(name)[:100], "url": str(st.get("url") or r.get("url_user") or "")[:500], "found": True, "info": info})
+    return {"sites": [s for s in sites if s["url"].startswith("http")]}
+
+
+class GEmail(BaseModel):
+    email: str = Field(min_length=3, max_length=200, pattern=r"^[A-Za-z0-9._%+][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+
+def _pick(d, *path):
+    for p in path:
+        d = d.get(p) if isinstance(d, dict) else None
+    return d
+
+
+@app.post("/ghunt")
+def ghunt(b: GEmail):
+    """What a Google account behind this email shows to others: name, picture, Maps reviews, public calendar."""
+    import tempfile
+    exe = _need("ghunt")
+    if not _ghunt_signed_in():
+        raise HTTPException(409, "GHunt is not signed in to Google yet. See the README, “GHunt sign-in”.")
+    with tempfile.TemporaryDirectory() as d:
+        _, log = _run([exe, "email", "--json", "out.json", "--", b.email.lower()], d, 300)
+        f = Path(d) / "out.json"
+        if not f.is_file():
+            if "wasn't found" in log or "does not match a public Google Account" in log:
+                return {"found": False}
+            if "session" in log.lower() or "credentials" in log.lower():
+                raise HTTPException(409, "GHunt's Google sign-in has run out. Sign in again (see the README).")
+            raise HTTPException(502, "GHunt did not finish.")
+        data = json.loads(f.read_text(encoding="utf-8"))
+    p = _pick(data, "PROFILE_CONTAINER") or {}
+    prof = p.get("profile") or {}
+    maps = p.get("maps") or {}
+    photo = _pick(prof, "profilePhotos", "PROFILE") or {}
+    return {"found": True,
+            "id": _short(prof.get("personId", "")),
+            "name": _short(_pick(prof, "names", "PROFILE", "fullname") or ""),
+            "own_photo": photo.get("isDefault") is False,
+            "photo": _short(photo.get("url", "")) if photo.get("isDefault") is False else "",
+            "last_edit": _short(_pick(prof, "sourceIds", "PROFILE", "lastUpdated") or ""),
+            "services": [_short(x) for x in (_pick(prof, "inAppReachability", "PROFILE", "apps") or [])][:30],
+            "maps_reviews": len(maps.get("reviews") or []), "maps_photos": len(maps.get("photos") or []),
+            "calendar": bool(p.get("calendar")), "games": bool(p.get("play_games")),
+            "maps": f"https://www.google.com/maps/contrib/{quote(str(prof.get('personId', '')))}" if prof.get("personId") else ""}
