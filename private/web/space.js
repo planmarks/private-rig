@@ -319,7 +319,7 @@ window.addEventListener("beforeunload", (ev) => { if (dirty) ev.preventDefault()
 const SCOPES = { personal: "Personal", business: "Business", both: "Both" };
 let scope = "both", turns = [], asking = null;
 let frameKey = "", keepIt = false, answer = null;  // only in the chat page's frame
-let draft = "";  // a change Ask is preparing: a client, an invoice or a portfolio entry (see actions.py)
+let askDraft = "";  // a change Ask is preparing: a client, an invoice or a portfolio entry (see actions.py)
 async function keepAnswer() {
   if (EMBED && keepIt && frameKey && answer) await post("/api/kept", { key: frameKey, ...answer }).catch(() => step("This answer could not be saved.", true));
 }
@@ -347,7 +347,7 @@ async function loadScopes() {
 function marks() { for (const b of $("qa-scope").children) b.setAttribute("aria-pressed", b.dataset.scope === scope); }
 showScopes(SCOPES);
 function clearAsk() {
-  asking?.abort(); asking = null; turns = []; draft = "";
+  asking?.abort(); asking = null; turns = []; askDraft = "";
   $("qa-list").textContent = ""; $("qa-step").textContent = ""; $("qa-q").value = "";
 }
 const step = (t, bad) => { $("qa-step").textContent = t; $("qa-step").className = bad ? "error" : ""; };
@@ -417,7 +417,7 @@ $("qa-form").addEventListener("submit", async (ev) => {
   let text = "", end = null;
   try {
     const r = await call("/api/ask", { method: "POST", signal: me.signal, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: q, scope, before: turns.slice(-2), draft, embed: EMBED }) });
+      body: JSON.stringify({ question: q, scope, before: turns.slice(-2), draft: askDraft, embed: EMBED }) });
     const reader = r.body.getReader(), dec = new TextDecoder();
     let left = "";
     for (;;) {
@@ -435,11 +435,11 @@ $("qa-form").addEventListener("submit", async (ev) => {
     }
     if (!end) throw new Error("The answer stopped early. Try again.");
     write(body, text, end.sources); card.append(sourceList(end));
-    draft = end.state === "asking" || end.state === "ready" ? end.draft : "";
+    askDraft = end.state === "asking" || end.state === "ready" ? end.draft : "";
     if (end.card) card.append(actionCard(end.card, end.draft));
     if (end.saved) card.append(btn("Open it", () => openSource(end.saved)));
     turns.push({ q, a: text.slice(0, 5000) });
-    if (EMBED) { window.spaceTurns = { scope, list: turns.slice(-1), draft }; answer = { q, scope, text, sources: end.sources, cut: end.cut, unread: end.unread }; keepAnswer(); tell("size"); }
+    if (EMBED) { window.spaceTurns = { scope, list: turns.slice(-1), draft: askDraft }; answer = { q, scope, text, sources: end.sources, cut: end.cut, unread: end.unread }; keepAnswer(); tell("size"); }
     step("");
   } catch (e) {
     if (me.signal.aborted) { if (asking === me) { body.append(el("p", "Stopped.", "hint")); step(""); } }
@@ -464,8 +464,8 @@ function actionCard(c, id) {
     msg.textContent = t; msg.className = bad ? "error" : "hint";
     if (bad) return;
     tools.replaceChildren();
-    if (draft === id) draft = "";
-    if (EMBED && window.spaceTurns) window.spaceTurns.draft = draft;
+    if (askDraft === id) askDraft = "";
+    if (EMBED && window.spaceTurns) window.spaceTurns.draft = askDraft;
     if (EMBED && answer) { answer.text += "\n\n" + t; keepAnswer(); }
     tell("size");
   };
@@ -499,7 +499,7 @@ function actionCard(c, id) {
 function openSource(path) { if (EMBED) window.open("/#" + encodeURIComponent(path)); else view(path); }
 const CHAT = ["http://localhost:8080", "http://127.0.0.1:8080"];
 let chat = "", waiting = null;
-function tell(state) { if (EMBED && chat) window.parent.postMessage({ space: state, height: document.documentElement.scrollHeight, waiting: !!draft }, chat); }
+function tell(state) { if (EMBED && chat) window.parent.postMessage({ space: state, height: document.documentElement.scrollHeight, waiting: !!askDraft }, chat); }
 function askWaiting() {
   if (!waiting || !token) return;
   const w = waiting;
@@ -512,7 +512,7 @@ function askWaiting() {
     try {
       const f = window.parent.frames[i];
       if (f === window || !f.spaceTurns) continue;
-      draft = typeof f.spaceTurns.draft === "string" ? f.spaceTurns.draft : "";
+      askDraft = typeof f.spaceTurns.draft === "string" ? f.spaceTurns.draft : "";
       if (f.spaceTurns.scope === scope) turns.push(...f.spaceTurns.list);
     } catch { /* another site's frame */ }
   }

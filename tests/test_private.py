@@ -324,3 +324,32 @@ def test_ask_when_ollama_is_off_or_replaced(c, monkeypatch):
     assert "not running" in asked(c, "hello rent")[2]["error"]
     monkeypatch.setattr(ask, "_stranger", lambda: True)
     assert "nothing was sent" in asked(c, "hello rent")[2]["error"]
+
+
+def test_page_scripts_share_no_names():
+    """space.js and business.js run on one page: a name made twice stops the second file from loading."""
+    import re
+    from pathlib import Path
+    web = Path(__file__).resolve().parent.parent / "private" / "web"
+
+    def names(f):
+        out = set()
+        for line in (web / f).read_text(encoding="utf-8").splitlines():
+            m = re.match(r"(?:async\s+)?function\s+(\w+)", line)
+            if m:
+                out.add(m[1])
+            m = re.match(r"(?:let|const|var)\s+(.*)", line)
+            if not m:
+                continue
+            depth, start = 0, True
+            text = re.sub(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`", "''", m[1])  # strings out
+            for i, ch in enumerate(text):  # a name starts the line or follows a comma outside brackets
+                if start and depth == 0:
+                    n = re.match(r"\s*([A-Za-z_$][\w$]*)", text[i:])
+                    if n:
+                        out.add(n[1])
+                    start = False
+                depth += ch in "([{" or -(ch in ")]}")
+                start = start or (ch == "," and depth == 0)
+        return out
+    assert not names("space.js") & names("business.js")
