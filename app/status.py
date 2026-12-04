@@ -22,20 +22,29 @@ def _read(path):
         return ""
 
 
-def cpu():
-    """Percent busy since the last reading, over all cores."""
+def _ticks():
+    """(idle, total) time of all cores since start, or None."""
     line = _read("/proc/stat").split("\n", 1)[0].split()
     if len(line) < 5 or line[0] != "cpu":
         return None
     n = [int(x) for x in line[1:9]]
-    idle, total = n[3] + n[4], sum(n)
+    return n[3] + n[4], sum(n)
+
+
+def cpu():
+    """Percent busy since the last reading, over all cores."""
+    now = _ticks()
+    if not now:
+        return None
     with _lock:
-        last, _cpu["last"] = _cpu["last"], (idle, total, time.time())
-        if last and total > last[1]:
-            _cpu["value"] = round(100 * (1 - (idle - last[0]) / (total - last[1])))
-        elif not last:
-            time.sleep(0.25)
-            return cpu()
+        last = _cpu["last"]
+    if not last:  # the first time there is nothing to compare with, so take a second reading a moment later
+        time.sleep(0.25)
+        last, now = now, _ticks()
+    with _lock:
+        _cpu["last"] = now
+        if now[1] > last[1]:
+            _cpu["value"] = round(100 * (1 - (now[0] - last[0]) / (now[1] - last[1])))
         return _cpu["value"]
 
 

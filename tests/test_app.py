@@ -1033,3 +1033,26 @@ def test_shutdown_leaves_a_note_for_the_system(client):
         time.sleep(0.1)
     assert f.exists()
     f.unlink()
+
+
+def test_activity_panel_readings_on_linux(client, monkeypatch, tmp_path):
+    """Linux files faked, so the readings that only work there are tested here too. A hang here once left the panel empty."""
+    import json
+    import threading
+    from app import status
+    stat = iter([f"cpu  {100 + i * 50} 0 {50 + i * 50} {1000 + i * 100} 0 0 0 0\ncpu0 1\n" for i in range(50)])
+    files = {"/proc/meminfo": "MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    4000000 kB\n"}
+    monkeypatch.setattr(status, "_read", lambda p: next(stat) if p == "/proc/stat" else files.get(p, ""))
+    monkeypatch.setitem(status._cpu, "last", None)
+    gpu = tmp_path / "gpu.json"
+    gpu.write_text(json.dumps({"gpus": [{"name": "RTX", "busy": 37, "used": 2**30, "total": 8 * 2**30, "temp": 51}]}))
+    monkeypatch.setattr(status, "GPU_FILE", gpu)
+    client.post("/api/login", json={"password": "correct horse battery"})
+    got = {}
+    t = threading.Thread(target=lambda: got.update(a=client.get("/api/status").json(), b=client.get("/api/status").json()), daemon=True)
+    t.start()
+    t.join(10)
+    assert not t.is_alive(), "the status page hangs"
+    assert got["a"]["cpu"] == 50 and got["b"]["cpu"] == 50
+    assert got["a"]["ram"] == {"used": 12000000 * 1024, "total": 16000000 * 1024}
+    assert got["a"]["gpu"][0]["busy"] == 37
