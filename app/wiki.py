@@ -53,11 +53,15 @@ def is_wiki(book):
 
 
 def allowed(book, where):
-    """Is this ZIM file part of what the user chose to search? Empty means everything."""
+    """Is this ZIM file part of what the user chose to search? Empty means everything. 'tag:recipe' means files with that tag."""
+    if where.startswith("tag:"):
+        return docs.has_tag("zim:" + book, where[4:])
     return where in ("", book) or where == "wikipedia" and is_wiki(book) or where == "other" and not is_wiki(book)
 
 
 def _doc_allowed(key, where):
+    if where.startswith("tag:"):
+        return docs.has_tag(key, where[4:])
     return where in ("", "other", "documents") if key.startswith("doc:") else allowed(key[4:].split("/", 1)[0], where)
 
 
@@ -247,7 +251,21 @@ def answer(job, question, history=(), where=""):
     if few:
         hits += [x for w in sorted(own or extra, key=len, reverse=True)[:3] for x in find(w, 3, where) if x[0] in few]
     found = docs.search(own + [w for w in extra if w not in own], 60)
-    pages = _best(job, hits, weights, [f for f in found if _doc_allowed(f[0], where)][:24])
+    # files tagged with a word of the question, such as 'recipe', are searched on their own too and come first
+    tagged = {k: v for k, v in docs.tagged(question).items() if k.startswith("doc:") and _doc_allowed(k, where)
+              or k.startswith("zim:") and allowed(k[4:], where)}
+    if tagged:
+        job.step("Looking first in files tagged " + ", ".join(sorted({t for v in tagged.values() for t in v})))
+        found = docs.search(own + [w for w in extra if w not in own], 24, list(tagged)) + found
+        for w in sorted(own or extra, key=len, reverse=True)[:3]:
+            hits = [x for b in tagged if b.startswith("zim:") for x in find(w, 4, b[4:])] + hits
+    seen, once = set(), []
+    for f in found:  # each passage once, in the first place it came
+        if (f[0], f[1]) not in seen:
+            seen.add((f[0], f[1]))
+            once.append(f)
+    found = once
+    pages = _best(job, hits, weights, [f for f in found if _doc_allowed(f[0], where)][:30], set(tagged))
     if not pages:
         return {"text": "I found nothing about that in the offline library."}
     job.step("Reading: " + "; ".join(dict.fromkeys(p["title"] for p in pages)))
@@ -340,7 +358,7 @@ def _title(title, weights):
     return 3 * _score(title, weights) * len(have & set(weights)) / max(1, len(have))
 
 
-def _best(job, hits, weights, found=()):
+def _best(job, hits, weights, found=(), boost=()):
     """Compare articles from all books and passages from all documents fairly, and keep the best."""
     per, place, seen, source = {}, [], {}, {}
     for book, path, title in dict.fromkeys(hits):
@@ -372,6 +390,8 @@ def _best(job, hits, weights, found=()):
     for (n, book, path, title, at, body), bag in zip(texts_found, bags):
         wiki = is_wiki(path.split("/", 1)[0] if book == "documents" else book)
         score = sum(v for w, v in rare.items() if w in bag) + (_title(title, weights) / 2 if book != "documents" else 0)
+        if score > 0 and docs.owner(path.rpartition("#")[0] if book == "documents" else "zim:" + book) in boost:
+            score = score * 1.5 + max(weights.values(), default=1) * 2  # the user tagged this file for such questions
         pages.append((score, n, {"book": book, "path": path, "title": title, "place": at, "text": body}, wiki))
     pages.sort(key=lambda x: (-x[0], x[1]))
     # the user's other libraries and documents come first when they really match; Wikipedia fills the rest

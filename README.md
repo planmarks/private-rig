@@ -132,8 +132,12 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 
 ## Add your own library files
 
-In Options, **Your documents**, add `.pdf`, `.epub`, `.docx`, `.odt`, `.txt`, `.md` or `.zim` files. Or copy them yourself:
-documents to `/srv/ai-library/documents`, `.zim` files to `/srv/ai-library`. They are found within a minute.
+Open the **Library** tab. Click **Add files** (or drop files on the page) to add `.pdf`, `.epub`, `.docx`, `.odt`, `.txt`, `.md`
+or `.zim` files. Or copy them yourself: documents to `/srv/ai-library/documents`, `.zim` files to `/srv/ai-library`.
+They are found within a minute. In the Library tab you can also view, rename and delete your documents.
+
+- **Tags**: give files tags such as *recipe*, *manual* or *guide*. When a question names a tag ("a recipe with eggs"),
+  files with that tag are searched first and come first. **Search in** can also be set to one tag.
 
 - Ask with the **Library** tool, or let Auto choose it. Answers name the page or chapter. *Summarise (name)* reads a whole document.
 - **Search in** (shown with the Library tool) limits the search, for example to everything except Wikipedia.
@@ -141,9 +145,19 @@ documents to `/srv/ai-library/documents`, `.zim` files to `/srv/ai-library`. The
 - Scans without text, and files with a password or copy protection, cannot be read.
 - The chat program can read these files, and it goes online. Put private papers in My Space instead.
 
+## Activity panel and Shut down
+
+**Activity** (top right) shows the processor, memory and graphics card use, which models are loaded, what the model is
+writing now, and a log of each step. Graphics card numbers come from a small helper, `local-ai-gpu`, because Local AI
+itself may not see the card. What My Space asks is not shown, only that its model is loaded.
+
+**Shut down** stops the chat, My Space and Ollama. To start again: on Windows, open Local AI from the Start menu. On
+Ubuntu, restart the computer, or run `sudo systemctl start ollama local-ai local-private local-ai-gpu`.
+
 ## Problems
 
 - Restart: `sudo systemctl restart local-ai`
+- Shut down does nothing: run the installer again; it sets up `local-ai-stop.path`, which does the stopping
 - See errors: `journalctl -u local-ai -n 50`
 - Forgot the password: `sudo rm /var/lib/local-ai/auth.json`, then run the installer again. For My Space: `/var/lib/local-private/auth.json`
 - My Space cannot open a file: run the installer again to fix its permissions

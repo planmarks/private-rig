@@ -4,7 +4,7 @@ import re
 
 import httpx
 
-from . import config
+from . import activity, config
 
 
 class LLMError(Exception):
@@ -27,6 +27,7 @@ def chat(tool, messages, schema=None, max_tokens=700, cancelled=lambda: False):
     }
     if schema:
         body["format"] = schema
+    activity.begin(tool, body["model"])
     try:
         try:
             return _run(body, cancelled)
@@ -36,9 +37,14 @@ def chat(tool, messages, schema=None, max_tokens=700, cancelled=lambda: False):
             body.pop("think")  # some models do not know this option
             return _run(body, cancelled)
     except httpx.ConnectError:
+        activity.end(error="Ollama is not running")
         raise LLMError(OFF)
     except httpx.HTTPError as e:
+        activity.end(error=type(e).__name__)
         raise LLMError(f"The model stopped answering ({type(e).__name__}).")
+    except (LLMError, InterruptedError) as e:
+        activity.end(error=str(e) or "stopped")
+        raise
 
 
 def _run(body, cancelled):
@@ -55,7 +61,12 @@ def _run(body, cancelled):
             d = json.loads(line)
             if d.get("error"):
                 raise LLMError(str(d["error"])[:300])
-            out.append(d.get("message", {}).get("content", ""))
+            m = d.get("message", {})
+            out.append(m.get("content", ""))
+            activity.piece(m.get("content", ""), m.get("thinking", ""))
+            if d.get("done"):
+                activity.end(d)
+    activity.end()  # no-op if the last line said done
     return re.sub(r"(?s)<think>.*?</think>", "", "".join(out)).strip()
 
 

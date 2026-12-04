@@ -36,7 +36,9 @@ def changes_space(text):
 
 def route(job, text):
     mine = "; ".join(t for k, t in docs.titles() if k.startswith("doc:"))[:500]
-    guide = GUIDE + (f"Documents in the offline library (for wikipedia): {mine}\n" if mine else "")
+    tags = ", ".join(docs.tag_names())[:300]
+    guide = GUIDE + (f"Documents in the offline library (for wikipedia): {mine}\n" if mine else "") \
+        + (f"Kinds of files in the offline library (for wikipedia): {tags}\n" if tags else "")
     r = llm.ask("routing", guide, text[:1500], SCHEMA, 80, job.cancelled) or {}
     tool = r.get("tool") if r.get("tool") in KINDS else "chat"
     return tool, llm.plain(r.get("detail", ""))[:80]

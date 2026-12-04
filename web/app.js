@@ -27,14 +27,16 @@ async function api(path, body) {
 }
 
 function show(name) {
-  for (const s of ["login", "chat", "options"]) $(s).hidden = s !== name;
-  $("nav").hidden = name === "login";
+  for (const s of ["login", "chat", "options", "library", "off"]) $(s === "library" ? "library-page" : s).hidden = s !== name;
+  $("nav").hidden = name === "login" || name === "off";
   $("to-side").hidden = name !== "chat";
   showSide(name === "chat" && sideOpen);
-  for (const n of ["chat", "options"]) {
+  showStatus(name !== "login" && name !== "off" && statusOpen);
+  for (const n of ["chat", "library", "options"]) {
     if (n === name) $("to-" + n).setAttribute("aria-current", "page"); else $("to-" + n).removeAttribute("aria-current");
   }
   if (name === "login") closeNews();
+  if (name === "library") loadLibrary();
   if (name === "options") loadOptions();
   if (name === "chat") { loadNow(); loadPrices(); loadChats(); }
 }
@@ -461,25 +463,102 @@ async function loadWhere() {
   const s = $("where"), old = s.value;
   while (s.options.length > 4) s.remove(4);
   for (const x of names) { const o = el("option", x.label); o.value = x.file; s.append(o); }
+  let tags = {};
+  try { tags = await api("/api/library/tags"); } catch { /* none */ }
+  for (const t of Object.keys(tags)) { const o = el("option", "Files tagged " + t); o.value = "tag:" + t; s.append(o); }
   s.value = old; if (s.selectedIndex < 0) s.value = "";
 }
-// the user's own documents
+// ---------- the Library tab: your own documents and the offline libraries
 const DOC_STATES = { waiting: "Reading it now", ready: "Ready", empty: "No text found. It may be a scan", locked: "Protected, cannot be read", failed: "Could not be read" };
-let docsTimer = null;
-function showDocs(list) {
-  $("docs").textContent = "";
-  for (const x of list) {
-    const li = el("li", `${x.name}, ${size(x.size)}. ${DOC_STATES[x.state] || x.state}.`), b = el("button", "Remove");
-    b.type = "button";
-    b.onclick = act(async () => {
-      if (!confirm(`Delete ${x.name} from the library? This cannot be undone.`)) return;
-      await api("/api/library/documents/remove", { name: x.name }); showDocs(await api("/api/library/documents"));
+let libDocs = [], libZims = [], libTag = "", libTimer = null;
+const button = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
+const libNote = (t, bad) => { $("lib-note").textContent = t; $("lib-note").className = bad ? "error" : "hint"; };
+const day = (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+async function loadLibrary() {
+  clearTimeout(libTimer);
+  try { [libDocs, libZims] = await Promise.all([api("/api/library/documents"), api("/api/library/names")]); }
+  catch (e) { libNote(e.message, true); return; }
+  drawLibrary();
+  if (libDocs.some((x) => x.state === "waiting") && !$("library-page").hidden) libTimer = setTimeout(loadLibrary, 3000);
+}
+function drawLibrary() {
+  const q = $("lib-q").value.trim().toLowerCase(), all = new Map();
+  for (const x of [...libDocs, ...libZims]) for (const t of x.tags) all.set(t, (all.get(t) || 0) + 1);
+  if (libTag && !all.has(libTag)) libTag = "";
+  $("lib-tags").replaceChildren(...[...all].sort().map(([t, n]) => {
+    const b = button(`${t} (${n})`, () => { libTag = libTag === t ? "" : t; drawLibrary(); }, "chip");
+    b.setAttribute("aria-pressed", t === libTag);
+    return b;
+  }));
+  $("tag-list").replaceChildren(...[...all.keys()].map((t) => { const o = el("option"); o.value = t; return o; }));
+  const fits = (name, tags) => (!libTag || tags.includes(libTag)) && (!q || name.toLowerCase().includes(q) || tags.some((t) => t.includes(q)));
+  const docs = libDocs.filter((x) => fits(x.name, x.tags)), zims = libZims.filter((x) => fits(x.label + " " + x.file, x.tags));
+  $("lib-docs").replaceChildren(...docs.map(docRow));
+  if (!docs.length) $("lib-docs").append(el("li", libDocs.length ? "No document fits." : "Nothing yet. Click Add files, or drop files on this page.", "hint"));
+  $("lib-zims").replaceChildren(...zims.map(zimRow));
+  if (!zims.length) $("lib-zims").append(el("li", libZims.length ? "No offline library fits." : "None yet. Download some in Options.", "hint"));
+}
+// a small form in place of a part of the row, such as for tags or a new name
+function editIn(old, value, label, save) {
+  const f = el("form", undefined, "row edit"), i = el("input"), no = button("Cancel", () => f.replaceWith(old));
+  i.value = value; i.setAttribute("aria-label", label);
+  f.onsubmit = async (ev) => { ev.preventDefault(); try { await save(i.value); } catch (e) { libNote(e.message, true); } };
+  f.append(i, el("button", "Save", "main"), no);
+  old.replaceWith(f); i.focus();
+  return i;
+}
+function tagLine(key, tags) {
+  const box = el("div", undefined, "tags");
+  for (const t of tags) box.append(button(t, () => { libTag = t; drawLibrary(); window.scrollTo(0, 0); }, "chip"));
+  box.append(button(tags.length ? "Edit tags" : "Add tags", () => {
+    const i = editIn(box, tags.join(", "), "Tags, with commas between them", async (v) => {
+      await api("/api/library/tags", { key, tags: v.split(",").map((s) => s.trim()).filter(Boolean) });
+      libNote("Tags saved."); loadLibrary();
     });
-    li.append(b); $("docs").append(li);
-  }
-  if (!list.length) $("docs").append(el("li", "Nothing yet"));
-  clearTimeout(docsTimer);
-  if (list.some((x) => x.state === "waiting") && !$("options").hidden) docsTimer = setTimeout(async () => { try { showDocs(await api("/api/library/documents")); } catch { /* next visit */ } }, 3000);
+    i.placeholder = "manual, guide"; i.setAttribute("list", "tag-list");
+  }, "small"));
+  return box;
+}
+function docRow(x) {
+  const li = el("li"), head = el("div", undefined, "file-head"), name = button(x.name, () => viewDoc(x), "file-name");
+  head.append(name, el("small", `${x.kind.toUpperCase()}, ${size(x.size)}, ${day(x.time)}. ${DOC_STATES[x.state] || x.state}.`));
+  const tools = el("div", undefined, "file-tools");
+  tools.append(button("View", () => viewDoc(x)), button("Rename", () => {
+    const i = editIn(head, x.name, "New name", async (v) => {
+      if (v.trim() === x.name) { loadLibrary(); return; }
+      await api("/api/library/documents/rename", { name: x.name, new: v.trim() }); libNote("Renamed."); loadLibrary();
+    });
+    const dot = x.name.lastIndexOf(".");
+    i.setSelectionRange(x.name.lastIndexOf("/") + 1, dot > 0 ? dot : x.name.length);
+  }), button("Delete", async () => {
+    if (!confirm(`Delete ${x.name} from the library? This cannot be undone.`)) return;
+    try { await api("/api/library/documents/remove", { name: x.name }); libNote("Deleted."); loadLibrary(); } catch (e) { libNote(e.message, true); }
+  }, "danger-text"));
+  li.append(head, tagLine("doc:" + x.name, x.tags), tools);
+  return li;
+}
+function zimRow(x) {
+  const li = el("li"), head = el("div", undefined, "file-head");
+  head.append(el("strong", x.label), el("small", `${x.file}, ${size(x.size)}` + (x.docs ? `, ${x.docs} documents inside` : "")));
+  const tools = el("div", undefined, "file-tools");
+  tools.append(button("Remove", async () => {
+    if (!confirm(`Remove ${x.label}? You can download it again later.`)) return;
+    try { await api("/api/library/remove", { name: x.file }); libNote("Removed."); loadLibrary(); } catch (e) { libNote(e.message, true); }
+  }, "danger-text"));
+  li.append(head, tagLine("zim:" + x.file, x.tags), tools);
+  return li;
+}
+async function viewDoc(x) {
+  const file = "/api/library/documents/file?" + new URLSearchParams({ name: x.name });
+  $("reader-title").textContent = x.name;
+  $("reader-text").textContent = "Loading…";
+  $("reader-file").hidden = false;
+  $("reader-file").onclick = () => window.open(file, "_blank", "noopener");
+  $("reader").showModal();
+  try {
+    const d = await api("/api/library/documents/text?" + new URLSearchParams({ name: x.name }));
+    $("reader-text").textContent = d.text || (d.state === "ready" ? "" : DOC_STATES[d.state] || "No text.") + ". Use Open the file.";
+  } catch (e) { $("reader-text").textContent = e.message + " Use Open the file."; }
 }
 function send(file, progress) {
   return new Promise((ok, bad) => {
@@ -492,15 +571,116 @@ function send(file, progress) {
     x.send(file);
   });
 }
-$("docs-add").onchange = async () => {
-  const list = [...$("docs-add").files], bad = [];
-  $("docs-add").disabled = true;
+async function addFiles(list) {
+  const bad = [];
+  $("lib-add-go").disabled = true;
   for (const [i, f] of list.entries()) {
-    try { await send(f, (p) => { $("docs-status").textContent = `Adding ${i + 1} of ${list.length}: ${f.name} ${p}%`; }); } catch (e) { bad.push(`${f.name}: ${e.message}`); }
+    try { await send(f, (p) => { $("lib-status").textContent = `Adding ${i + 1} of ${list.length}: ${f.name} ${p}%`; }); } catch (e) { bad.push(`${f.name}: ${e.message}`); }
   }
-  $("docs-add").value = ""; $("docs-add").disabled = false;
-  $("docs-status").textContent = `Added ${list.length - bad.length} of ${list.length}. ` + bad.join(" ");
-  if (list.some((f) => f.name.toLowerCase().endsWith(".zim"))) loadOptions(); else try { showDocs(await api("/api/library/documents")); } catch { /* next visit */ }
+  $("lib-add-go").disabled = false;
+  $("lib-status").textContent = `Added ${list.length - bad.length} of ${list.length}. ` + bad.join(" ");
+  loadLibrary();
+}
+$("lib-add-go").onclick = () => $("lib-add").click();
+$("lib-add").onchange = () => { const list = [...$("lib-add").files]; $("lib-add").value = ""; if (list.length) addFiles(list); };
+$("lib-q").oninput = drawLibrary;
+$("library-page").addEventListener("dragover", (ev) => { if (ev.dataTransfer?.types.includes("Files")) ev.preventDefault(); });
+$("library-page").addEventListener("drop", (ev) => { if (!ev.dataTransfer?.files.length) return; ev.preventDefault(); addFiles([...ev.dataTransfer.files]); });
+
+// ---------- the Activity panel on the right
+let statusOpen = window.innerWidth >= 1280, statusN = 0, statusTimer = null;
+try { const s = localStorage.getItem("status"); if (s) statusOpen = s === "1"; } catch { /* default */ }
+function showStatus(on) {
+  $("status").hidden = !on;
+  $("to-status").setAttribute("aria-expanded", on);
+  document.body.classList.toggle("statused", on);
+  if (on) pollStatus(); else clearTimeout(statusTimer);
+}
+function setStatus(on) {
+  statusOpen = on;
+  try { localStorage.setItem("status", on ? "1" : "0"); } catch { /* not remembered */ }
+  showStatus(on);
+}
+async function pollStatus() {
+  clearTimeout(statusTimer);
+  if ($("status").hidden) return;
+  if (!document.hidden) { try { drawStatus(await api("/api/status?since=" + statusN)); } catch { /* try again soon */ } }
+  if (!$("status").hidden) statusTimer = setTimeout(pollStatus, 2000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("status").hidden) pollStatus(); });
+function meterRow(name, value, text) {
+  const l = el("label", name + " ", "meter"), m = el("meter");
+  Object.assign(m, { min: 0, max: 100, low: 70, high: 90, optimum: 0, value: value ?? 0 });
+  l.append(el("b", text), m);
+  return l;
+}
+function drawStatus(s) {
+  $("cpu").value = s.cpu ?? 0; $("cpu-n").textContent = s.cpu == null ? "–" : s.cpu + " %";
+  if (s.ram) { $("ram").value = Math.round(100 * s.ram.used / s.ram.total); $("ram-n").textContent = `${gb(s.ram.used)} of ${gb(s.ram.total)}`; }
+  $("gpus").replaceChildren(...s.gpu.flatMap((g) => [
+    meterRow(g.name, g.busy, (g.busy == null ? "–" : g.busy + " %") + (g.temp != null ? `, ${g.temp} °C` : "")),
+    meterRow("Graphics memory", g.total ? Math.round(100 * g.used / g.total) : 0, `${gb(g.used)} of ${gb(g.total)}`),
+  ]));
+  if (!s.gpu.length) $("gpus").append(el("p", "No graphics card readings.", "hint"));
+  const box = $("st-models");
+  box.textContent = "";
+  if (!s.ollama.on) box.append(el("p", "Ollama is off. No model can answer.", "error"));
+  else if (!s.ollama.loaded.length) box.append(el("p", "No model is loaded now. One loads when you ask something.", "hint"));
+  for (const m of s.ollama.loaded) {
+    const busy = s.now?.running && s.now.model === m.name, p = el("p", undefined, "st-model");
+    const gpu = m.size ? Math.round(100 * m.vram / m.size) : 0;
+    p.append(el("span", busy ? "Working" : "Loaded", busy ? "dot on" : "dot"), el("strong", m.name),
+      el("small", `${gb(m.size)}, ${gpu === 100 ? "all" : gpu + " %"} on the graphics card`));
+    box.append(p);
+  }
+  const wait = s.jobs.filter((j) => j.status === "waiting").length;
+  if (wait) box.append(el("p", `${wait} waiting`, "hint"));
+  const n = s.now;
+  $("st-now").hidden = !n;
+  if (n) {
+    $("st-now-head").textContent = `${n.running ? "Writing now" : "Last"}: ${n.model}, for ${n.tool}, ${n.seconds} s`;
+    $("st-think").hidden = !n.thinking; $("st-think-text").textContent = n.thinking;
+    $("st-text").textContent = n.text || (n.running ? "…" : "");
+    $("st-text").scrollTop = $("st-text").scrollHeight;
+  }
+  const log = $("st-log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+  for (const e of s.log) {
+    statusN = Math.max(statusN, e.n);
+    const li = el("li", undefined, e.kind);
+    li.dataset.n = e.n;
+    li.append(el("time", new Date(e.t * 1000).toLocaleTimeString("en-GB")), " ", e.text);
+    const old = e.replaces && log.querySelector(`li[data-n="${e.replaces}"]`);
+    if (old) old.replaceWith(li); else log.append(li);
+  }
+  while (log.children.length > 200) log.firstChild.remove();
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+$("to-status").onclick = () => setStatus($("status").hidden);
+$("status-close").onclick = () => setStatus(false);
+
+// ---------- Shut Down: stops the chat, My Space and Ollama. The system does it; this program may not.
+$("shutdown").onclick = async () => {
+  if (!confirm("Shut down Local AI?\n\nThis stops the chat, My Space and the AI models until you start Local AI again. Answers being written now are stopped.")) return;
+  try { await api("/api/shutdown", {}); } catch (e) { alert(e.message); return; }
+  show("off");
+  const start = Date.now();
+  for (;;) {
+    await sleep(1500);
+    let up = true;
+    try { await fetch("/api/status", { cache: "no-store" }); } catch { up = false; }
+    if (!up) {
+      $("off-title").textContent = "Local AI is off";
+      $("off-text").textContent = "You can close this tab. To start it again: " + (navigator.userAgent.includes("Windows")
+        ? "open Local AI from the Start menu."
+        : "restart the computer, or run: sudo systemctl start ollama local-ai local-private local-ai-gpu");
+      return;
+    }
+    if (Date.now() - start > 40000) {
+      $("off-title").textContent = "It did not turn off";
+      $("off-text").textContent = "Local AI is still running. Run the installer once more, which sets up this button, then try again.";
+      return;
+    }
+  }
 };
 
 async function openArticle(a) {
@@ -512,6 +692,7 @@ async function openArticle(a) {
   } catch (e) { alert(e.message); }
 }
 $("reader-close").onclick = () => $("reader").close();
+$("reader").addEventListener("close", () => { $("reader-file").hidden = true; });
 
 for (const k of Object.keys(NAMES)) {
   if (k === "space" && !LOCAL) continue;
@@ -538,7 +719,7 @@ const act = (fn) => async (ev) => {
   if (ev) ev.preventDefault();
   try { await fn(); } catch (e) { note(e.message); window.scrollTo(0, 0); }
 };
-const size = (n) => (n >= 1e9 ? gb(n) : Math.max(1, Math.round(n / 1e6)) + " MB");
+const size = (n) => (n >= 1e9 ? gb(n) : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
 let have = new Map(), watching = null;
 
 async function watchLibrary(job) {
@@ -808,7 +989,6 @@ const loadOptions = act(async () => {
     });
     li.append(b); $("library").append(li);
   }
-  showDocs(o.documents);
   if (!o.library.length) $("library").append(el("li", "Nothing yet"));
   if (o.library_job && o.library_job !== watching) watchLibrary(o.library_job);
 });
@@ -872,6 +1052,7 @@ $("login-form").addEventListener("submit", async (ev) => {
   catch (e) { $("login-error").textContent = e.message; }
 });
 $("to-chat").onclick = () => show("chat");
+$("to-library").onclick = $("to-library2").onclick = () => show("library");
 // My Space is a separate program that only opens on the computer itself
 $("to-space").hidden = !LOCAL;
 $("to-space").onclick = () => { location.href = "http://localhost:8081/"; };

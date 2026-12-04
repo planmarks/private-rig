@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, chats, config, docs, jobs, library, llm, places, router, search, thumbs, tickers, weather, wiki
+from . import activity, auth, chats, config, docs, jobs, library, llm, places, router, search, status, thumbs, tickers, weather, wiki
 from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -325,7 +325,7 @@ def library_browse(q: str = "", group: str = "", searchable: bool = True, offset
 
 @app.get("/api/library/names")
 def library_names():
-    return [{"file": x["file"], "label": x["label"]} for x in library.installed()]
+    return [{k: x[k] for k in ("file", "label", "size", "docs", "tags")} for x in library.installed()]
 
 
 @app.get("/api/library/documents")
@@ -340,6 +340,61 @@ def document_remove(b: Name):
     except (FetchError, OSError) as e:
         raise HTTPException(409, str(e) if isinstance(e, FetchError) else "The file could not be removed.")
     return {"ok": True}
+
+
+class Rename(BaseModel):
+    name: str = Field(max_length=250)
+    new: str = Field(max_length=250)
+
+
+@app.post("/api/library/documents/rename")
+def document_rename(b: Rename):
+    try:
+        return {"name": docs.rename(b.name, b.new)}
+    except FetchError as e:
+        raise HTTPException(409, str(e))
+    except OSError:
+        raise HTTPException(500, "The file could not be renamed.")
+
+
+@app.get("/api/library/documents/text")
+def document_text(name: str):
+    d = docs.text_of(name[:250])
+    if not d:
+        raise HTTPException(404, "That document is not in the library, or it is still being read.")
+    return d
+
+
+SHOWN = {"pdf": "application/pdf", "txt": "text/plain; charset=utf-8", "md": "text/plain; charset=utf-8"}
+
+
+@app.get("/api/library/documents/file")
+def document_file(name: str):
+    """The file itself. PDFs and text open in the browser; other kinds are downloaded."""
+    p = docs._walk().get(name[:250])
+    if not p:
+        raise HTTPException(404, "That document is not in the library.")
+    kind = p.suffix[1:].lower()
+    return FileResponse(p, media_type=SHOWN.get(kind, "application/octet-stream"), filename=p.name,
+                        content_disposition_type="inline" if kind in SHOWN else "attachment")
+
+
+class Tags(BaseModel):
+    key: str = Field(max_length=300)
+    tags: list[str] = Field(max_length=docs.TAG_MOST)
+
+
+@app.get("/api/library/tags")
+def tag_list():
+    return docs.tag_names()
+
+
+@app.post("/api/library/tags")
+def tag_set(b: Tags):
+    kind, _, name = b.key.partition(":")
+    if not (kind == "doc" and name in docs._walk() or kind == "zim" and name in {x["file"] for x in library.installed()}):
+        raise HTTPException(404, "That file is not in the library.")
+    return {"tags": docs.set_tags(b.key, [t[:60] for t in b.tags])}
 
 
 @app.post(UPLOAD)
@@ -512,6 +567,32 @@ class Interests(BaseModel):
 @app.post("/api/options/interests")
 def interests(b: Interests):
     return config.save_interests(b.model_dump())
+
+
+@app.get("/api/status")
+def status_now(since: int = 0):
+    """For the panel on the right of the page. Read every few seconds while it is open."""
+    running = [j for j in list(jobs._jobs.values()) if j.status in ("waiting", "running")]
+    return {"cpu": status.cpu(), "ram": status.ram(), "gpu": status.gpu(), "ollama": status.ollama(), "now": activity.now(),
+            "jobs": [{"kind": jobs.NAMES.get(j.kind, j.kind), "status": j.status} for j in running], "log": activity.since(since)}
+
+
+@app.post("/api/shutdown")
+def shutdown():
+    """Stop Local AI, My Space and Ollama. This program may not stop services, so it leaves a note for the system."""
+    for j in list(jobs._jobs.values()):
+        j.cancel()
+    activity.add("job", "Shutting down")
+
+    def later():  # first let this answer reach the page
+        import time
+        time.sleep(1.5)
+        try:
+            config.atomic_write(config.STATE / "stop-request", "stop")
+        except OSError:
+            pass
+    threading.Thread(target=later, daemon=True).start()
+    return {"ok": True}
 
 
 @app.get("/{name}")

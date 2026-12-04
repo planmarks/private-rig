@@ -1,0 +1,10 @@
+[Unit]
+Description=Local AI: shut down (from the button on the page)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/rm -f /var/lib/local-ai/stop-request
+ExecStart=-/bin/systemctl stop local-ai.service local-private.service local-ai-gpu.service
+ExecStart=-/bin/systemctl stop ollama.service
+# on Windows: let the hidden window that keeps Linux running end too
+ExecStart=-/usr/bin/pkill -x -u localai sleep

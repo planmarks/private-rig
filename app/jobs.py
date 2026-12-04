@@ -5,7 +5,10 @@ import secrets
 import threading
 import time
 
+from . import activity
+
 log = logging.getLogger("localai")
+NAMES = {"ask": "Question", "title": "Chat title", "download": "Model download", "library": "Library download"}
 _jobs: dict = {}
 # downloads have their own line, so they do not block questions
 _lines = {"main": queue.Queue(maxsize=20), "download": queue.Queue(maxsize=20)}
@@ -24,8 +27,10 @@ class Job:
 
         if self.steps and head(self.steps[-1]) == head(text):
             self.steps[-1] = text
+            activity.replace(self.id, text)
         else:
             self.steps = (self.steps + [text])[-60:]
+            activity.add("step", text, self.id)
         self.check()
 
     def cancelled(self):
@@ -81,6 +86,8 @@ def _worker(line):
             j.status = "stopped"
             continue
         j.status = "running"
+        name, began = NAMES.get(j.kind, j.kind.capitalize()), time.time()
+        activity.add("job", f"{name} started", j.id)
         try:
             j.result = j.fn(j)
             j.status = "done"
@@ -91,6 +98,9 @@ def _worker(line):
         except Exception:
             log.exception("job %s failed", j.kind)
             j.error, j.status = "Something went wrong. See the log: journalctl -u local-ai", "failed"
+        took = f"{time.time() - began:.0f} s"
+        activity.add("error" if j.status == "failed" else "job",
+                     {"done": f"{name} finished in {took}", "stopped": f"{name} stopped after {took}"}.get(j.status, f"{name} failed: {j.error}"), j.id)
 
 
 for _line in _lines.values():

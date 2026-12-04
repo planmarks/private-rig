@@ -1,0 +1,10 @@
+[Unit]
+Description=Local AI: watch for the Shut Down button
+
+[Path]
+# Local AI may not stop services itself. It leaves this file, and the system does the rest.
+PathExists=/var/lib/local-ai/stop-request
+Unit=local-ai-stop.service
+
+[Install]
+WantedBy=multi-user.target

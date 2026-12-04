@@ -12,9 +12,12 @@
   <nav id="nav" hidden>
     <button id="to-side" type="button" aria-expanded="false" aria-controls="side">History</button>
     <button id="to-chat" type="button">Chat</button>
+    <button id="to-library" type="button">Library</button>
     <button id="to-space" type="button" hidden>My Space</button>
     <button id="to-options" type="button">Options</button>
+    <button id="to-status" type="button" aria-expanded="false" aria-controls="status">Activity</button>
     <button id="logout" type="button">Log out</button>
+    <button id="shutdown" type="button" class="danger">Shut down</button>
   </nav>
 </header>
 
@@ -35,6 +38,50 @@
     <p id="side-note" class="hint" role="status"></p>
     <ul id="chats"></ul>
   </aside>
+
+  <aside id="status" aria-label="Activity" hidden>
+    <div class="newshead"><h2>Activity</h2><button id="status-close" type="button">Hide</button></div>
+    <div class="meters">
+      <label class="meter">Processor <b id="cpu-n">–</b><meter id="cpu" min="0" max="100" low="70" high="90" optimum="0"></meter></label>
+      <label class="meter">Memory <b id="ram-n">–</b><meter id="ram" min="0" max="100" low="75" high="90" optimum="0"></meter></label>
+      <div id="gpus"></div>
+    </div>
+    <div id="st-models" class="st-box"></div>
+    <div id="st-now" class="st-box" hidden>
+      <p id="st-now-head" class="st-head"></p>
+      <details id="st-think" hidden><summary>Thinking</summary><p id="st-think-text" class="st-text"></p></details>
+      <p id="st-text" class="st-text"></p>
+    </div>
+    <h3>Log</h3>
+    <ol id="st-log" aria-live="off"></ol>
+  </aside>
+
+  <section id="off" hidden>
+    <h1 id="off-title">Shutting down…</h1>
+    <p id="off-text" class="hint">Stopping the chat, My Space and the AI models.</p>
+  </section>
+
+  <section id="library-page" hidden>
+    <h1>Library</h1>
+    <p class="hint">Your own files and offline libraries. The AI searches them in the Library tool, and in Auto. Tags such as
+      <em>recipe</em> or <em>manual</em> help it find the right files first.</p>
+    <p id="lib-note" role="status"></p>
+    <div class="panel">
+      <div class="row">
+        <input id="lib-q" type="search" placeholder="Find by name or tag" aria-label="Find files by name or tag">
+        <button id="lib-add-go" class="main" type="button">Add files</button>
+        <input id="lib-add" type="file" multiple accept=".pdf,.epub,.docx,.odt,.txt,.md,.zim" hidden>
+      </div>
+      <p id="lib-status" role="status"></p>
+      <div id="lib-tags" class="chips" role="group" aria-label="Show only files with this tag"></div>
+      <h2>Your documents</h2>
+      <ul id="lib-docs" class="files"></ul>
+      <h2>Offline libraries</h2>
+      <ul id="lib-zims" class="files"></ul>
+      <p class="hint">Download more offline libraries in Options. You can also copy .zim files into /srv/ai-library.</p>
+    </div>
+    <datalist id="tag-list"></datalist>
+  </section>
 
   <section id="chat" hidden>
     <div id="home">
@@ -177,11 +224,7 @@
     <ul id="library"></ul>
     <p class="hint">You can also copy your own .zim files into /srv/ai-library. They appear here by themselves.</p>
     <h3>Your documents</h3>
-    <ul id="docs"></ul>
-    <label for="docs-add">Add files: .pdf, .epub, .docx, .odt, .txt, .md or .zim</label>
-    <input id="docs-add" type="file" multiple accept=".pdf,.epub,.docx,.odt,.txt,.md,.zim">
-    <p id="docs-status" role="status"></p>
-    <p class="hint">The Chat program, which also goes online, can read these. Put private papers in My Space instead.</p>
+    <p class="hint">Add, view, rename, tag and delete your own files in the <button id="to-library2" type="button" class="link">Library</button> tab.</p>
     <h3>Suggested libraries</h3>
     <button id="catalog-load" type="button">Show libraries</button>
     <form id="catalog" hidden>
@@ -210,7 +253,7 @@
 </main>
 
 <dialog id="reader">
-  <button id="reader-close" type="button">Close</button>
+  <div class="pair"><button id="reader-close" type="button">Close</button><button id="reader-file" type="button" hidden>Open the file</button></div>
   <h1 id="reader-title"></h1>
   <div id="reader-text"></div>
 </dialog>

@@ -132,10 +132,11 @@ rm -f "$MARK"
 
 echo "5. Starting the services"
 sed "s/@HOST@/$HOST/" system/local-ai.service > /etc/systemd/system/local-ai.service
-cp system/local-private.service /etc/systemd/system/local-private.service
+cp system/local-private.service system/local-ai-gpu.service system/local-ai-stop.service system/local-ai-stop.path /etc/systemd/system/
+rm -f /var/lib/local-ai/stop-request
 systemctl daemon-reload
-systemctl enable -q local-ai local-private
-systemctl restart local-ai local-private
+systemctl enable -q local-ai local-private local-ai-gpu local-ai-stop.path
+systemctl restart local-ai local-private local-ai-gpu local-ai-stop.path
 if [ "$HOST" = 0.0.0.0 ] && command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   echo "Your firewall is on. To let home devices in, run this with your own network range:"
   echo "  sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp"

@@ -963,3 +963,73 @@ def test_weather_place_exact_name_first(monkeypatch):
         {"name": "Tartu", "country": "Estonia", "country_code": "EE", "latitude": 58, "longitude": 26},
         {"name": "Paris", "country": "United States", "country_code": "US", "latitude": 3, "longitude": 3}]})
     assert W._find({"name": "tartu", "lat": None})["country"] == "Estonia"
+
+
+def test_library_tab_rename_view_and_tags(client, library_docs):
+    docs = library_docs
+    up(client, "Pancakes.txt", b"Mix two eggs with flour and milk, then fry thin pancakes.")
+    up(client, "Notes.txt", b"Eggs, eggs and more eggs. Prices of eggs at the farm. Eggs in a recipe book.")
+    up(client, "Drill.docx", b"not really a docx")
+    docs.scan()
+    # rename keeps what was read, so the file is not read again
+    r = client.post("/api/library/documents/rename", json={"name": "Pancakes.txt", "new": "Pancake recipe.txt"})
+    assert r.status_code == 200 and r.json()["name"] == "Pancake recipe.txt"
+    listed = {d["name"]: d for d in client.get("/api/library/documents").json()}
+    assert listed["Pancake recipe.txt"]["state"] == "ready" and "Pancakes.txt" not in listed
+    assert docs.search(["flour"])[0][0] == "doc:Pancake recipe.txt"
+    for new in ("Pancake recipe.pdf", "Notes.txt", "../x.txt", "a/b.txt", ".x.txt", "x.zim"):
+        assert client.post("/api/library/documents/rename", json={"name": "Pancake recipe.txt", "new": new}).status_code == 409, new
+    # view the text, or open the file itself
+    assert "two eggs" in client.get("/api/library/documents/text", params={"name": "Pancake recipe.txt"}).json()["text"]
+    f = client.get("/api/library/documents/file", params={"name": "Pancake recipe.txt"})
+    assert f.status_code == 200 and f.headers["content-type"].startswith("text/plain") and f.headers["content-disposition"].startswith("inline")
+    assert client.get("/api/library/documents/file", params={"name": "Drill.docx"}).headers["content-disposition"].startswith("attachment")
+    assert client.get("/api/library/documents/file", params={"name": "../auth.json"}).status_code == 404
+    # tags are cleaned, listed and used
+    r = client.post("/api/library/tags", json={"key": "doc:Pancake recipe.txt", "tags": ["Recipe", "recipe", " Breakfast!", ""]})
+    assert r.json()["tags"] == ["recipe", "breakfast"]
+    assert client.post("/api/library/tags", json={"key": "doc:nothing.txt", "tags": ["x"]}).status_code == 404
+    assert client.post("/api/library/tags", json={"key": "zim:nothing.zim", "tags": ["x"]}).status_code == 404
+    assert client.get("/api/library/tags").json() == {"breakfast": 1, "recipe": 1}
+    assert {d["name"]: d["tags"] for d in client.get("/api/library/documents").json()}["Pancake recipe.txt"] == ["breakfast", "recipe"]
+    assert list(docs.tagged("Give me recipes with eggs")) == ["doc:Pancake recipe.txt"] and not docs.tagged("eggs")
+    # the tagged file comes first, though the other one says 'eggs' more often
+    r = wiki.answer(J(), "A recipe with eggs?")
+    assert r["articles"][0]["path"].startswith("doc:Pancake recipe.txt#")
+    only = wiki.answer(J(), "eggs at the farm", (), "tag:recipe")
+    assert {a["path"].split("#")[0] for a in only["articles"]} == {"doc:Pancake recipe.txt"}
+    assert not any(a["book"] == "documents" for a in wiki.answer(J(), "eggs at the farm", (), "tag:nothing").get("articles", []))
+    # renamed and removed files take their tags along
+    client.post("/api/library/documents/rename", json={"name": "Pancake recipe.txt", "new": "Pancakes.txt"})
+    assert docs.all_tags() == {"doc:Pancakes.txt": ["breakfast", "recipe"]}
+    client.post("/api/library/documents/remove", json={"name": "Pancakes.txt"})
+    assert docs.all_tags() == {}
+
+
+def test_activity_panel(client):
+    from app import activity, llm
+    client.post("/api/login", json={"password": "correct horse battery"})
+    n = client.get("/api/status").json()["log"][-1]["n"] if client.get("/api/status").json()["log"] else 0
+    llm.ask("chat", "Say hi.", "Hi")
+    s = client.get("/api/status", params={"since": n}).json()
+    assert set(s) == {"cpu", "ram", "gpu", "ollama", "now", "jobs", "log"} and s["ollama"]["on"]
+    assert any(e["kind"] == "model" and "wrote" in e["text"] for e in s["log"]) and s["now"]["running"] is False
+    activity.add("step", "Downloading 5%", "j1")
+    activity.replace("j1", "Downloading 50%")
+    last = activity.since(0)[-1]
+    assert last["text"] == "Downloading 50%" and last["replaces"]
+    assert TestClient(main.app).get("/api/status").status_code == 401
+
+
+def test_shutdown_leaves_a_note_for_the_system(client):
+    import time
+    client.post("/api/login", json={"password": "correct horse battery"})
+    assert TestClient(main.app).post("/api/shutdown", json={}).status_code == 401
+    f = config.STATE / "stop-request"
+    assert client.post("/api/shutdown", json={}).status_code == 200
+    for _ in range(40):
+        if f.exists():
+            break
+        time.sleep(0.1)
+    assert f.exists()
+    f.unlink()
