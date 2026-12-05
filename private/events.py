@@ -167,6 +167,11 @@ def occurrences(a, b):
             if _on(e, d, first):
                 out.append({**e, "on": d.isoformat(), "kind": "event", "day_of": [1, 1]})
             d += timedelta(days=1)
+    from . import todo
+    for name, it in todo.due_items():
+        if a.isoformat() <= it["due"] <= b.isoformat():
+            out.append({"id": it["id"], "title": it["text"], "on": it["due"], "start": "", "end": "", "place": "", "notes": it["note"],
+                        "repeat": "", "kind": "todo", "list": name, "day_of": [1, 1]})
     for c in people.contacts():
         if not c["birthday"]:
             continue
@@ -196,7 +201,7 @@ def when(e, on=None):
 
 def line(x):
     """One occurrence as text, for lists."""
-    t = when(x, x["on"]) + ": " + x["title"]
+    t = when(x, x["on"]) + ": " + ("To do: " if x.get("kind") == "todo" else "") + x["title"]
     if x.get("day_of", [1, 1])[1] > 1:
         t += f" (day {x['day_of'][0]} of {x['day_of'][1]})"
     return t + (f" ({x['place']})" if x.get("place") else "")

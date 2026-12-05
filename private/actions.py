@@ -1,4 +1,4 @@
-"""Changes made from Ask: add a contact or a calendar event, add a client, make or change an invoice, add a portfolio entry.
+"""Changes made from Ask: change a to-do list, add a contact or a calendar event, add a client, make or change an invoice, add a portfolio entry.
 
 The model only reads the owner's message and fills in fields. Code checks every field, and nothing is saved until
 the owner clicks the button on the card. The chat program cannot click inside My Space's frame, so it can never
@@ -15,11 +15,12 @@ from starlette.concurrency import run_in_threadpool
 from . import business as biz
 from . import contacts as people
 from . import events as cal
-from . import files
+from . import files, todo
 
 CLIENT = ("name", "contact", "address", "reg", "vat", "email", "phone")
 PERSON = ("first", "last", "relationship", "birthday", "address")
 PEOPLE = ("companies", "personal_emails", "business_emails", "phones", "social")
+TODO = ("add", "done", "remove")
 EVENT = ("title", "date", "end_date", "start", "end", "place", "notes", "repeat")
 PORT = ("title", "client", "date", "role", "skills", "link", "problem", "did", "result")
 NAMES = {"name": "name", "contact": "contact person", "address": "address", "reg": "registration number", "vat": "VAT number",
@@ -48,6 +49,9 @@ W = {
     "change": r"\b(change|modify|edit|fix|update|correct|amend|re-?export|redo|re-?issue|muuda\w*|paranda\w*|uuenda\w*)\b",
     "portfolio": r"\b(portfol\w*|portfoolio\w*)\b",
     "contact": r"\b(contacts?|kontakt\w*)\b",
+    "todo": r"\b(to-?dos?|to do|todo\w*|checklist|shopping list|grocery list|tasks?|ulesan\w*|ostunimekir\w*)\b",
+    "list": r"\b(lists?|nimekir\w*)\b",
+    "tick": r"\b(mark|tick|check off|cross off|done|finished|completed|bought|remove|delete|take off|take .{1,60}? off|kustuta\w*|tehtud|margi\w*)\b",
     "event": r"\b(events?|meetings?|appointments?|calendar|kalend\w*|sundmus\w*|kohtumi\w*)\b",
 }
 QUESTION = re.compile(r"^\W*(how|what|which|when|who|where|why|list|show|count|did|have|has|does|is|are|was|were|kas|mitu|mis|millal|kes|kus|naita)\b")
@@ -64,6 +68,8 @@ def kind_of(question):
     has = {k: bool(re.search(p, t)) for k, p in W.items()}
     if QUESTION.search(t) and not re.search(r"\b(can|could|would|will) you\b|\bplease\b", t):
         return None
+    if has["todo"] and (has["add"] or has["tick"] or has["change"]):
+        return "todo"
     if has["contact"] and (has["add"] or has["change"]):
         return "contact"
     if has["portfolio"] and (has["add"] or has["make"]):
@@ -76,6 +82,8 @@ def kind_of(question):
         return "event"
     if has["client"] and has["add"]:
         return "client"
+    if has["list"] and (has["add"] or has["tick"]):
+        return "todo"
     return None
 
 
@@ -83,7 +91,9 @@ def kind_of(question):
 
 def _schema(kind):
     s = {"type": "string"}
-    if kind == "event":
+    if kind == "todo":
+        props = {"list": s, "due": s, **{k: {"type": "array", "items": s} for k in TODO}}
+    elif kind == "event":
         props = {k: s for k in EVENT}
     elif kind == "contact":
         props = {**{k: s for k in PERSON}, **{k: {"type": "array", "items": s} for k in PEOPLE}}
@@ -99,6 +109,10 @@ def _schema(kind):
 
 
 GUIDE = {
+    "todo": "The owner wants to change one of their own to-do lists. 'list' is the list's name, such as Shopping. 'add' are new "
+            "items, each one short thing. 'done' are items on the list that are done (bought, finished, ticked off). 'remove' are "
+            "items to take off the list. Write items in 'done' and 'remove' as they are on the list. 'due' is the day the new "
+            "items are due, YYYY-MM-DD, only if the owner gives one.",
     "event": "The owner wants to put an event in their own calendar. 'title' is short, such as 'Dentist' or 'Meeting with Jaan'. "
              "'date' is the first day as YYYY-MM-DD: work out words such as tomorrow or next Friday from the days listed. "
              "'end_date' only if it lasts several days. 'start' and 'end' are times as HH:MM, 24-hour. 'repeat' is daily, weekly, "
@@ -129,10 +143,13 @@ RULES = """Return the whole draft as JSON with the owner's message added to it.
 async def _fill(model, d, question):
     from .ask import _chat
     ctx = [f"Today is {date.today():%A %Y-%m-%d}."]
-    if d["kind"] == "event":
+    if d["kind"] == "todo":
+        shown = [f"{x['name']}: " + (", ".join([it["text"] for it in x["items"] if not it["done"]][:40]) or "empty") for x in todo.lists()]
+        ctx.append("The owner's lists and their open items: " + ("; ".join(shown) or "none yet"))
+    if d["kind"] in ("event", "todo"):
         days = [date.today() + timedelta(days=n) for n in range(15)]
         ctx.append("The next days: " + ", ".join(f"{x:%A} {x.isoformat()}" for x in days))
-    if d["kind"] not in ("contact", "event"):  # the owner's own companies would only be mixed up with the person's
+    if d["kind"] not in ("contact", "event", "todo"):  # the owner's own companies would only be mixed up with the person's
         ctx.append("The owner's companies: " + (", ".join(c["name"] for c in d["firms"]) or "none"))
     co = _firm(d)
     if co and d["kind"] in ("invoice", "change"):
@@ -163,9 +180,9 @@ def _merge(d, got, question):
     for k, v in got.items():
         if k == "skip":
             continue
-        if k in PEOPLE:  # lists grow: what was said before stays
+        if k in PEOPLE or k in TODO:  # lists grow: what was said before stays
             new = people._list([x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)], 300)
-            data[k] = list(dict.fromkeys([*data.get(k, []), *new]))[:people.LISTS[k]]
+            data[k] = list(dict.fromkeys([*data.get(k, []), *new]))[:people.LISTS.get(k, 50)]
         elif k == "lines":
             old = {fold(x["text"]): x for x in data.get("lines", [])}
             rows = []
@@ -267,6 +284,8 @@ def _missing(d):
         return _person(d)
     if d["kind"] == "event":
         return _event(d)
+    if d["kind"] == "todo":
+        return _todo(d)
     ask = _company(d)
     if ask:
         return [ask]
@@ -347,6 +366,40 @@ def _person(d):
     return []
 
 
+def _todo(d):
+    """Questions about a change to a to-do list, or [] when it is ready."""
+    data, rows = d["data"], todo.lists()
+    names = ", ".join(x["name"] for x in rows)
+    if not data.get("list"):
+        if len(rows) == 1:
+            data["list"] = rows[0]["name"]
+        else:
+            return ["Which list? " + (f"Your lists: {names}." if rows else "Give it a name, such as Shopping.")]
+    x = todo.by_name(rows, data["list"])
+    if not x and (data.get("done") or data.get("remove")):
+        return [f"You have no list called {data['list']}." + (f" Your lists: {names}." if rows else "")]
+    if not (data.get("add") or data.get("done") or data.get("remove")):
+        return [f"What should I add to {data['list']}, or tick off?"]
+    open_ = [it for it in (x["items"] if x else []) if not it["done"]]
+    found = {}
+    for k in ("done", "remove"):
+        found[k] = []
+        for t in data.get(k, []):
+            it = _pick(t, open_ if k == "done" else (x["items"] if x else []), "text")
+            if not it:
+                data[k] = [v for v in data[k] if v != t]
+                return [f"I can't find '{t}' on {x['name']}. What is it called there?"]
+            found[k].append(it)
+    try:
+        due = cal.day(data["due"], "Due") if data.get("due") else ""
+    except files.Bad as e:
+        data["due"] = ""
+        return [str(e)]
+    d["todo"] = {"name": x["name"] if x else biz.line(data["list"], 80), "new": not x, "add": data.get("add", []), "due": due,
+                 "done": found["done"], "remove": found["remove"]}
+    return []
+
+
 def _event(d):
     """Questions about an event, or [] when it is ready."""
     data = d["data"]
@@ -373,6 +426,11 @@ def _card(d):
     """What the owner sees before saving."""
     data, kind = d["data"], d["kind"]
     co = _firm(d)
+    if kind == "todo":
+        t = d["todo"]
+        rows = [("Add", a + (f" (due {t['due']})" if t["due"] else "")) for a in t["add"]] + [("Done", it["text"]) for it in t["done"]] \
+            + [("Remove", it["text"]) for it in t["remove"]]
+        return {"title": ("New list: " if t["new"] else "Change ") + t["name"], "rows": rows, "ok": "Save"}
     if kind == "event":
         e = d["event"]
         also = ("That day you also have: " + "; ".join(d["clash"][:5]) + ".") if d["clash"] else ""
@@ -514,7 +572,12 @@ def save(draft_id):
     if not d or not d.get("ready"):
         raise files.Bad("This draft is gone, or it was saved already. Ask again.")
     data = d["data"]
-    if d["kind"] == "event":
+    if d["kind"] == "todo":
+        t = d["todo"]
+        x = todo.change(t["name"], t["add"], {it["id"] for it in t["done"]}, {it["id"] for it in t["remove"]}, t["due"])
+        left = sum(1 for it in x["items"] if not it["done"])
+        out = {"text": f"{x['name']} is saved. {left} thing{'s' if left != 1 else ''} left to do.", "path": "me/" + todo.NOTE}
+    elif d["kind"] == "event":
         e = cal.save({**d["event"], "id": ""})
         out = {"text": f"{e['title']} is in your calendar: {cal.when(e)}.", "path": "me/" + cal.NOTE}
     elif d["kind"] == "contact":

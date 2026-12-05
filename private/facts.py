@@ -12,6 +12,7 @@ from . import ask, business, files
 KINDS = {"clients": ("client", "customer", "klien"), "invoices": ("invoic", "arve"), "services": ("servic", "product", "teenus"),
          "companies": ("compan", "firm"), "education": ("educat", "school", "degree"), "experience": ("experienc", "job", "project"),
          "skills": ("skill",), "contacts": ("contact", "kontakt"), "birthdays": ("birthda", "sunnipaev"),
+         "todo": ("todo", "task", "checklist", "shop", "grocer", "ulesan", "ostunimekir"),
          "events": ("event", "calendar", "meet", "appointment", "schedul", "kalend", "sundmus", "kohtumi", "upcom", "agenda", "tomorrow",
                     "busy", "plan")}
 SMALL = set("""many much count number total all every each name full complete give see get got current now there we have exist database
@@ -21,13 +22,23 @@ VAGUE = ("tomorrow", "busy", "plan", "upcom")  # bring the list, but are a quest
 
 
 def _size(n, kind):
-    one = {"companies": "company", "education": "education entry", "experience": "job or project", "birthdays": "birthday saved"}.get(kind, kind[:-1])
-    many = {"education": "education entries", "experience": "jobs and projects", "birthdays": "birthdays saved"}.get(kind, kind)
+    one = {"todo": "open item", "companies": "company", "education": "education entry", "experience": "job or project", "birthdays": "birthday saved"}.get(kind, kind[:-1])
+    many = {"todo": "open items", "education": "education entries", "experience": "jobs and projects", "birthdays": "birthdays saved"}.get(kind, kind)
     return f"{n} {one if n == 1 else many}"
 
 
 def _rows(kind, scope):
     """[(owner, file, items, extra)]"""
+    if kind == "todo":
+        if scope not in ("personal", "both"):
+            return []
+        from . import todo
+        out = []
+        for x in todo.lists():
+            done = sum(1 for it in x["items"] if it["done"])
+            out.append((x["name"], "me/" + todo.NOTE, [it["text"] + (f" (due {it['due']})" if it["due"] else "") for it in x["items"] if not it["done"]],
+                        f" and {done} done" if done else ""))
+        return out
     if kind == "events":
         if scope not in ("personal", "both"):
             return []
@@ -90,6 +101,11 @@ def find(question, before, scope):
     words = ask.words(question)
     kinds = _kinds(words)
     text = ask.fold(question)
+    if re.search(r"\bto[- ]?do\b", text) and "todo" not in kinds:
+        kinds.append("todo")
+        words = [w for w in words if w not in ("to", "do")]
+    if "todo" in kinds:  # "my to-do lists" asks for nothing more
+        words = [w for w in words if w != "list"]
     if not kinds and before and not [w for w in words if w not in SMALL]:  # such as "List them all"
         text += " " + ask.fold(before)
         words = words + ask.words(before)

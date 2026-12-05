@@ -21,7 +21,7 @@ from .incognito_api import api as incognito_api
 auth.AGE = 12 * 3600
 HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "space.js": HERE / "web/space.js", "space.css": HERE / "web/space.css",
-         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "incognito.js": HERE / "web/incognito.js", "embed": HERE / "web/index.html",
+         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "incognito.js": HERE / "web/incognito.js", "embed": HERE / "web/index.html",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
 # files that arrive as they are; the rest must be JSON

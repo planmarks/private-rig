@@ -10,7 +10,7 @@ let dateNo = 0;
 
 function clearBusiness() {
   draft = null; draftDirty = setDirty = vaultDirty = false; firms = [];
-  $("settings").textContent = ""; $("invoices").textContent = ""; $("incognito").textContent = ""; $("contacts").textContent = ""; people = []; $("calendar").textContent = ""; cal.month = cal.picked = null; clearInterval(incTimer); $("form-body").textContent = "";
+  $("settings").textContent = ""; $("invoices").textContent = ""; $("incognito").textContent = ""; $("contacts").textContent = ""; people = []; $("calendar").textContent = ""; cal.month = cal.picked = null; $("todo").textContent = ""; td.lists = []; td.sel = null; clearInterval(incTimer); $("form-body").textContent = "";
 }
 async function loadFirms() {
   const r = await get("/api/companies");

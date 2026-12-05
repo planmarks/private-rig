@@ -106,3 +106,8 @@ button.cal-day { min-height:86px; display:flex; flex-direction:column; align-ite
 .cal-day .ev.bd { background:color-mix(in srgb, #e79ac0 25%, transparent); } .cal-day .ev.more { background:none; color:var(--soft); }
 .cal-day .dots { display:none; color:var(--main); letter-spacing:1px; }
 @media (max-width:600px) { .cal-head { gap:4px; } .cal-head h2 { min-width:0; flex:1; margin:0; font-size:1.1rem; } .cal-grid { gap:3px; } button.cal-day { min-height:48px; align-items:center; padding:4px 2px; } .cal-day .ev { display:none; } .cal-day .dots { display:block; } }
+.cal-day .ev.td { background:none; border:1px dashed color-mix(in srgb, var(--main) 55%, transparent); }
+.td-add { display:flex; gap:8px; margin:12px 0 6px; } .td-add input:first-child { flex:1; min-width:0; } .td-add input[type=date] { width:auto; }
+.td-item label.open { cursor:pointer; } .td-item input[type=checkbox] { width:22px; height:22px; flex:0 0 22px; accent-color:var(--main); }
+.td-item.done .open > span { text-decoration:line-through; color:var(--soft); } .td-item small.late { color:var(--red, #e5484d); }
+@media (max-width:600px) { .td-add { flex-wrap:wrap; } .td-add input:first-child { flex-basis:100%; } }

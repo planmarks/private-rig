@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
 from . import contacts as people
-from . import cv, events, files, store
+from . import cv, events, files, store, todo
 
 api = APIRouter(prefix="/api")
 S = Field("", max_length=1000)
@@ -427,6 +427,65 @@ def events_add(b: Events):
     n = events.add_many([e.model_dump(exclude={"id"}) for e in b.events])
     store.wake()
     return {"added": n}
+
+
+class TodoList(BaseModel):
+    id: str = Field("", max_length=40)
+    name: str = S
+
+
+class TodoItem(BaseModel):
+    list: str = Field(max_length=40)
+    id: str = Field("", max_length=40)
+    text: str = S
+    done: bool = False
+    due: str = S
+    note: str = Field("", max_length=1000)
+
+
+class TodoRef(BaseModel):
+    list: str = Field(max_length=40)
+    id: str = Field("", max_length=40)
+
+
+@api.get("/todo")
+def todo_lists():
+    return todo.lists()
+
+
+@api.post("/todo/list")
+def todo_list_save(b: TodoList):
+    x = todo.save_list(b.model_dump())
+    store.wake()
+    return x
+
+
+@api.post("/todo/list/remove")
+def todo_list_remove(b: Id):
+    todo.remove_list(b.id)
+    store.wake()
+    return {"ok": True}
+
+
+@api.post("/todo/item")
+def todo_item_save(b: TodoItem):
+    it = todo.save_item(b.list, b.model_dump(exclude_unset=True, exclude={"list"}))
+    store.wake()
+    return it
+
+
+@api.post("/todo/item/remove")
+def todo_item_remove(b: TodoRef):
+    todo.remove_item(b.list, b.id)
+    store.wake()
+    return {"ok": True}
+
+
+@api.post("/todo/clear")
+def todo_clear(b: TodoRef):
+    todo.clear_done(b.list)
+    store.wake()
+    return {"ok": True}
 
 
 # the buttons on a card that Ask made (see actions.py). Only a click inside My Space reaches these: the chat page has no key.
