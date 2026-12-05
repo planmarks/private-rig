@@ -97,6 +97,34 @@ Choose **My Space** below the message box, or let Auto choose it. The answer app
 The chat program cannot read inside it. It works only on the computer itself. Type the My Space password only on the
 page at port 8081. When My Space asks you for missing details, your next message in Auto goes to My Space too.
 
+## Geonews (news on a world map)
+
+Open **Geonews** in the top menu and press **Update**. It reads the same news feeds and keeps only events that match your
+topics and places in Options. Reports of the same event from different outlets are put together. The first time takes a
+while, because the AI reads every event twice: first for the facts and the place, then to compare the outlets. Events
+appear on the map as they are done. Next time, events it has already read are kept, so updates are quicker.
+
+| On the map | Means |
+|---|---|
+| Filled dot | The exact place is known, such as a port or a building |
+| Ring and outline | Only the city is known; its outline is coloured |
+| Coloured country | Only the country is known |
+
+Stronger colour means more reports. Scroll or use + and − to zoom, drag to move, and **World** to see everything.
+Click an event, on the map or in the list, to see:
+
+- what happened, from all the reports, and where
+- who is affected the most, who gains and who loses
+- how the event is portrayed, the general media consensus and the leaning behind it
+- each report, with the publication's leaning and how the article is written (your own notes about outlets from Options are shown too)
+- **Check markets**: big moves in stock indexes, oil, gold, Bitcoin, the main currencies, the country's own currency and
+  your own symbols, from 4 hours before the first report to 4 hours after. A move near an event does not prove the event caused it.
+- possible hashtags. These are the AI's guess, not measured, with links that search Bluesky.
+
+Opinions about outlets and writing are the AI's, so read them with care. In Chat, choose **Geonews** (or Auto) and ask,
+for example, "What is happening in Ukraine?". It answers from the map, and makes the map first if there is none yet.
+You can pick the AI model for Geonews in Options. The map is saved in `/var/lib/local-ai/geonews`.
+
 ## Saved chats
 
 A chat is saved when you send a second message. Open **History** on the chat page to continue or delete it.
@@ -126,6 +154,9 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 
 - Web search and research: search words go to the search services you turn on in Options. Pages are downloaded from their sites.
 - News: feeds and chosen articles are downloaded from their sites. Topic and place names go to your search services only where you turn that on.
+- Geonews: place names from the news (never your own places or files) go to OpenStreetMap's place search, at most one a
+  second, and are remembered so each is asked once. **Check markets** asks Yahoo Finance for prices around the event.
+  Map borders are part of the program (Natural Earth, public domain).
 - Markets: the symbols you add or search for go to Yahoo Finance. It is free but unofficial, so it may stop working.
   Metals (gold, silver, platinum, palladium, copper) can be added with one click under Edit, or found by name, also in
   Estonian (kuld, hõbe). They show the nearest futures price in US dollars per troy ounce (copper: per pound).

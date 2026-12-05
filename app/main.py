@@ -14,12 +14,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import activity, auth, chats, config, docs, jobs, library, llm, places, router, search, speech, status, thumbs, tickers, weather, wiki
+from . import activity, auth, chats, config, docs, geonews, jobs, library, llm, places, router, search, speech, status, thumbs, tickers, weather, wiki
 from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
-FILES = {"": "index.html", "app.js": "app.js", "style.css": "style.css", "mic.js": "mic.js", "speech.js": "speech.js"}
-OPEN = {"/", "/app.js", "/speech.js", "/style.css", "/api/login"}
+FILES = {"": "index.html", "app.js": "app.js", "style.css": "style.css", "mic.js": "mic.js", "speech.js": "speech.js",
+         "geonews.js": "geonews.js", "world.json": "world.json"}
+OPEN = {"/", "/app.js", "/speech.js", "/geonews.js", "/style.css", "/api/login"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,150}(:[A-Za-z0-9._-]{1,80})?")
 UPLOAD = "/api/library/upload"
 SOUND = re.compile(r"/api/speech/(once|live/[0-9a-f]{32}/audio)")  # plain sound from the microphone
@@ -57,7 +58,8 @@ async def guard(req: Request, call_next):
                                             "frame-src http://localhost:8081 http://127.0.0.1:8081")
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
-    r.headers["Cache-Control"] = "no-store"
+    # the map borders do not change, so the browser may keep them for a day
+    r.headers["Cache-Control"] = "private, max-age=86400" if req.url.path == "/world.json" else "no-store"
     return r
 
 
@@ -92,7 +94,7 @@ class Msg(BaseModel):
 
 class Ask(BaseModel):
     text: str = Field(min_length=0, max_length=6000)
-    mode: str = Field("auto", pattern="^(auto|chat|news|weather|wikipedia|web|research)$")
+    mode: str = Field("auto", pattern="^(auto|chat|news|geonews|weather|wikipedia|web|research)$")
     level: str = Field("quick", pattern="^(quick|deep)$")
     history: list[Msg] = Field([], max_length=40)
     where: str = Field("", max_length=250)  # which part of the library to search
@@ -577,6 +579,35 @@ def status_now(since: int = 0):
     running = [j for j in list(jobs._jobs.values()) if j.status in ("waiting", "running")]
     return {"cpu": status.cpu(), "ram": status.ram(), "gpu": status.gpu(), "ollama": status.ollama(), "now": activity.now(),
             "jobs": [{"kind": jobs.NAMES.get(j.kind, j.kind), "status": j.status} for j in running], "log": activity.since(since)}
+
+
+# ---------- Geonews: news events on a world map
+
+@app.get("/api/geonews")
+def geonews_view():
+    j = jobs._jobs.get(geonews.current["job"] or "")
+    running = j if j and j.status in ("waiting", "running") else None
+    return {**geonews.view(), "job": running.id if running else None}
+
+
+@app.post("/api/geonews/update")
+def geonews_update():
+    j = jobs._jobs.get(geonews.current["job"] or "")
+    if j and j.status in ("waiting", "running"):
+        return {"job": j.id}
+    r = _start("geonews", geonews.build)
+    geonews.current["job"] = r["job"]
+    return r
+
+
+@app.get("/api/geonews/markets/{i}")
+def geonews_markets(i: str):
+    if not re.fullmatch(r"[0-9a-f]{12}", i):
+        raise HTTPException(404)
+    try:
+        return geonews.markets(i)
+    except KeyError:
+        raise HTTPException(404, "This event is no longer on the map.")
 
 
 # ---------- speech to text

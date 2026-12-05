@@ -8,9 +8,9 @@ const el = (tag, text, cls) => {
 };
 const HINTS = {
   auto: "Ask anything", chat: "Chat with the model (offline)", news: "Special topic, or leave empty",
-  weather: "Place and days, such as Tartu tomorrow, or leave empty", wikipedia: "Ask offline Wikipedia and your documents", web: "Search the web", research: "What should I research?", space: "Ask about your own files",
+  geonews: "Ask about world events, such as what is happening in Gaza", weather: "Place and days, such as Tartu tomorrow, or leave empty", wikipedia: "Ask offline Wikipedia and your documents", web: "Search the web", research: "What should I research?", space: "Ask about your own files",
 };
-const NAMES = { auto: "Auto", chat: "Chat", news: "News", weather: "Weather", wikipedia: "Library", web: "Web search", research: "Research", space: "My Space" };
+const NAMES = { auto: "Auto", chat: "Chat", news: "News", geonews: "Geonews", weather: "Weather", wikipedia: "Library", web: "Web search", research: "Research", space: "My Space" };
 const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
 let mode = "auto";
 let history = [];
@@ -27,17 +27,20 @@ async function api(path, body) {
 }
 
 function show(name) {
-  for (const s of ["login", "chat", "options", "library", "off"]) $(s === "library" ? "library-page" : s).hidden = s !== name;
+  const pages = { library: "library-page", geo: "geo-page" };
+  for (const s of ["login", "chat", "options", "library", "geo", "off"]) $(pages[s] || s).hidden = s !== name;
+  document.body.classList.toggle("wide", name === "geo");
   $("nav").hidden = name === "login" || name === "off";
   $("to-side").hidden = name !== "chat";
   showSide(name === "chat" && sideOpen);
   if (name === "login" || name === "off") { $("trans").hidden = true; $("to-trans").setAttribute("aria-expanded", false); }
   showStatus(name !== "login" && name !== "off" && statusOpen && $("trans").hidden);
-  for (const n of ["chat", "library", "options"]) {
+  for (const n of ["chat", "library", "geo", "options"]) {
     if (n === name) $("to-" + n).setAttribute("aria-current", "page"); else $("to-" + n).removeAttribute("aria-current");
   }
   if (name === "login") closeNews();
   if (name === "library") loadLibrary();
+  if (name === "geo") geoOpen();
   if (name === "options") loadOptions();
   if (name === "chat") { loadNow(); loadPrices(); loadChats(); }
 }
@@ -370,6 +373,10 @@ function showAnswer(box, r) {
       box.append(ol);
     }
     if (r.saved) box.append(el("div", "Saved: " + r.saved, "steps"));
+    if (r.tool === "geonews") {
+      const b = el("button", "Open the Geonews map");
+      b.type = "button"; b.onclick = () => geoShow(r.events?.[0]); box.append(b);
+    }
 }
 
 // Saved chats. The first question and answer stay only on the page; from the second question on, the chat is saved.
@@ -1102,6 +1109,7 @@ $("login-form").addEventListener("submit", async (ev) => {
   catch (e) { $("login-error").textContent = e.message; }
 });
 $("to-chat").onclick = () => show("chat");
+$("to-geo").onclick = () => show("geo");
 $("to-library").onclick = $("to-library2").onclick = () => show("library");
 // My Space is a separate program that only opens on the computer itself
 $("to-space").hidden = !LOCAL;

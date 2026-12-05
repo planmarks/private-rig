@@ -8,7 +8,7 @@ import time
 from . import activity
 
 log = logging.getLogger("localai")
-NAMES = {"ask": "Question", "title": "Chat title", "download": "Model download", "library": "Library download"}
+NAMES = {"ask": "Question", "title": "Chat title", "download": "Model download", "library": "Library download", "geonews": "Geonews map"}
 _jobs: dict = {}
 # downloads have their own line, so they do not block questions
 _lines = {"main": queue.Queue(maxsize=20), "download": queue.Queue(maxsize=20)}

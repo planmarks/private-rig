@@ -236,7 +236,8 @@ def _story(job, g, topic, cfg):
     return out + ["Read: " + ", ".join(link(x["source"], x["url"]) for x in g["items"][:4]), ""]
 
 
-def digest(job, extra=""):
+def interests(extra=""):
+    """The topics from Options, with places as topics. Also used by Geonews."""
     cfg = config.load_interests()
     here = [place_topic(p) for p in cfg["places"] if p["news"]]
     topics = cfg["topics"]
@@ -250,6 +251,11 @@ def digest(job, extra=""):
         topics = named or [config.clean_topic({"name": extra, "keywords": [extra], "search": True})]
     if not topics:
         raise FetchError("Add at least one news topic or place in Options first.")
+    return cfg, topics, only
+
+
+def digest(job, extra=""):
+    cfg, topics, only = interests(extra)
     job.step("Reading news feeds")
     items, bad = collect(cfg["feeds"], topics, job, only)
     if not items:

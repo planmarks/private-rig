@@ -13,6 +13,7 @@
     <button id="to-side" type="button" aria-expanded="false" aria-controls="side">History</button>
     <button id="to-chat" type="button">Chat</button>
     <button id="to-library" type="button">Library</button>
+    <button id="to-geo" type="button">Geonews</button>
     <button id="to-space" type="button" hidden>My Space</button>
     <button id="to-options" type="button">Options</button>
     <button id="to-trans" type="button" aria-expanded="false" aria-controls="trans">Transcribe</button>
@@ -98,6 +99,31 @@
       <p class="hint">Download more offline libraries in Options. You can also copy .zim files into /srv/ai-library.</p>
     </div>
     <datalist id="tag-list"></datalist>
+  </section>
+
+  <section id="geo-page" hidden>
+    <div class="geo-top">
+      <div><h1>Geonews</h1><p id="geo-when" class="hint" role="status"></p></div>
+      <div class="pair"><button id="geo-update" class="main" type="button">Update</button><button id="geo-stop" type="button" hidden>Stop</button></div>
+    </div>
+    <p id="geo-steps" class="steps" role="status"></p>
+    <div id="geo-topics" class="chips" role="group" aria-label="Show one topic"></div>
+    <div id="geo-wrap">
+      <div id="geo-map">
+        <svg id="geo-svg" role="img" aria-label="World map with news events"></svg>
+        <div class="geo-zoom"><button id="geo-in" type="button" aria-label="Zoom in">+</button><button id="geo-out" type="button" aria-label="Zoom out">&minus;</button><button id="geo-home" type="button">World</button></div>
+        <div class="geo-legend" aria-hidden="true">
+          <span><i class="lg-pin"></i>Exact place</span><span><i class="lg-city"></i>City</span><span><i class="lg-land"></i>Country only</span><span>Stronger colour: more reports</span>
+        </div>
+        <div id="geo-tip" hidden></div>
+      </div>
+      <aside id="geo-side" aria-label="Events">
+        <div class="newshead"><h2 id="geo-count">Events</h2><button id="geo-all" type="button" class="small" hidden>Show all</button></div>
+        <ol id="geo-events"></ol>
+      </aside>
+    </div>
+    <p class="hint">Events come from your news feeds and match your topics and places in Options. Opinions about outlets and
+      writing are the AI's, so read them with care. Places come from OpenStreetMap. Map borders: Natural Earth.</p>
   </section>
 
   <section id="chat" hidden>
@@ -277,11 +303,16 @@
   <h1 id="reader-title"></h1>
   <div id="reader-text"></div>
 </dialog>
+<dialog id="geo-event" aria-labelledby="geo-ev-title">
+  <div class="pair geo-ev-head"><h1 id="geo-ev-title"></h1><button id="geo-ev-close" type="button">Close</button></div>
+  <div id="geo-ev-body"></div>
+</dialog>
 <dialog id="tr-save" aria-labelledby="tr-save-title">
   <div class="pair"><h1 id="tr-save-title">Transcript</h1><button id="tr-save-close" type="button">Close</button></div>
   <div id="tr-save-body"></div>
 </dialog>
 <script src="/app.js"></script>
 <script src="/speech.js"></script>
+<script src="/geonews.js"></script>
 </body>
 </html>

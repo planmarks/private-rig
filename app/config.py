@@ -18,6 +18,7 @@ TOOLS = {
     "routing": "Sorting requests",
     "chat": "Plain chat",
     "news": "News digest",
+    "geonews": "Geonews map",
     "web": "Web search",
     "research": "Research",
     "wikipedia": "Offline library",

@@ -2,11 +2,13 @@
 import re
 import unicodedata
 
-from . import docs, library, llm, news, research, weather, web, wiki
+from . import docs, geonews, library, llm, news, research, weather, web, wiki
 
-KINDS = ["chat", "news", "weather", "wikipedia", "web", "research", "space"]
+KINDS = ["chat", "news", "geonews", "weather", "wikipedia", "web", "research", "space"]
 GUIDE = """Choose the tool for the user's message.
 - news: asks for news, headlines or a digest. Put a special topic in "detail", or leave it empty.
+- geonews: asks what is happening in a country, city or region of the world, about world events, conflicts or
+  disasters, or how the media report an event. Also asks about the news map.
 - weather: asks about weather or a forecast. Put only the place name in "detail", or leave it empty. Never put days there.
 - wikipedia: facts and how-to that do not change often: history, science, people, places, definitions, survival,
   farming, building, repair, engineering. Also the offline library, and books or documents in it.
@@ -71,6 +73,8 @@ def _do(job, text, mode, level, history, detail, auto, where):
         return {"text": weather.answer(text, detail if auto else "")}
     if mode == "news":
         return news.digest(job, detail if auto else text)
+    if mode == "geonews":
+        return geonews.answer(job, text)
     if mode == "wikipedia":
         return wiki.answer(job, text, history, where)
     if mode == "web":
@@ -81,7 +85,7 @@ def _do(job, text, mode, level, history, detail, auto, where):
     libs = ", ".join(x["label"] for x in library.installed())[:700] or "none yet"
     msgs = [{"role": "system", "content": "You are a helpful assistant running on the user's own computer. Use plain, "
              "short English. If you are not sure, say so. In this chat you cannot go online or open files. The user can "
-             "pick other tools on the page: News, Weather, Library (offline Wikipedia, books and documents), Web search, Research. "
+             "pick other tools on the page: News, Geonews (news on a world map), Weather, Library (offline Wikipedia, books and documents), Web search, Research. "
              "Never claim you used them. Offline libraries on this computer: " + libs + "."}]
     size, keep = 0, []
     for m in reversed(history):
