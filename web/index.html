@@ -4,24 +4,42 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Local AI</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header>
-  <strong>Local AI</strong>
+  <span class="brand"><i class="logo" aria-hidden="true"></i><strong>Local AI</strong></span>
   <nav id="nav" hidden>
-    <button id="to-side" type="button" aria-expanded="false" aria-controls="side">History</button>
     <button id="to-chat" type="button">Chat</button>
-    <button id="to-library" type="button">Library</button>
-    <button id="to-geo" type="button">Geonews</button>
+    <div class="drop">
+      <button id="tools-go" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tools-menu">Tools <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg></button>
+      <div id="tools-menu" class="menu" role="menu" aria-label="Tools" hidden>
+        <button id="to-library" type="button" role="menuitem">Library</button>
+        <button id="to-geo" type="button" role="menuitem">Geonews</button>
+        <button id="to-trans" type="button" role="menuitem" aria-controls="trans">Transcribe</button>
+      </div>
+    </div>
     <button id="to-space" type="button" hidden>My Space</button>
-    <button id="to-options" type="button">Options</button>
-    <button id="to-trans" type="button" aria-expanded="false" aria-controls="trans">Transcribe</button>
-    <button id="to-status" type="button" aria-expanded="false" aria-controls="status">Activity</button>
-    <button id="logout" type="button">Log out</button>
-    <button id="shutdown" type="button" class="danger">Shut down</button>
+    <div class="drop">
+      <button id="cog" type="button" class="cog" aria-haspopup="menu" aria-expanded="false" aria-controls="cog-menu" aria-label="Options menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.3a3.3 3.3 0 1 1 0-6.6 3.3 3.3 0 0 1 0 6.6z"/></svg>
+      </button>
+      <div id="cog-menu" class="menu end" role="menu" aria-label="Options menu" hidden>
+        <button id="to-options" type="button" role="menuitem">Options</button>
+        <hr>
+        <button id="logout" type="button" role="menuitem">Log out</button>
+        <button id="shutdown" type="button" role="menuitem" class="danger">Shut down</button>
+      </div>
+    </div>
   </nav>
 </header>
+<button id="to-side" class="edge left" type="button" aria-expanded="false" aria-controls="side" aria-label="Chat history" title="Chat history" hidden>
+  <svg viewBox="0 0 12 24" aria-hidden="true"><path d="M3 6l6 6-6 6"/></svg>
+</button>
+<button id="to-status" class="edge right" type="button" aria-expanded="false" aria-controls="status" aria-label="Activity" title="Activity" hidden>
+  <svg viewBox="0 0 12 24" aria-hidden="true"><path d="M9 6l-6 6 6 6"/></svg>
+</button>
 
 <main>
   <section id="login" hidden>
@@ -169,7 +187,13 @@
     </div>
     <div id="messages" aria-live="polite"></div>
     <form id="ask">
-      <div id="modes" role="group" aria-label="Tool"></div>
+      <div id="modes" role="group" aria-label="Tool">
+        <button id="mode-auto" type="button" aria-pressed="true">Auto</button>
+        <div class="drop">
+          <button id="mode-tools" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu" aria-pressed="false"><span>Tools</span> <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg></button>
+          <div id="mode-menu" class="menu above" role="menu" aria-label="Tools" hidden></div>
+        </div>
+      </div>
       <label id="level-row" hidden>Depth
         <select id="level">
           <option value="quick">Quick: up to 6 pages, 15 minutes</option>

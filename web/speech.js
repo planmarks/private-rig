@@ -102,6 +102,7 @@ function spPanel(on) {
   $("to-trans").setAttribute("aria-expanded", on);
   if (on && !$("status").hidden) showStatus(false);  // Activity comes back when it is opened again
   document.body.classList.toggle("statused", on || !$("status").hidden);
+  edgeRight();
   if (on) { spLoadInfo(); if (!spLive) api("/api/speech/prepare", {}).catch(() => {}); }  // the models load while you get ready
 }
 

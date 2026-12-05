@@ -99,7 +99,7 @@ page at port 8081. When My Space asks you for missing details, your next message
 
 ## Geonews (news on a world map)
 
-Open **Geonews** in the top menu and press **Update**. It reads the same news feeds and keeps only events that match your
+Open **Tools → Geonews** in the top menu and press **Update**. It reads the same news feeds and keeps only events that match your
 topics and places in Options. Reports of the same event from different outlets are put together. The first time takes a
 while, because the AI reads every event twice: first for the facts and the place, then to compare the outlets. Events
 appear on the map as they are done. Next time, events it has already read are kept, so updates are quicker.
@@ -127,7 +127,7 @@ You can pick the AI model for Geonews in Options. The map is saved in `/var/lib/
 
 ## Saved chats
 
-A chat is saved when you send a second message. Open **History** on the chat page to continue or delete it.
+A chat is saved when you send a second message. Click the arrow on the left edge of the chat page to open **History**, to continue or delete it.
 Chats are in `/var/lib/local-ai/chats`. Answers from My Space are kept by My Space in `/var/lib/local-private/answers`, and
 the chat program cannot read them. After you delete a chat, My Space deletes its answers the next time you use it in Chat.
 
@@ -170,9 +170,10 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 
 ## Add your own library files
 
-Open the **Library** tab. Click **Add files** (or drop files on the page) to add `.pdf`, `.epub`, `.docx`, `.odt`, `.txt`, `.md`
+Open **Tools → Library** in the top menu. Click **Add files** (or drop files on the page) to add `.pdf`, `.epub`, `.docx`, `.odt`, `.txt`, `.md`
 or `.zim` files. Or copy them yourself: documents to `/srv/ai-library/documents`, `.zim` files to `/srv/ai-library`.
-They are found within a minute. In the Library tab you can also view, rename and delete your documents.
+They are found within a minute. In the Library tab you can also view, rename and delete your documents. E-books show their cover, and PDF, Word and
+LibreOffice files show their own preview picture if they have one.
 
 - **Tags**: give files tags such as *recipe*, *manual* or *guide*. When a question names a tag ("a recipe with eggs"),
   files with that tag are searched first and come first. **Search in** can also be set to one tag.
@@ -189,7 +190,7 @@ Speech is turned into text on this computer, with Whisper models (faster-whisper
 model you choose is downloaded once from Hugging Face, into `/var/lib/local-ai/speech`.
 
 - **Rec** (next to Send): press, say your message, press **Stop**. The text appears in the message box; check it and send.
-- **Transcribe** (in the top menu): opens the Transcribe panel on the right, in place of Activity. Press **Transcribe**
+- **Transcribe** (under **Tools** in the top menu): opens the Transcribe panel on the right, in place of Activity. Press **Transcribe**
   and talk. Your words appear in the live transcript as you speak; the grey part at the end may still change. Press
   **Stop** when done. A window opens on the chat page where you correct the text, name it and pick a My Space folder.
   A small My Space frame in that window does the saving: the chat page gets only the folder names, and the chat program
@@ -224,11 +225,11 @@ other home devices. The first use of a model waits for its download.
 
 ## Activity panel and Shut down
 
-**Activity** (top right) shows the processor, memory and graphics card use, which models are loaded, what the model is
+**Activity** (the arrow on the right edge of the screen) shows the processor, memory and graphics card use, which models are loaded, what the model is
 writing now, and a log of each step. Graphics card numbers come from a small helper, `local-ai-gpu`, because Local AI
 itself may not see the card. What My Space asks is not shown, only that its model is loaded.
 
-**Shut down** stops the chat, My Space and Ollama. To start again: on Windows, open Local AI from the Start menu. On
+**Shut down** (under the cog button, top right, with Options and Log out) stops the chat, My Space and Ollama. To start again: on Windows, open Local AI from the Start menu. On
 Ubuntu, restart the computer, or run `sudo systemctl start ollama local-ai local-private local-ai-check local-ai-gpu`.
 
 ## Password vault and Incognito

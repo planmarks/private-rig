@@ -212,6 +212,69 @@ def table(path):
     return out
 
 
+PICTURE = 4_000_000  # largest cover picture kept
+
+
+def _image(b):
+    return b if b and len(b) <= PICTURE and (b[:3] == b"\xff\xd8\xff" or b[:8] == b"\x89PNG\r\n\x1a\n") else b""
+
+
+def _zip_pic(z, names):
+    for n in names:
+        try:
+            if z.getinfo(n).file_size <= PICTURE and (b := _image(z.read(n))):
+                return b
+        except KeyError:
+            continue
+    return b""
+
+
+def _epub_cover(z):
+    """The cover named in the book's own list, or a picture called cover."""
+    from lxml import etree
+    from posixpath import dirname, join, normpath
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+    try:
+        box = etree.fromstring(z.read("META-INF/container.xml")[:PART], parser)
+        opf = next(e.get("full-path") for e in box.iter() if isinstance(e.tag, str) and etree.QName(e).localname == "rootfile")
+        root = etree.fromstring(z.read(opf)[:PART], parser)
+    except (KeyError, StopIteration, etree.LxmlError, TypeError):
+        opf, root = "", None
+    found = []
+    if root is not None:
+        items = [e for e in root.iter() if isinstance(e.tag, str) and etree.QName(e).localname == "item"]
+        meta = [e.get("content") for e in root.iter() if isinstance(e.tag, str) and etree.QName(e).localname == "meta" and e.get("name") == "cover"]
+        for e in items:
+            if "cover-image" in (e.get("properties") or "").split() or e.get("id") in meta:
+                found.append(normpath(join(dirname(opf), e.get("href") or "")))
+    found += [n for n in z.namelist() if "cover" in n.lower() and n.lower().endswith((".jpg", ".jpeg", ".png"))]
+    return _zip_pic(z, found)
+
+
+def cover(path, kind):
+    """A picture of the document, if it has one: an e-book cover, an office file's own preview, or the first picture of a PDF."""
+    if kind in ("epub", "docx", "odt"):
+        with zipfile.ZipFile(path) as z:
+            if kind == "epub":
+                return _epub_cover(z)
+            return _zip_pic(z, ["Thumbnails/thumbnail.png", "docProps/thumbnail.jpeg", "docProps/thumbnail.jpg", "docProps/thumbnail.png"])
+    if kind == "pdf":
+        from pypdf import PdfReader
+        r = PdfReader(path)
+        if r.is_encrypted or not r.pages:
+            return b""
+        best = b""
+        for im in r.pages[0].images[:8]:
+            try:
+                b = _image(im.data)
+            except Exception:  # an odd picture format; skip it
+                continue
+            if len(b) > len(best):
+                best = b
+        return best if len(best) > 3000 else b""  # small ones are logos or lines
+    return b""
+
+
 if __name__ == "__main__":
     try:
         import resource
@@ -231,6 +294,9 @@ if __name__ == "__main__":
         except Locked:
             sys.exit(3)
         sys.stdout.buffer.write(json.dumps(found).encode("ascii"))
+        sys.exit()
+    if "--cover" in sys.argv:
+        sys.stdout.buffer.write(cover(sys.argv[1], sys.argv[sys.argv.index("--cover") + 1]))
         sys.exit()
     if "--table" in sys.argv:
         sys.stdout.buffer.write(json.dumps(table(sys.argv[1])).encode())

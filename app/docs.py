@@ -2,6 +2,7 @@
 
 Their text is split into short passages in a search index. The index can always be rebuilt from the files.
 """
+import hashlib
 import json
 import os
 import re
@@ -322,6 +323,29 @@ def rename(name, new):
             c.execute("update or replace tags set key=? where key=?", (key, old))
         _tag_cache.clear()
         return key[4:]
+
+
+def cover(name):
+    """(bytes, type) of the document's own picture, or None. Kept, so each file is opened once."""
+    p = _walk().get(name)
+    if not p:
+        return None
+    keep = config.STATE / "covers"
+    key = hashlib.sha1(f"{name}|{_stamp(p)}".encode()).hexdigest()
+    for f in keep.glob(key + ".*"):
+        b = f.read_bytes()
+        return (b, "image/png" if f.suffix == ".png" else "image/jpeg") if b else None
+    b = b""
+    try:
+        r = subprocess.run([sys.executable, "-m", "app.extract", str(p), "--cover", p.suffix[1:].lower()], capture_output=True, timeout=60,
+                           cwd=Path(__file__).resolve().parent.parent, stdin=subprocess.DEVNULL)
+        b = r.stdout if not r.returncode else b""
+    except subprocess.TimeoutExpired:
+        pass
+    png = b[:4] == b"\x89PNG"
+    keep.mkdir(parents=True, exist_ok=True)
+    (keep / (key + (".png" if png else ".jpg" if b else ".none"))).write_bytes(b)
+    return (b, "image/png" if png else "image/jpeg") if b else None
 
 
 def text_of(name):

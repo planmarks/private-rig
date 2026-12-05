@@ -84,8 +84,8 @@ echo "3. Installing the program"
 D=/opt/local-ai
 install -d -m 0755 "$D"
 [ -z "$FIRST" ] || touch "$MARK"
-rm -rf "$D/app" "$D/web" "$D/private"
-cp -r app private web requirements.txt "$D/"
+rm -rf "$D/app" "$D/web" "$D/assets" "$D/private"
+cp -r app private web assets requirements.txt "$D/"
 [ -x "$D/venv/bin/pip" ] || python3 -m venv "$D/venv"
 "$D/venv/bin/pip" install -q --disable-pip-version-check -r "$D/requirements.txt"
 # free OSINT programs for Incognito, each in its own folder so their parts do not clash

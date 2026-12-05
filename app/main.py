@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -20,7 +20,9 @@ from .netguard import FetchError
 WEB = Path(__file__).resolve().parent.parent / "web"
 FILES = {"": "index.html", "app.js": "app.js", "style.css": "style.css", "mic.js": "mic.js", "speech.js": "speech.js",
          "geonews.js": "geonews.js", "world.json": "world.json"}
-OPEN = {"/", "/app.js", "/speech.js", "/geonews.js", "/style.css", "/api/login"}
+ASSETS = WEB.parent / "assets"
+LOGOS = {"logo.svg": "LocalAI icon.svg", "favicon.svg": "LocalAI favicon.svg"}
+OPEN = {"/", "/logo.svg", "/favicon.svg", "/app.js", "/speech.js", "/geonews.js", "/style.css", "/api/login"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,150}(:[A-Za-z0-9._-]{1,80})?")
 UPLOAD = "/api/library/upload"
 SOUND = re.compile(r"/api/speech/(once|live/[0-9a-f]{32}/audio)")  # plain sound from the microphone
@@ -59,7 +61,10 @@ async def guard(req: Request, call_next):
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
     # the map borders do not change, so the browser may keep them for a day
-    r.headers["Cache-Control"] = "private, max-age=86400" if req.url.path == "/world.json" else "no-store"
+    if req.url.path in ("/world.json", "/logo.svg", "/favicon.svg"):
+        r.headers["Cache-Control"] = "private, max-age=86400"
+    else:
+        r.headers.setdefault("Cache-Control", "no-store")
     return r
 
 
@@ -367,6 +372,15 @@ def document_text(name: str):
     if not d:
         raise HTTPException(404, "That document is not in the library, or it is still being read.")
     return d
+
+
+@app.get("/api/library/documents/cover")
+def document_cover(name: str):
+    """The document's own picture: an e-book cover, an office file's preview or the first picture in a PDF."""
+    c = docs.cover(name[:250])
+    if not c:
+        raise HTTPException(404, "No picture.")
+    return Response(c[0], media_type=c[1], headers={"Cache-Control": "private, max-age=3600"})
 
 
 SHOWN = {"pdf": "application/pdf", "txt": "text/plain; charset=utf-8", "md": "text/plain; charset=utf-8"}
@@ -695,6 +709,21 @@ def shutdown():
             pass
     threading.Thread(target=later, daemon=True).start()
     return {"ok": True}
+
+
+# the logo is drawn white; the tab picture follows the browser's light or dark look
+FAVICON_LOOK = "<style>path{fill:#10151f}@media(prefers-color-scheme:dark){path{fill:#f6f6f6}}</style>"
+
+
+@app.get("/logo.svg")
+def logo():
+    return FileResponse(ASSETS / LOGOS["logo.svg"], media_type="image/svg+xml")
+
+
+@app.get("/favicon.svg")
+def favicon():
+    svg = (ASSETS / LOGOS["favicon.svg"]).read_text(encoding="utf-8")
+    return Response(re.sub(r"(<svg[^>]*>)", lambda m: m[1] + FAVICON_LOOK, svg, count=1), media_type="image/svg+xml")
 
 
 @app.get("/{name}")

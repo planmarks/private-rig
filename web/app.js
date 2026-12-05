@@ -32,12 +32,17 @@ function show(name) {
   document.body.classList.toggle("wide", name === "geo");
   $("nav").hidden = name === "login" || name === "off";
   $("to-side").hidden = name !== "chat";
+  $("to-status").hidden = name === "login" || name === "off";
+  closeMenus();
   showSide(name === "chat" && sideOpen);
   if (name === "login" || name === "off") { $("trans").hidden = true; $("to-trans").setAttribute("aria-expanded", false); }
   showStatus(name !== "login" && name !== "off" && statusOpen && $("trans").hidden);
   for (const n of ["chat", "library", "geo", "options"]) {
     if (n === name) $("to-" + n).setAttribute("aria-current", "page"); else $("to-" + n).removeAttribute("aria-current");
   }
+  // the menu buttons show where you are too
+  if (["library", "geo"].includes(name)) $("tools-go").setAttribute("aria-current", "page"); else $("tools-go").removeAttribute("aria-current");
+  if (name === "options") $("cog").setAttribute("aria-current", "page"); else $("cog").removeAttribute("aria-current");
   if (name === "login") closeNews();
   if (name === "library") loadLibrary();
   if (name === "geo") geoOpen();
@@ -494,7 +499,8 @@ async function loadWhere() {
 }
 // ---------- the Library tab: your own documents and the offline libraries
 const DOC_STATES = { waiting: "Reading it now", ready: "Ready", empty: "No text found. It may be a scan", locked: "Protected, cannot be read", failed: "Could not be read" };
-let libDocs = [], libZims = [], libTag = "", libTimer = null;
+let libDocs = [], libZims = [], libTag = "", libTimer = null, libAllTags = false;
+const LIB_TAGS = 4;  // tags shown before Show more
 const button = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
 const libNote = (t, bad) => { $("lib-note").textContent = t; $("lib-note").className = bad ? "error" : "hint"; };
 const day = (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -509,11 +515,19 @@ function drawLibrary() {
   const q = $("lib-q").value.trim().toLowerCase(), all = new Map();
   for (const x of [...libDocs, ...libZims]) for (const t of x.tags) all.set(t, (all.get(t) || 0) + 1);
   if (libTag && !all.has(libTag)) libTag = "";
-  $("lib-tags").replaceChildren(...[...all].sort().map(([t, n]) => {
+  // the most used tags first; the chosen one always stays in sight
+  const sorted = [...all].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const shown = libAllTags ? sorted : sorted.filter(([t], i) => i < LIB_TAGS || t === libTag);
+  $("lib-tags").replaceChildren(...shown.map(([t, n]) => {
     const b = button(`${t} (${n})`, () => { libTag = libTag === t ? "" : t; drawLibrary(); }, "chip");
     b.setAttribute("aria-pressed", t === libTag);
     return b;
   }));
+  if (sorted.length > LIB_TAGS) {
+    const more = button(libAllTags ? "Show less" : `Show more (${sorted.length - shown.length})`, () => { libAllTags = !libAllTags; drawLibrary(); }, "small more");
+    more.setAttribute("aria-expanded", libAllTags);
+    $("lib-tags").append(more);
+  }
   $("tag-list").replaceChildren(...[...all.keys()].map((t) => { const o = el("option"); o.value = t; return o; }));
   const fits = (name, tags) => (!libTag || tags.includes(libTag)) && (!q || name.toLowerCase().includes(q) || tags.some((t) => t.includes(q)));
   const docs = libDocs.filter((x) => fits(x.name, x.tags)), zims = libZims.filter((x) => fits(x.label + " " + x.file, x.tags));
@@ -558,8 +572,23 @@ function docRow(x) {
     if (!confirm(`Delete ${x.name} from the library? This cannot be undone.`)) return;
     try { await api("/api/library/documents/remove", { name: x.name }); libNote("Deleted."); loadLibrary(); } catch (e) { libNote(e.message, true); }
   }, "danger-text"));
-  li.append(head, tagLine("doc:" + x.name, x.tags), tools);
+  const info = el("div", undefined, "file-info");
+  info.append(head, tagLine("doc:" + x.name, x.tags), tools);
+  li.className = "doc";
+  li.append(docPicture(x), info);
   return li;
+}
+// the document's own picture (a book cover, an office file's preview, a PDF's first picture), or a plain page
+const PICTURED = ["pdf", "epub", "docx", "odt"];
+function docPicture(x) {
+  const blank = () => { const d = el("button", x.kind.toUpperCase(), "doc-pic blank"); d.type = "button"; d.tabIndex = -1; d.setAttribute("aria-hidden", "true"); d.onclick = () => viewDoc(x); return d; };
+  if (!PICTURED.includes(x.kind)) return blank();
+  const im = el("img", undefined, "doc-pic");
+  im.alt = ""; im.loading = "lazy"; im.decoding = "async";
+  im.src = "/api/library/documents/cover?" + new URLSearchParams({ name: x.name, v: `${x.size}-${x.time}` });
+  im.onerror = () => im.replaceWith(blank());
+  im.onclick = () => viewDoc(x);
+  return im;
 }
 function zimRow(x) {
   const li = el("li"), head = el("div", undefined, "file-head");
@@ -616,8 +645,8 @@ let statusOpen = window.innerWidth >= 1280, statusN = 0, statusTimer = null;
 try { const s = localStorage.getItem("status"); if (s) statusOpen = s === "1"; } catch { /* default */ }
 function showStatus(on) {  // one panel on the right at a time: Activity or Transcribe
   $("status").hidden = !on;
-  $("to-status").setAttribute("aria-expanded", on);
   if (on) { $("trans").hidden = true; $("to-trans").setAttribute("aria-expanded", false); }
+  edgeRight();
   document.body.classList.toggle("statused", on || !$("trans").hidden);
   if (on) pollStatus(); else clearTimeout(statusTimer);
 }
@@ -680,7 +709,9 @@ function drawStatus(s) {
   while (log.children.length > 200) log.firstChild.remove();
   if (atEnd) log.scrollTop = log.scrollHeight;
 }
-$("to-status").onclick = () => setStatus($("status").hidden);
+// the arrow on the right edge: opens Activity, or closes whichever panel is open there
+function edgeRight() { $("to-status").setAttribute("aria-expanded", !$("status").hidden || !$("trans").hidden); }
+$("to-status").onclick = () => { if (!$("trans").hidden) spPanel(false); else setStatus($("status").hidden); };
 $("status-close").onclick = () => setStatus(false);
 
 // ---------- Shut Down: stops the chat, My Space and Ollama. The system does it; this program may not.
@@ -719,23 +750,28 @@ async function openArticle(a) {
 $("reader-close").onclick = () => $("reader").close();
 $("reader").addEventListener("close", () => { $("reader-file").hidden = true; });
 
-for (const k of Object.keys(NAMES)) {
-  if (k === "space" && !LOCAL) continue;
-  const b = el("button", NAMES[k]);
-  b.type = "button";
-  b.onclick = () => {
-    mode = k;
-    for (const x of $("modes").children) x.setAttribute("aria-pressed", x === b);
-    $("text").placeholder = HINTS[k];
-    $("level-row").hidden = k !== "research";
-    $("scope-row").hidden = k !== "space";
-    $("where-row").hidden = k !== "wikipedia";
-    if (k === "wikipedia") loadWhere();
-    $("text").focus();
-  };
-  b.setAttribute("aria-pressed", k === "auto");
-  $("modes").append(b);
+function setMode(k) {
+  mode = k;
+  $("mode-auto").setAttribute("aria-pressed", k === "auto");
+  $("mode-tools").setAttribute("aria-pressed", k !== "auto");
+  $("mode-tools").firstElementChild.textContent = k === "auto" ? "Tools" : NAMES[k];
+  for (const x of $("mode-menu").children) x.setAttribute("aria-checked", x.dataset.mode === k);
+  $("text").placeholder = HINTS[k];
+  $("level-row").hidden = k !== "research";
+  $("scope-row").hidden = k !== "space";
+  $("where-row").hidden = k !== "wikipedia";
+  if (k === "wikipedia") loadWhere();
+  $("text").focus();
 }
+for (const k of Object.keys(NAMES)) {
+  if (k === "auto" || (k === "space" && !LOCAL)) continue;
+  const b = el("button", NAMES[k]);
+  b.type = "button"; b.dataset.mode = k;
+  b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", "false");
+  b.onclick = () => { closeMenus(); setMode(k); };
+  $("mode-menu").append(b);
+}
+$("mode-auto").onclick = () => setMode("auto");
 $("text").placeholder = HINTS.auto;
 
 const gb = (n) => (n / 1e9).toFixed(1) + " GB";
@@ -1108,6 +1144,38 @@ $("login-form").addEventListener("submit", async (ev) => {
   try { await api("/api/login", { password: $("pw").value }); $("pw").value = ""; $("login-error").textContent = ""; show("chat"); }
   catch (e) { $("login-error").textContent = e.message; }
 });
+// ---------- drop-down menus: Tools, the cog, and the tools under the message box
+function closeMenus(except) {
+  for (const b of document.querySelectorAll("[aria-haspopup=menu]")) {
+    if (b === except) continue;
+    b.setAttribute("aria-expanded", "false");
+    $(b.getAttribute("aria-controls")).hidden = true;
+  }
+}
+for (const b of document.querySelectorAll("[aria-haspopup=menu]")) {
+  const m = $(b.getAttribute("aria-controls"));
+  b.addEventListener("click", () => {
+    const open = m.hidden;
+    closeMenus(b);
+    m.hidden = !open; b.setAttribute("aria-expanded", open);
+  });
+  b.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    closeMenus(b); m.hidden = false; b.setAttribute("aria-expanded", "true");
+    const items = [...m.querySelectorAll("button:not([hidden])")];
+    (e.key === "ArrowDown" ? items[0] : items.at(-1))?.focus();
+  });
+  m.addEventListener("keydown", (e) => {
+    const items = [...m.querySelectorAll("button:not([hidden])")], i = items.indexOf(document.activeElement);
+    if (e.key === "Escape") { closeMenus(); b.focus(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus(); }
+  });
+  m.addEventListener("click", (e) => { if (e.target.closest("button")) closeMenus(); });
+}
+document.addEventListener("click", (e) => { if (!e.target.closest(".drop")) closeMenus(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
+
 $("to-chat").onclick = () => show("chat");
 $("to-geo").onclick = () => show("geo");
 $("to-library").onclick = $("to-library2").onclick = () => show("library");

@@ -1074,3 +1074,54 @@ def test_activity_panel_readings_on_linux(client, monkeypatch, tmp_path):
     assert got["a"]["cpu"] == 50 and got["b"]["cpu"] == 50
     assert got["a"]["ram"] == {"used": 12000000 * 1024, "total": 16000000 * 1024}
     assert got["a"]["gpu"][0]["busy"] == 37
+
+
+def test_document_pictures_and_logo(client, library_docs):
+    """Library rows show the file's own picture: a book cover, an office preview or a PDF's first picture."""
+    import io
+    import zipfile
+    from fpdf import FPDF
+    from PIL import Image
+    docs = library_docs
+    pic = io.BytesIO()
+    Image.effect_noise((120, 160), 60).convert("RGB").save(pic, "JPEG")  # noise, so it is not tiny
+    png = io.BytesIO()
+    Image.new("RGB", (60, 80), "red").save(png, "PNG")
+    book = io.BytesIO()
+    with zipfile.ZipFile(book, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+                   '<rootfile full-path="OPS/book.opf"/></rootfiles></container>')
+        z.writestr("OPS/book.opf", '<package xmlns="http://www.idpf.org/2007/opf"><metadata><meta name="cover" content="c"/></metadata>'
+                   '<manifest><item id="c" href="img/front.jpg" media-type="image/jpeg"/></manifest></package>')
+        z.writestr("OPS/img/front.jpg", pic.getvalue())
+    office = io.BytesIO()
+    with zipfile.ZipFile(office, "w") as z:
+        z.writestr("content.xml", "<office:document-content xmlns:office='urn:oasis:names:tc:opendocument:xmlns:office:1.0'/>")
+        z.writestr("Thumbnails/thumbnail.png", png.getvalue())
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.image(io.BytesIO(pic.getvalue()), x=10, y=10, w=60)
+    up(client, "Book.epub", book.getvalue())
+    up(client, "Letter.odt", office.getvalue())
+    up(client, "Scan.pdf", bytes(pdf.output()))
+    up(client, "Plain.txt", b"Only words here, no pictures at all.")
+    get = lambda n: client.get("/api/library/documents/cover", params={"name": n})
+    r = get("Book.epub")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content == pic.getvalue()
+    r = get("Letter.odt")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content == png.getvalue()
+    r = get("Scan.pdf")
+    assert r.status_code == 200 and r.content[:3] == b"\xff\xd8\xff"
+    assert get("Plain.txt").status_code == 404 and get("Missing.pdf").status_code == 404
+    assert get("../../etc/passwd").status_code == 404
+    # kept, so the file is opened only once
+    assert len(list((docs.config.STATE / "covers").glob("*"))) >= 4
+    # the logo and the tab picture work before signing in
+    out = TestClient(main.app)
+    r = out.get("/logo.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml") and b"<path" in r.content
+    r = out.get("/favicon.svg")
+    assert r.status_code == 200 and "prefers-color-scheme:dark" in r.text and r.text.index("<style>") > r.text.index("<svg")
+    page = out.get("/").text
+    assert 'href="/favicon.svg"' in page and 'id="tools-menu"' in page and 'id="cog-menu"' in page and 'class="edge left"' in page
