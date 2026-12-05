@@ -93,3 +93,4 @@ a.inc-pill:hover { filter:brightness(1.06); }
 @media (max-width:600px) { .inc-tile .val { font-size:1.6rem; } .inc-broker .acts input { width:100%; } }
 .inc-settings label { font-weight:500; font-size:.92rem; } .inc-settings input:not([type=checkbox]) { min-height:40px; padding:6px 12px; }
 .inc-bar button[aria-expanded=true] { background:var(--main); color:var(--on); border-color:transparent; }
+.person .face { flex:0 0 40px; height:40px; border-radius:50%; display:grid; place-items:center; font-weight:600; font-size:.9rem; background:color-mix(in srgb, var(--main) 22%, transparent); }

@@ -11,20 +11,31 @@ from . import ask, business, files
 # what is asked about: how the words for it start
 KINDS = {"clients": ("client", "customer", "klien"), "invoices": ("invoic", "arve"), "services": ("servic", "product", "teenus"),
          "companies": ("compan", "firm"), "education": ("educat", "school", "degree"), "experience": ("experienc", "job", "project"),
-         "skills": ("skill",)}
+         "skills": ("skill",), "contacts": ("contact", "kontakt"), "birthdays": ("birthda", "sunnipaev")}
 SMALL = set("""many much count number total all every each name full complete give see get got current now there we have exist database
 saved record personal business please altogether""".split())
 MOST = 2500  # letters of lists that a model gets
 
 
 def _size(n, kind):
-    one = {"companies": "company", "education": "education entry", "experience": "job or project"}.get(kind, kind[:-1])
-    many = {"education": "education entries", "experience": "jobs and projects"}.get(kind, kind)
+    one = {"companies": "company", "education": "education entry", "experience": "job or project", "birthdays": "birthday saved"}.get(kind, kind[:-1])
+    many = {"education": "education entries", "experience": "jobs and projects", "birthdays": "birthdays saved"}.get(kind, kind)
     return f"{n} {one if n == 1 else many}"
 
 
 def _rows(kind, scope):
     """[(owner, file, items, extra)]"""
+    if kind in ("contacts", "birthdays"):
+        if scope not in ("personal", "both"):
+            return []
+        from . import contacts as people
+        got = people.contacts()
+        if kind == "contacts":
+            items = [people.name(c) + (f" ({c['relationship']})" if c["relationship"] else "") for c in got]
+        else:  # in the order of the year
+            items = [f"{people.name(c)}: {people.pretty_birthday(c['birthday'])}"
+                     for c in sorted((c for c in got if c["birthday"]), key=lambda c: c["birthday"][-5:])]
+        return [("You", "me/" + people.NOTE, items, "")]
     if kind in ("education", "experience", "skills"):
         if scope not in ("personal", "both"):
             return []

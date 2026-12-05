@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
+from . import contacts as people
 from . import cv, files, store
 
 api = APIRouter(prefix="/api")
@@ -320,6 +321,59 @@ def portfolio(b: Entry):
     r = biz.add_portfolio(b.model_dump())
     store.wake()
     return r
+
+
+class Contact(BaseModel):
+    id: str = Field("", max_length=40)
+    first: str = S
+    last: str = S
+    relationship: str = S
+    birthday: str = S
+    address: str = S
+    companies: list[str] = Field([], max_length=people.LISTS["companies"])
+    personal_emails: list[str] = Field([], max_length=people.LISTS["personal_emails"])
+    business_emails: list[str] = Field([], max_length=people.LISTS["business_emails"])
+    phones: list[str] = Field([], max_length=people.LISTS["phones"])
+    social: list[str] = Field([], max_length=people.LISTS["social"])
+
+
+@api.get("/contacts")
+def contacts():
+    return {"contacts": people.contacts(), "lists": people.LISTS}
+
+
+@api.post("/contact")
+def contact_save(b: Contact):
+    c = people.save(b.model_dump())
+    store.wake()
+    return c
+
+
+@api.post("/contact/remove")
+def contact_remove(b: Id):
+    people.remove(b.id)
+    store.wake()
+    return {"ok": True}
+
+
+@api.post("/contacts/read")
+async def contacts_read(req: Request, name: str = ""):
+    kind = store.kind(name)
+    if kind not in ("vcf", "csv", "xlsx"):
+        raise files.Bad("Choose a contacts file: vCard (.vcf), CSV or Excel (.xlsx).")
+    raw = await _raw(req, 5_000_000)
+    return await run_in_threadpool(people.read, raw, kind)
+
+
+class Contacts(BaseModel):
+    contacts: list[Contact] = Field(max_length=people.MOST)
+
+
+@api.post("/contacts/add")
+def contacts_add(b: Contacts):
+    n = people.add_many([c.model_dump(exclude={"id"}) for c in b.contacts])
+    store.wake()
+    return {"added": n}
 
 
 # the buttons on a card that Ask made (see actions.py). Only a click inside My Space reaches these: the chat page has no key.

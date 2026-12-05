@@ -1,4 +1,4 @@
-"""Changes made from Ask: add a client, make or change an invoice, add a portfolio entry.
+"""Changes made from Ask: add a contact, add a client, make or change an invoice, add a portfolio entry.
 
 The model only reads the owner's message and fills in fields. Code checks every field, and nothing is saved until
 the owner clicks the button on the card. The chat program cannot click inside My Space's frame, so it can never
@@ -13,14 +13,20 @@ from datetime import date
 from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
+from . import contacts as people
 from . import files
 
 CLIENT = ("name", "contact", "address", "reg", "vat", "email", "phone")
+PERSON = ("first", "last", "relationship", "birthday", "address")
+PEOPLE = ("companies", "personal_emails", "business_emails", "phones", "social")
 PORT = ("title", "client", "date", "role", "skills", "link", "problem", "did", "result")
 NAMES = {"name": "name", "contact": "contact person", "address": "address", "reg": "registration number", "vat": "VAT number",
          "email": "email", "phone": "phone", "title": "title", "client": "client", "date": "date", "role": "your role",
          "skills": "skills and tools", "link": "link", "problem": "what the problem was", "did": "what you did",
-         "result": "what the result was", "public": "whether it can be shown publicly", "company": "which company it belongs to, or none"}
+         "result": "what the result was", "public": "whether it can be shown publicly", "company": "which company it belongs to, or none",
+         "first": "first name", "last": "last name", "relationship": "how you know them (such as friend, colleague, grandmother)",
+         "birthday": "birthday", "companies": "company", "personal_emails": "personal email", "business_emails": "work email",
+         "phones": "phone number", "social": "social media profiles"}
 NONE = "not provided"
 _drafts: dict = {}
 
@@ -39,6 +45,7 @@ W = {
     "make": r"\b(make|create|new|generate|prepare|write|issue|draft|bill|send|koosta\w*|tee|teha|uus|uue|loo|genereeri\w*|esita)\b",
     "change": r"\b(change|modify|edit|fix|update|correct|amend|re-?export|redo|re-?issue|muuda\w*|paranda\w*|uuenda\w*)\b",
     "portfolio": r"\b(portfol\w*|portfoolio\w*)\b",
+    "contact": r"\b(contacts?|kontakt\w*)\b",
 }
 QUESTION = re.compile(r"^\W*(how|what|which|when|who|where|why|list|show|count|did|have|has|does|is|are|was|were|kas|mitu|mis|millal|kes|kus|naita)\b")
 YES = re.compile(r"^\W*(yes|yep|ok|okay|sure|go ahead|do it|save( it)?|make it|confirm\w*|jah|jaa|sobib|tee ara|salvesta)\W*$")
@@ -54,6 +61,8 @@ def kind_of(question):
     has = {k: bool(re.search(p, t)) for k, p in W.items()}
     if QUESTION.search(t) and not re.search(r"\b(can|could|would|will) you\b|\bplease\b", t):
         return None
+    if has["contact"] and (has["add"] or has["change"]):
+        return "contact"
     if has["portfolio"] and (has["add"] or has["make"]):
         return "portfolio"
     if has["invoice"] and has["change"]:
@@ -69,7 +78,9 @@ def kind_of(question):
 
 def _schema(kind):
     s = {"type": "string"}
-    if kind == "client":
+    if kind == "contact":
+        props = {**{k: s for k in PERSON}, **{k: {"type": "array", "items": s} for k in PEOPLE}}
+    elif kind == "client":
         props = {k: s for k in ("company", *CLIENT)}
     elif kind == "portfolio":
         props = {k: s for k in ("company", *PORT, "public")}
@@ -81,6 +92,10 @@ def _schema(kind):
 
 
 GUIDE = {
+    "contact": "The owner wants to save a person to their own contacts, or add details to one. 'first' and 'last' are the "
+               "person's names. 'relationship' is how the owner knows them, such as friend, colleague or grandmother. 'companies' "
+               "are where the person works. 'birthday' is YYYY-MM-DD, or --MM-DD if the year is not given. Emails go in "
+               "'personal_emails' unless the owner says they are for work. 'social' holds links or usernames of social media profiles.",
     "client": "The owner wants to add a client (a customer company or person) to one of the owner's companies. 'company' is the "
               "owner's own company that gets the client. The other fields describe the client.",
     "invoice": "The owner wants to make an invoice. 'company' is the owner's company that sends it, 'client' is who pays. "
@@ -102,7 +117,9 @@ RULES = """Return the whole draft as JSON with the owner's message added to it.
 
 async def _fill(model, d, question):
     from .ask import _chat
-    ctx = [f"Today is {date.today():%A %Y-%m-%d}.", "The owner's companies: " + (", ".join(c["name"] for c in d["firms"]) or "none")]
+    ctx = [f"Today is {date.today():%A %Y-%m-%d}."]
+    if d["kind"] != "contact":  # the owner's own companies would only be mixed up with the person's
+        ctx.append("The owner's companies: " + (", ".join(c["name"] for c in d["firms"]) or "none"))
     co = _firm(d)
     if co and d["kind"] in ("invoice", "change"):
         ctx.append("Clients of " + co["name"] + ": " + ", ".join(c["name"] for c in co["clients"][:200]))
@@ -132,7 +149,10 @@ def _merge(d, got, question):
     for k, v in got.items():
         if k == "skip":
             continue
-        if k == "lines":
+        if k in PEOPLE:  # lists grow: what was said before stays
+            new = people._list([x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)], 300)
+            data[k] = list(dict.fromkeys([*data.get(k, []), *new]))[:people.LISTS[k]]
+        elif k == "lines":
             old = {fold(x["text"]): x for x in data.get("lines", [])}
             rows = []
             for x in (v if isinstance(v, list) else [])[:100]:
@@ -229,6 +249,8 @@ def _missing(d):
     data = d["data"]
     if d["kind"] == "change" and not d.get("number"):
         return ["Which invoice should I change? Give its number, such as 20261210001, or say 'the last invoice'."]
+    if d["kind"] == "contact":
+        return _person(d)
     ask = _company(d)
     if ask:
         return [ask]
@@ -276,10 +298,50 @@ def _missing(d):
     return []
 
 
+def _person(d):
+    """Questions about a contact, or [] when it is ready. A person who is already saved gets the new details added."""
+    data = d["data"]
+    if not data.get("first") and not data.get("last"):
+        return ["Who should I save? Give the person's name."]
+    if not d.get("update"):
+        full = " ".join(x for x in (data.get("first"), data.get("last")) if x).lower()
+        same = next((c for c in people.contacts() if people.name(c).lower() == full), None)
+        if same:
+            d["update"] = same["id"]
+            for k in PERSON:
+                data[k] = data.get(k) or same[k]
+            for k in PEOPLE:
+                data[k] = list(dict.fromkeys([*same[k], *data.get(k, [])]))[:people.LISTS[k]]
+    try:
+        if data.get("birthday"):
+            data["birthday"] = people.birthday(data["birthday"])
+    except files.Bad as e:
+        data["birthday"] = ""
+        return [str(e)]
+    for k in ("personal_emails", "business_emails", "phones"):
+        bad = [x for x in data.get(k, []) if not people._ok(k, x)]
+        if bad:
+            data[k] = [x for x in data[k] if x not in bad]
+            return [f"{bad[0]} does not look like {'a phone number' if k == 'phones' else 'an email address'}. What is the right one?"]
+    left = [k for k in (*PERSON, *PEOPLE) if not data.get(k) and k not in ("first", "last")]
+    if left and not d.get("skip") and not d.get("asked") and not d.get("update"):
+        d["asked"] = True
+        return ["Do you also know their " + ", ".join(NAMES[k] for k in left) + "? Tell me what you know, or say that's all."]
+    d["person"] = people.clean({**{k: data.get(k, "") for k in PERSON}, **{k: data.get(k, []) for k in PEOPLE}})
+    return []
+
+
 def _card(d):
     """What the owner sees before saving."""
     data, kind = d["data"], d["kind"]
     co = _firm(d)
+    if kind == "contact":
+        c = d["person"]
+        rows = [("Name", people.name(c))] + people.describe(c)
+        if d.get("update"):
+            return {"title": f"Update {people.name(c)} in your contacts", "rows": rows, "ok": "Save changes",
+                    "note": "You already have this person, so the new details are added to them."}
+        return {"title": "New contact", "rows": rows, "ok": "Save contact"}
     if kind == "client":
         rows = [(NAMES[k].capitalize(), data.get(k, "")) for k in CLIENT if data.get(k)]
         return {"title": f"Add a client to {co['name']}", "rows": rows, "ok": "Add client"}
@@ -410,7 +472,10 @@ def save(draft_id):
     if not d or not d.get("ready"):
         raise files.Bad("This draft is gone, or it was saved already. Ask again.")
     data = d["data"]
-    if d["kind"] == "client":
+    if d["kind"] == "contact":
+        c = people.save({**d["person"], "id": d.get("update", "")})
+        out = {"text": f"{people.name(c)} is saved in your contacts.", "path": "me/" + people.NOTE}
+    elif d["kind"] == "client":
         c = biz.save_client(d["company"], {k: data.get(k, "") for k in CLIENT})
         out = {"text": f"Added {c['name']} to the clients of {data['company']}.", "path": biz.folder(d["company"]) + "/Clients.md"}
     elif d["kind"] == "invoice":

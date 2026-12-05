@@ -78,6 +78,7 @@ In My Space, **Settings** holds your personal details and your companies. Each c
 
 In Ask, in My Space in Chat, or in Auto, you can write for example:
 
+- "Add grandma Mari Tamm to my contacts, her phone is +372 5555 1234"
 - "Add client Mets OÜ to Firm OÜ, reg 12345678, email info@mets.ee"
 - "Make an invoice for Mets OÜ: 3 hours of design at 40 €"
 - "Change invoice 20261210001: the price is 45 €" or "Change the last invoice for Mets OÜ"
@@ -86,10 +87,24 @@ In Ask, in My Space in Chat, or in Auto, you can write for example:
 The model only fills in the fields. If something needed is missing, it asks. For a portfolio entry, say you don't have
 the rest and the blanks become "not provided". Say "cancel" to stop.
 
-Nothing is saved until you click the button on the card (**Add client**, **Make invoice**, **Save changes** or **Save entry**).
+Nothing is saved until you click the button on the card (**Save contact**, **Add client**, **Make invoice**, **Save changes** or **Save entry**).
 Invoices also have **Preview**. In Chat only a click saves: a typed "yes" works only on the My Space page, so the chat
 program can never change your files. A changed invoice keeps its number and its month; the old PDF is kept in
 `Invoices sent/<year>/Replaced`.
+
+## Contacts
+
+My Space has a **Contacts** tab: first and last name, company, relationship, birthday, personal and work emails, phone
+numbers, address and social profiles. A birthday without the year is fine (write 03-12). Birthdays in the next 30 days
+show at the top.
+
+**Import** takes a vCard file (.vcf) from a phone or from Google Contacts (Export, then vCard), a Google or Outlook CSV,
+or an Excel file. People you already have, with nothing new, are skipped.
+
+The details are kept in `About me/.contacts.json`, and My Space writes `About me/Contacts.md` from them, so Ask and Chat
+can answer "What is Jaan's phone number?" or "Whose birthday is in March?". Counts and lists ("How many contacts do I
+have?") are counted by the program, not the model. To add someone by asking, see above: the model asks once for the
+details you didn't give, and asking to add someone you already have adds the new details to them.
 
 ## My Space in Chat
 
