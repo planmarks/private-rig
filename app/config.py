@@ -17,13 +17,17 @@ OLLAMA = os.environ.get("LOCALAI_OLLAMA", "http://127.0.0.1:11434")
 TOOLS = {
     "routing": "Sorting requests",
     "chat": "Plain chat",
+    "news_pick": "Choosing news stories",
     "news": "News digest",
     "geonews": "Geonews map",
+    "geonews_media": "Geonews media comparison",
     "web": "Web search",
     "research": "Research",
     "wikipedia": "Offline library",
 }
 DEFAULT_MODEL = "qwen3.5:4b"
+# newer settings that start as a copy of an older one, so nothing changes until they are chosen
+FOLLOWS = {"news_pick": "news", "geonews_media": "geonews"}
 DEFAULTS = {
     "models": {t: DEFAULT_MODEL for t in TOOLS},
     "context": 4096,
@@ -112,6 +116,9 @@ def load() -> dict:
     except FileNotFoundError:
         return s
     s["models"].update({k: v for k, v in saved.get("models", {}).items() if k in TOOLS})
+    for k, older in FOLLOWS.items():
+        if k not in saved.get("models", {}):
+            s["models"][k] = s["models"][older]
     s["context"] = saved.get("context", s["context"])
     s["tickers"] = saved.get("tickers", [])
     s["speech"].update({k: v for k, v in (saved.get("speech") or {}).items() if k in s["speech"] and isinstance(v, str)})

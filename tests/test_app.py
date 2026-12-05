@@ -1170,3 +1170,36 @@ def test_saved_chat_keeps_the_tools(client):
                                                   {"role": "ai", "text": "Rain. Wear a coat.", "tool": "weather", "tools": ["weather", "chat"]}]})
     assert r.status_code == 200
     assert client.get("/api/chats/" + r.json()["id"]).json()["turns"][1]["tools"] == ["weather", "chat"]
+
+
+def test_choosing_and_media_have_their_own_models(client, monkeypatch):
+    """Choosing news stories and the Geonews media comparison can use other models; they start as the older setting."""
+    import json as js
+    from app import geonews
+    client.post("/api/login", json={"password": "correct horse battery"})
+    f = config.STATE / "settings.json"
+    old = f.read_text(encoding="utf-8") if f.exists() else None
+    try:
+        d = js.loads(old) if old else {}
+        d["models"] = {"news": "big:8b", "geonews": "big:8b"}  # saved before these settings existed
+        f.write_text(js.dumps(d), encoding="utf-8")
+        m = config.load()["models"]
+        assert m["news_pick"] == "big:8b" and m["geonews_media"] == "big:8b"
+        o = client.get("/api/options").json()
+        assert o["tools"]["news_pick"] == "Choosing news stories" and o["tools"]["geonews_media"] == "Geonews media comparison"
+        assert client.post("/api/options/model", json={"tool": "news_pick", "model": "qwen3.5:4b"}).status_code == 200
+        m = config.load()["models"]
+        assert m["news_pick"] == "qwen3.5:4b" and m["news"] == "big:8b" and m["geonews_media"] == "big:8b"
+        # each step asks with its own setting
+        used = []
+        monkeypatch.setattr(news, "ask", lambda tool, *a, **k: used.append(tool) or {})
+        monkeypatch.setattr(geonews, "ask", lambda tool, *a, **k: used.append(tool) or {})
+        news._choose(J(), [{"items": [{"title": "Bees make honey", "text": "", "source": "a"}], "score": None}],
+                     [{"name": "Bees", "description": "", "keywords": ["bees"]}], 3)
+        geonews._media(J(), {"event": "Bees", "articles": [{"source": "a", "note": "", "title": "t", "text": "x"}]}, {})
+        assert used == ["news_pick", "geonews_media"]
+    finally:
+        if old is None:
+            f.unlink(missing_ok=True)
+        else:
+            f.write_text(old, encoding="utf-8")

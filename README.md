@@ -137,6 +137,19 @@ forecast). The answer names each tool that was used, such as *Weather + Chat*, a
 - Research is never started from a mixed message; send it on its own with **Research** chosen.
 - When you choose a tool yourself (not Auto), the whole message goes to that tool, as before.
 
+## Models for each job
+
+In **Options → Model for each tool** each job can use its own model. Two of them split a bigger job in two:
+
+- **Choosing news stories** rates the headlines (short, simple work: a small, quick model such as `qwen3.5:2b` does
+  well). **News digest** then summarises the chosen stories (a stronger model shows here).
+- **Geonews media comparison** compares how outlets report each event, the hardest job in the program. It runs in the
+  background, so a bigger, slower model is fine. **Geonews map** does the rest.
+
+Both start as the same model as before, so nothing changes until you choose. The graphics card holds one model at a
+time, but each job does all its choosing first and then all its summaries, so a split costs one model swap of a few
+seconds, not one per story.
+
 ## Saved chats
 
 A chat is saved when you send a second message. Click the arrow on the left edge of the chat page to open **History**, to continue or delete it.
