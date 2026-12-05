@@ -125,6 +125,18 @@ Opinions about outlets and writing are the AI's, so read them with care. In Chat
 for example, "What is happening in Ukraine?". It answers from the map, and makes the map first if there is none yet.
 You can pick the AI model for Geonews in Options. The map is saved in `/var/lib/local-ai/geonews`.
 
+## Several requests in one message
+
+In **Auto**, one message can ask for up to 3 things, such as *What's the weather like today and what should I wear?*
+Each one is done in turn with its own tool, and a later one can use the answers before it (the clothes follow the
+forecast). The answer names each tool that was used, such as *Weather + Chat*, and its parts are separated by a line.
+
+- If the order matters and your message does not show it, the AI asks which to do first. Answer, and it does them in
+  that order.
+- A part for My Space is answered in My Space's own window, below the other answers.
+- Research is never started from a mixed message; send it on its own with **Research** chosen.
+- When you choose a tool yourself (not Auto), the whole message goes to that tool, as before.
+
 ## Saved chats
 
 A chat is saved when you send a second message. Click the arrow on the left edge of the chat page to open **History**, to continue or delete it.

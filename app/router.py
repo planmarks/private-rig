@@ -5,7 +5,14 @@ import unicodedata
 from . import docs, geonews, library, llm, news, research, weather, web, wiki
 
 KINDS = ["chat", "news", "geonews", "weather", "wikipedia", "web", "research", "space"]
-GUIDE = """Choose the tool for the user's message.
+GUIDE = """Split the user's message into the separate requests it makes, and choose a tool for each.
+Most messages make one request. Several questions about the same thing are one request. A request that needs another's
+answer (such as what to wear, after the weather) comes after it; otherwise keep the order of the message. At most 3.
+For each request give: "tool"; "detail" as told below; "part": that request alone, as a full question in the user's
+words (keep words such as today or tomorrow).
+Set "ask" only when there are several requests, doing them in a different order would give a different result, and the
+message does not show the order. Then "ask" is one short question to the user about the order. Otherwise leave it empty.
+Tools:
 - news: asks for news, headlines or a digest. Put a special topic in "detail", or leave it empty.
 - geonews: asks what is happening in a country, city or region of the world, about world events, conflicts or
   disasters, or how the media report an event. Also asks about the news map.
@@ -18,8 +25,13 @@ GUIDE = """Choose the tool for the user's message.
   personal details. Also asks to add a client, make or change an invoice, or add a portfolio entry.
 - chat: greetings, writing help, ideas, anything else.
 """
-SCHEMA = {"type": "object", "required": ["tool", "detail"], "properties": {
-    "tool": {"type": "string", "enum": KINDS}, "detail": {"type": "string"}}}
+SCHEMA = {"type": "object", "required": ["requests", "ask"], "properties": {
+    "requests": {"type": "array", "minItems": 1, "maxItems": 3, "items": {
+        "type": "object", "required": ["tool", "detail", "part"], "properties": {
+            "tool": {"type": "string", "enum": KINDS}, "detail": {"type": "string"}, "part": {"type": "string"}}}},
+    "ask": {"type": "string"}}}
+MOST = 3  # requests done from one message
+ORDER = "Answer, and I will do them in that order."  # ends the question about the order
 
 
 # asks to change something in My Space: code decides, so a small model cannot send it elsewhere
@@ -36,14 +48,32 @@ def changes_space(text):
     return any(re.search(a, t) and re.search(b, t) for a, b in ACT)
 
 
-def route(job, text):
+def plan(job, text):
+    """The requests in a message, in the order to do them: [{"tool", "detail", "part"}], and a question about the order
+    when that is not clear ("" if it is)."""
     mine = "; ".join(t for k, t in docs.titles() if k.startswith("doc:"))[:500]
     tags = ", ".join(docs.tag_names())[:300]
     guide = GUIDE + (f"Documents in the offline library (for wikipedia): {mine}\n" if mine else "") \
         + (f"Kinds of files in the offline library (for wikipedia): {tags}\n" if tags else "")
-    r = llm.ask("routing", guide, text[:1500], SCHEMA, 80, job.cancelled) or {}
-    tool = r.get("tool") if r.get("tool") in KINDS else "chat"
-    return tool, llm.plain(r.get("detail", ""))[:80]
+    r = llm.ask("routing", guide, text[:1500], SCHEMA, 400, job.cancelled) or {}
+    todo = []
+    for x in (r.get("requests") or [])[:MOST] if isinstance(r.get("requests"), list) else []:
+        if not isinstance(x, dict):
+            continue
+        tool = x.get("tool") if x.get("tool") in KINDS else "chat"
+        part = llm.plain(str(x.get("part") or "")).strip()[:1500]
+        todo.append({"tool": tool, "detail": llm.plain(str(x.get("detail") or ""))[:80], "part": part})
+    # one request: it is the whole message, so nothing the model left out is lost
+    if len(todo) <= 1:
+        return [{**(todo[0] if todo else {"tool": "chat", "detail": ""}), "part": text}], ""
+    ask = llm.plain(str(r.get("ask") or "")).strip()[:300]
+    return todo, ask if ask.endswith("?") else ""
+
+
+def route(job, text):
+    """The tool for a message with one request."""
+    first = plan(job, text)[0][0]
+    return first["tool"], first["detail"]
 
 
 def handle(job, text, mode, level, history, where=""):
@@ -54,7 +84,17 @@ def handle(job, text, mode, level, history, where=""):
         mode = "wikipedia"
     elif auto:
         job.step("Understanding your request")
-        mode, detail = route(job, text)
+        if len(history) >= 2 and history[-1]["role"] == "assistant" and history[-1]["content"].rstrip().endswith(ORDER) \
+                and history[-2]["role"] == "user":
+            # the answer to the question about the order: the requests are in the message before it
+            text = f"{history[-2]['content'][:1200]}\n(Do these in this order: {text[:300]})"
+            history = history[:-2]
+        todo, ask = plan(job, text)
+        if ask and "(Do these in this order:" not in text:  # asked once is enough
+            return {"tool": "chat", "text": ask + "\n\n" + ORDER}
+        if len(todo) > 1:
+            return several(job, text, todo, level, history)
+        mode, detail = todo[0]["tool"], todo[0]["detail"]
     if auto and mode == "research":
         # research is long and searches a lot, so the user starts it themselves
         return {"tool": "chat", "text": "This looks like a research job. It takes a while and does several web searches. "
@@ -64,6 +104,46 @@ def handle(job, text, mode, level, history, where=""):
         return {"tool": "space", "text": ""}
     out = _do(job, text, mode, level, history, detail, auto, where if mode == "wikipedia" and not auto else "")
     out["tool"] = mode
+    return out
+
+
+NAMED = {"chat": "Chat", "news": "News", "geonews": "Geonews", "weather": "Weather", "wikipedia": "Library", "web": "Web search",
+         "research": "Research", "space": "My Space"}
+
+
+def several(job, text, todo, level, history):
+    """A message with several requests: each is done in turn, and each sees the answers before it."""
+    texts, out, earlier = [], {"tools": []}, []
+    for n, t in enumerate(todo, 1):
+        tool, part = t["tool"], t["part"] or text
+        job.step(f"Request {n} of {len(todo)}: {NAMED[tool]}")
+        if tool == "space":
+            # My Space is another program: it answers in its own window, after these answers
+            out["space"] = part[:1000]
+            out["tools"].append(tool)
+            continue
+        if tool == "research":
+            texts.append(f"**{part}**\n\nThis looks like a research job. To start it, choose **Research** below the message box "
+                         "and send it on its own.")
+            continue
+        # a chat request may need the answers before it, such as what to wear after the weather
+        r = _do(job, part, tool, level, history + earlier, t["detail"], True, "")
+        if job.cancelled():
+            break
+        answer = r.get("text") or ""
+        if r.get("articles"):
+            if "articles" in out:  # one list of sources per message: the later ones are named in the text
+                answer += "\n\nSources: " + "; ".join(a.get("title", "") for a in r["articles"] if a.get("title"))
+            else:
+                out["articles"] = r["articles"]
+        for k in ("events", "saved"):
+            if r.get(k) and k not in out:
+                out[k] = r[k]
+        texts.append(answer)
+        earlier += [{"role": "user", "content": part}, {"role": "assistant", "content": answer[:3000]}]
+        out["tools"].append(tool)
+    out["tool"] = next((x for x in out["tools"] if x != "space"), "chat")
+    out["text"] = "\n\n---\n\n".join(x for x in texts if x.strip())
     return out
 
 

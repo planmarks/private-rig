@@ -1125,3 +1125,48 @@ def test_document_pictures_and_logo(client, library_docs):
     assert r.status_code == 200 and "prefers-color-scheme:dark" in r.text and r.text.index("<style>") > r.text.index("<svg")
     page = out.get("/").text
     assert 'href="/favicon.svg"' in page and 'id="tools-menu"' in page and 'id="cog-menu"' in page and 'class="edge left"' in page
+
+
+def test_several_requests_in_one_message(monkeypatch):
+    """Each request in a message is done, in order, and a later one sees the answers before it."""
+    monkeypatch.setattr(router.weather, "answer", lambda text, hint="": f"Forecast for: {text}\n\nToday: 4°, rain.")
+    seen = []
+    real = llm.chat
+    monkeypatch.setattr(llm, "chat", lambda tool, msgs, *a, **k: seen.append(msgs) or real(tool, msgs, *a, **k))
+    out = router.handle(J(), "What's the weather like today and what should I wear?", "auto", "quick", [])
+    assert out["tools"] == ["weather", "chat"] and out["tool"] == "weather"
+    assert out["text"].startswith("Forecast for: What's the weather like today?") and "\n\n---\n\n" in out["text"]
+    msgs = seen[-1]
+    assert msgs[-1] == {"role": "user", "content": "what should I wear?"}
+    assert msgs[-2]["role"] == "assistant" and "4°, rain" in msgs[-2]["content"]  # the weather, for choosing clothes
+    # one request: the whole message is used, whatever the model wrote as its part
+    assert router.plan(J(), "Hello there, how are you today?")[0] == [{"tool": "chat", "detail": "", "part": "Hello there, how are you today?"}]
+    # the order is not clear: ask first, do nothing yet
+    out = router.handle(J(), "Get the news and tell me a joke, in any order", "auto", "quick", [])
+    assert out["text"].startswith("Which should I do first?") and "tools" not in out
+    # the answer about the order brings back the requests from the message before it
+    hist = [{"role": "user", "content": "Get the news and tell me a joke, in any order"}, {"role": "assistant", "content": out["text"]}]
+    asked = []
+    real_ask = llm.ask
+    monkeypatch.setattr(llm, "ask", lambda *a, **k: asked.append(a[2]) or real_ask(*a, **k))
+    monkeypatch.setattr(router.news, "digest", lambda job, topic: {"text": "Today's news."})
+    again = router.handle(J(), "the joke first", "auto", "quick", hist)
+    assert "Get the news and tell me a joke" in asked[0] and "the joke first" in asked[0]
+    assert "Which should I do first?" not in again["text"] and len(again["tools"]) == 2
+    monkeypatch.setattr(llm, "ask", real_ask)
+    # research is never started by itself; a My Space part goes to My Space's own window
+    monkeypatch.setattr(llm, "ask", lambda *a, **k: {"requests": [
+        {"tool": "space", "detail": "", "part": "What is my VAT number?"},
+        {"tool": "research", "detail": "", "part": "Research solar panels"},
+        {"tool": "nonsense", "detail": "", "part": "Say hi"}, {"tool": "chat", "detail": "", "part": "a fourth is dropped"}], "ask": "x"})
+    out = router.handle(J(), "x", "auto", "quick", [])
+    assert out["space"] == "What is my VAT number?" and out["tools"] == ["space", "chat"] and out["tool"] == "chat"
+    assert "choose **Research**" in out["text"] and "fourth" not in out["text"]
+
+
+def test_saved_chat_keeps_the_tools(client):
+    client.post("/api/login", json={"password": "correct horse battery"})
+    r = client.post("/api/chats", json={"turns": [{"role": "user", "text": "weather and clothes"},
+                                                  {"role": "ai", "text": "Rain. Wear a coat.", "tool": "weather", "tools": ["weather", "chat"]}]})
+    assert r.status_code == 200
+    assert client.get("/api/chats/" + r.json()["id"]).json()["turns"][1]["tools"] == ["weather", "chat"]

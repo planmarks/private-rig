@@ -98,6 +98,7 @@ function render(parent, text) {
       const item = el("li"); inline(item, li[2]); list.append(item); continue;
     }
     list = null;
+    if (/^\s*(?:-{3,}|\*{3,})\s*$/.test(line)) { parent.append(el("hr")); continue; }  // between the answers to several requests
     if (h) { const x = el(h[1].length < 3 ? "h2" : "h3"); inline(x, h[2]); parent.append(x); }
     else if (line.trim()) { const p = el("p"); inline(p, line); parent.append(p); }
   }
@@ -348,6 +349,7 @@ $("ask").addEventListener("submit", async (ev) => {
       voSpeak(r.text);
       turn({ role: "user", text, tool: used }, { role: "ai", ...answerOf(r) });
       if (text) history.push(...pair(text, r.text));
+      if (r.space && no === chatNo) await spaceTurn(addMsg("ai"), r.space, r.space, "space", true);  // the My Space part
     }
     if (chatId) { loadChats(); setTimeout(loadChats, 8000); }
   } catch (e) {
@@ -361,11 +363,13 @@ $("ask").addEventListener("submit", async (ev) => {
   box.scrollIntoView({ block: "nearest" });
 });
 
-const answerOf = ({ text, tool, articles, saved }) => Object.fromEntries(Object.entries({ text, tool, articles, saved }).filter(([, v]) => v));
+const answerOf = ({ text, tool, tools, articles, saved }) => Object.fromEntries(Object.entries({ text, tool, tools, articles, saved }).filter(([, v]) => v));
 const pair = (q, a) => [{ role: "user", content: q }, { role: "assistant", content: a.replace(/^!\[\]\(\/api\/thumb\/.*\)$/gm, "").slice(0, 4000) }];
 function showAnswer(box, r) {
     box.textContent = "";
-    if (r.tool) box.append(el("div", NAMES[r.tool], "steps"));
+    // a message with several requests names each tool that answered
+    if (r.tools?.length > 1) box.append(el("div", r.tools.map((t) => NAMES[t] || "").filter(Boolean).join(" + "), "steps"));
+    else if (r.tool) box.append(el("div", NAMES[r.tool], "steps"));
     render(box, r.text);
     if (r.articles) {
       box.append(el("strong", "Sources"));
@@ -477,7 +481,10 @@ async function openChat(id) {
     const r = await follow(d.job, (j) => { steps.textContent = j.status === "waiting" ? "Waiting for another job" : j.steps.at(-1) || "Starting"; });
     if (no !== chatNo) return;
     if (r.tool === "space") await spaceTurn(box, q.text.slice(0, 1000), q.text, q.tool, true);
-    else { showAnswer(box, r); voSpeak(r.text); if (q?.text) history.push(...pair(q.text, r.text)); }
+    else {
+      showAnswer(box, r); voSpeak(r.text); if (q?.text) history.push(...pair(q.text, r.text));
+      if (r.space && no === chatNo) await spaceTurn(addMsg("ai"), r.space, r.space, "space", true);
+    }
   } catch (e) { if (no !== chatNo) return; box.textContent = ""; box.append(el("p", e.message, "error")); }
   $("send").disabled = false;
 }

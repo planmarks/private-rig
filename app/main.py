@@ -132,7 +132,7 @@ def ask(b: Ask):
             chats.answered(b.chat, {"role": "ai", "text": "", "error": error})
             raise
         if r["tool"] != "space":  # the page adds that one, with its key
-            chats.answered(b.chat, {"role": "ai", **{k: r[k] for k in ("text", "tool", "articles", "saved") if r.get(k)}})
+            chats.answered(b.chat, {"role": "ai", **{k: r[k] for k in ("text", "tool", "tools", "articles", "saved") if r.get(k)}})
         return r
     r = _start("ask", run)
     chats.running(b.chat, r["job"])
@@ -145,6 +145,7 @@ class ChatTurn(BaseModel):
     role: str = Field(pattern="^(user|ai)$")
     text: str = Field("", max_length=100_000)
     tool: str = Field("", max_length=20)
+    tools: list[str] = Field([], max_length=4)  # a message with several requests
     error: str = Field("", max_length=1000)
     saved: str = Field("", max_length=500)
     articles: list[dict[str, str]] = Field([], max_length=40)

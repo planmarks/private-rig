@@ -10,10 +10,13 @@ MODELS = {"qwen3.5:4b": 3_300_000_000, "big:8b": 4_800_000_000}
 def reply(b):
     user = b["messages"][-1]["content"]
     props = (b.get("format") or {}).get("properties", {})
-    if "tool" in props:
-        t = user.lower()
-        tool = next((k for k in ("weather", "news", "research") if k in t), "wikipedia" if "who" in t else "chat")
-        return json.dumps({"tool": tool, "detail": ""})
+    if "requests" in props:  # the router: each "and what/how/who" starts another request
+        def tool(t):
+            t = t.lower()
+            return next((k for k in ("weather", "news", "research") if k in t), "wikipedia" if "who" in t else "chat")
+        parts = re.split(r"\s+and\s+(?=(?:what|how|who|tell|then)\b)", user)
+        ask = "Which should I do first?" if "in any order" in user and len(parts) > 1 else ""
+        return json.dumps({"requests": [{"tool": tool(p), "detail": "", "part": p.strip(" ?") + "?"} for p in parts], "ask": ask})
     if "title" in props:
         return json.dumps({"title": "About honey"})
     if "ratings" in props:
