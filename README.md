@@ -156,10 +156,12 @@ Speech is turned into text on this computer, with Whisper models (faster-whisper
 model you choose is downloaded once from Hugging Face, into `/var/lib/local-ai/speech`.
 
 - **Rec** (next to Send): press, say your message, press **Stop**. The text appears in the message box; check it and send.
-- **Transcribe** (top of the Activity panel): press it and talk. The text appears as you speak; the grey part at the end
-  may still change. Press **Stop** when done. A window opens where you correct the text, pick a My Space folder and save
-  it as a note. The chat program never sees what you save. The last transcript stays in the panel, with **Save in My
-  Space** and **Copy**, until you start a new one.
+- **Transcribe** (in the top menu): opens the Transcribe panel on the right, in place of Activity. Press **Transcribe**
+  and talk. Your words appear in the live transcript as you speak; the grey part at the end may still change. Press
+  **Stop** when done. A window opens on the chat page where you correct the text, name it and pick a My Space folder.
+  A small My Space frame in that window does the saving: the chat page gets only the folder names, and the chat program
+  never sees the note. If My Space is locked, the window shows an Unlock button. The last transcript stays in the panel,
+  with **Save in My Space** and **Copy**, until you start a new one.
 - Choose the model and the language under the Transcribe button. Both Rec and Transcribe use them. *Detect* works for
   most speech; choosing the language is more reliable for short messages.
 

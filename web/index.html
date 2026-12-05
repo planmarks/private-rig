@@ -15,6 +15,7 @@
     <button id="to-library" type="button">Library</button>
     <button id="to-space" type="button" hidden>My Space</button>
     <button id="to-options" type="button">Options</button>
+    <button id="to-trans" type="button" aria-expanded="false" aria-controls="trans">Transcribe</button>
     <button id="to-status" type="button" aria-expanded="false" aria-controls="status">Activity</button>
     <button id="logout" type="button">Log out</button>
     <button id="shutdown" type="button" class="danger">Shut down</button>
@@ -41,18 +42,6 @@
 
   <aside id="status" aria-label="Activity" hidden>
     <div class="newshead"><h2>Activity</h2><button id="status-close" type="button">Hide</button></div>
-    <div id="tr" class="st-box">
-      <div class="tr-row"><button id="tr-go" class="main" type="button" aria-pressed="false">Transcribe</button>
-        <meter id="tr-level" min="0" max="1" hidden aria-label="Sound level"></meter></div>
-      <div class="tr-row">
-        <select id="tr-model" aria-label="Speech model"></select>
-        <select id="tr-lang" aria-label="Language spoken"></select>
-      </div>
-      <p id="tr-hint" class="hint"></p>
-      <p id="tr-state" class="st-head" role="status"></p>
-      <div id="tr-text" class="st-text" hidden></div>
-      <div id="tr-result" class="tr-row" hidden><button id="tr-again" type="button" class="small">Save in My Space</button><button id="tr-copy" type="button" class="small">Copy</button></div>
-    </div>
     <div class="meters">
       <label class="meter">Processor <b id="cpu-n">–</b><meter id="cpu" min="0" max="100" low="70" high="90" optimum="0"></meter></label>
       <label class="meter">Memory <b id="ram-n">–</b><meter id="ram" min="0" max="100" low="75" high="90" optimum="0"></meter></label>
@@ -66,6 +55,21 @@
     </div>
     <h3>Log</h3>
     <ol id="st-log" aria-live="off"></ol>
+  </aside>
+
+  <aside id="trans" aria-label="Transcribe" hidden>
+    <div class="newshead"><h2>Transcribe</h2><button id="trans-close" type="button">Hide</button></div>
+    <div id="tr">
+      <div class="tr-row"><button id="tr-go" class="main" type="button" aria-pressed="false">Transcribe</button>
+        <meter id="tr-level" min="0" max="1" hidden aria-label="Sound level"></meter></div>
+      <label class="tr-field">Model <select id="tr-model"></select></label>
+      <label class="tr-field">Language <select id="tr-lang"></select></label>
+      <p id="tr-hint" class="hint"></p>
+      <p id="tr-state" class="st-head" role="status"></p>
+    </div>
+    <h3>Live transcript</h3>
+    <div id="tr-text" aria-live="off"><p class="hint">Press Transcribe and start talking. Your words appear here as you speak.</p></div>
+    <div id="tr-result" class="tr-row" hidden><button id="tr-again" type="button" class="main">Save in My Space</button><button id="tr-copy" type="button">Copy</button></div>
   </aside>
 
   <section id="off" hidden>

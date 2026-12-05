@@ -1,5 +1,5 @@
 "use strict";
-// Speech to text: the Rec button by the message box, and Transcribe in the Activity panel. Loaded after app.js and uses
+// Speech to text: the Rec button by the message box, and the Transcribe panel on the right. Loaded after app.js and uses
 // its helpers. Every name here starts with sp so it cannot clash with app.js.
 // Sound goes only to this computer's own Local AI; the Whisper model runs there.
 
@@ -95,7 +95,15 @@ function spSay(text) {  // a short note under the message box
   if (text) spSay.t = setTimeout(() => { n.hidden = true; }, 8000);
 }
 
-// ---------- Transcribe: live, in the Activity panel
+// ---------- Transcribe: live, in its own panel on the right (where Activity is; one at a time)
+
+function spPanel(on) {
+  $("trans").hidden = !on;
+  $("to-trans").setAttribute("aria-expanded", on);
+  if (on && !$("status").hidden) showStatus(false);  // Activity comes back when it is opened again
+  document.body.classList.toggle("statused", on || !$("status").hidden);
+  if (on) spLoadInfo();
+}
 
 let spLive = null;
 async function spLoadInfo() {
@@ -116,13 +124,13 @@ async function spChoose() {
   catch (e) { $("tr-state").textContent = e.message; }
 }
 
-function spShowText(d) {
-  const box = $("tr-text");
+function spShowText(d, empty) {
+  const box = $("tr-text"), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;  // follow along unless you scrolled up
   box.textContent = "";
+  if (!d.settled && !d.tail) { box.append(el("p", empty || "Listening… your words appear here as you speak.", "hint")); return; }
   box.append(d.settled || "");
   if (d.tail) box.append((d.settled ? " " : ""), el("span", d.tail, "tail"));
-  box.hidden = !d.settled && !d.tail;
-  box.scrollTop = box.scrollHeight;
+  if (end) box.scrollTop = box.scrollHeight;
 }
 
 async function spLiveToggle() {
@@ -140,6 +148,7 @@ async function spLiveToggle() {
   $("tr-result").hidden = true;
   spShowText({});
   go.disabled = false; go.textContent = "Stop"; go.classList.add("on"); go.setAttribute("aria-pressed", "true");
+  $("to-trans").classList.add("on"); $("to-trans").textContent = "Transcribing";
   $("tr-model").disabled = $("tr-lang").disabled = true;
   live.timer = setInterval(() => spSend(live), 1000);
   live.meter = setInterval(() => {
@@ -177,43 +186,80 @@ async function spLiveStop() {
     d = await api(`/api/speech/live/${live.id}/stop`, {});
   } catch (e) { d.error = e.message; }
   go.disabled = false; go.textContent = "Transcribe";
+  $("to-trans").classList.remove("on"); $("to-trans").textContent = "Transcribe";
   $("tr-model").disabled = $("tr-lang").disabled = false;
   state.textContent = d.error || (d.text ? `${spClock(d.seconds || 0)} transcribed.` : "No speech was heard.");
-  spShowText({ settled: d.text });
+  spShowText({ settled: d.text }, "No speech was heard. Press Transcribe to try again.");
   spLoadInfo();
   if (d.text) { spLastText = d.text; $("tr-result").hidden = false; spReview(d.text); }
 }
 
-// ---------- after Stop: check the text and save it in My Space
+// ---------- after Stop: check the text here and save it in a My Space folder
+// My Space runs apart from the chat program. A small My Space frame in this dialog does the saving: it gives this page
+// only the folder names, and saves the note itself. If My Space is locked, the frame shows its own Unlock button.
 
 let spLastText = "";
 function spReview(text) {
   const dlg = $("tr-save"), body = $("tr-save-body");
   body.textContent = "";
   const now = new Date(), pad = (n) => String(n).padStart(2, "0");
-  const name = `Transcript ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}.${pad(now.getMinutes())}`;
+  const f = el("form"), name = el("input"), dir = el("select"), area = el("textarea"), msg = el("p", "", "hint");
+  name.value = `Transcript ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}.${pad(now.getMinutes())}`;
+  name.maxLength = 100; name.required = true; name.autocomplete = "off";
+  area.value = text; area.setAttribute("aria-label", "Transcript"); area.maxLength = 500000;
+  msg.setAttribute("role", "status");
+  const field = (label, input) => { const l = el("label", label); l.append(input); return l; };
+  const two = el("div", undefined, "tr-two"), btns = el("div", undefined, "tr-btns");
+  const save = el("button", "Save in My Space", "main"); save.type = "submit"; save.disabled = true;
+  const copy = button("Copy", async () => { await navigator.clipboard.writeText(area.value); msg.className = "hint"; msg.textContent = "Copied."; });
+  btns.append(save, copy, button("Cancel", () => dlg.close()));
+  two.append(field("Name", name), field("Folder in My Space", dir));
+  f.append(el("p", "Correct the text if needed, then choose the folder.", "hint"), area, two, btns, msg);
+  body.append(f);
+  spLastText = text;
+  area.oninput = () => { spLastText = area.value; };
   if (!LOCAL) {  // My Space opens only on the computer itself
-    const a = el("textarea"); a.rows = 14; a.value = text; a.setAttribute("aria-label", "Transcript");
-    body.append(el("p", "My Space works only on the computer that runs Local AI. Copy the text instead.", "hint"), a,
-      button("Copy", async () => { await navigator.clipboard.writeText(a.value); }, "main"));
-    dlg.showModal();
-    return;
+    two.hidden = true; save.hidden = true;
+    msg.textContent = "My Space works only on the computer that runs Local AI. Copy the text instead.";
+    dlg.showModal(); return;
   }
-  // My Space's own frame: it shows the text to correct and the folders to choose from. This page cannot look inside.
-  const origin = `http://${location.hostname}:8081`, f = el("iframe", undefined, "space");
-  f.title = "Save in My Space"; f.src = origin + "/embed";
+  const origin = `http://${location.hostname}:8081`, frame = el("iframe", undefined, "space");
+  frame.title = "My Space"; frame.src = origin + "/embed"; frame.hidden = true;
+  const to = (m) => frame.contentWindow?.postMessage(m, origin);
+  const say = (t, bad) => { msg.className = bad ? "error" : "hint"; msg.textContent = t; };
+  dir.append(el("option", "Loading folders…")); dir.disabled = true;
+  say("Connecting to My Space…");
   const on = (ev) => {
-    if (ev.origin !== origin || ev.source !== f.contentWindow) return;
-    const h = Number(ev.data?.height);
-    if (h > 0) f.style.height = Math.min(Math.max(h, 120), 2000) + "px";
-    if (ev.data?.saved === true) { $("tr-state").textContent = "Saved in My Space."; setTimeout(() => dlg.close(), 1200); }
-    if (ev.data?.saved === false) dlg.close();
+    if (ev.origin !== origin || ev.source !== frame.contentWindow) return;
+    const d = ev.data || {};
+    if (d.space === "locked") { frame.hidden = false; say("Unlock My Space below to choose a folder. Your text stays here."); }
+    if (d.space === "open" || d.space === "ready") { frame.hidden = true; to({ folders: true }); }
+    if (Array.isArray(d.folders)) {
+      const keep = dir.value;
+      dir.textContent = "";
+      for (const x of d.folders) if (typeof x === "string") dir.append(Object.assign(el("option", x), { value: x }));
+      dir.value = d.folders.includes(keep) ? keep : d.folders.includes("inbox") ? "inbox" : d.folders[0] || "";
+      dir.disabled = false; save.disabled = !d.folders.length; frame.hidden = true;
+      say(d.folders.length ? "" : "My Space has no folders yet.");
+    }
+    if (d.saved === true) {
+      say(`Saved in My Space › ${dir.value}.`); $("tr-state").textContent = `Saved in My Space › ${dir.value}.`;
+      setTimeout(() => dlg.close(), 1200);
+    }
+    if (typeof d.saveError === "string") { say(d.saveError, true); save.disabled = false; }
+  };
+  f.onsubmit = (ev) => {
+    ev.preventDefault();
+    if (!area.value.trim()) { say("The text is empty.", true); return; }
+    save.disabled = true; say("Saving…");
+    to({ saveNote: { text: area.value, name: name.value.trim().replace(/[\\/:*?"<>|]/g, "-"), dir: dir.value } });
   };
   window.addEventListener("message", on);
   dlg.addEventListener("close", () => { window.removeEventListener("message", on); body.textContent = ""; }, { once: true });
-  f.onload = () => f.contentWindow.postMessage({ saveText: text, name }, origin);
-  body.append(f);
+  frame.onload = () => to({ folders: true });
+  body.append(frame);
   dlg.showModal();
+  area.focus(); area.setSelectionRange(0, 0); area.scrollTop = 0;
 }
 
 // ---------- wiring
@@ -224,6 +270,8 @@ $("tr-go").onclick = spLiveToggle;
 $("tr-model").onchange = spChoose;
 $("tr-lang").onchange = spChoose;
 $("tr-again").onclick = () => spReview(spLastText);
+$("to-trans").onclick = () => spPanel($("trans").hidden);
+$("trans-close").onclick = () => spPanel(false);
 $("tr-copy").onclick = async () => { await navigator.clipboard.writeText(spLastText); $("tr-state").textContent = "Copied."; };
 $("tr-save-close").onclick = () => $("tr-save").close();
 window.addEventListener("beforeunload", (ev) => { if (spLive || spRec) ev.preventDefault(); });

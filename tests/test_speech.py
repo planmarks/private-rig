@@ -171,3 +171,13 @@ def test_hugging_face_files(tmp_path, monkeypatch):
     (tmp_path / "a_none").mkdir()
     with pytest.raises(speech.Bad, match="faster-whisper"):
         speech._fetch("a/none")
+
+
+def test_transcribe_has_its_own_panel():
+    from pathlib import Path
+    page = (Path(__file__).resolve().parent.parent / "web" / "index.html").read_text(encoding="utf-8")
+    activity = page[page.index('<aside id="status"'):page.index("</aside>", page.index('<aside id="status"'))]
+    trans = page[page.index('<aside id="trans"'):page.index("</aside>", page.index('<aside id="trans"'))]
+    assert 'id="to-trans"' in page and "tr-go" not in activity
+    for part in ("tr-go", "tr-model", "tr-lang", "tr-text"):
+        assert f'id="{part}"' in trans

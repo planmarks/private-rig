@@ -31,7 +31,8 @@ function show(name) {
   $("nav").hidden = name === "login" || name === "off";
   $("to-side").hidden = name !== "chat";
   showSide(name === "chat" && sideOpen);
-  showStatus(name !== "login" && name !== "off" && statusOpen);
+  if (name === "login" || name === "off") { $("trans").hidden = true; $("to-trans").setAttribute("aria-expanded", false); }
+  showStatus(name !== "login" && name !== "off" && statusOpen && $("trans").hidden);
   for (const n of ["chat", "library", "options"]) {
     if (n === name) $("to-" + n).setAttribute("aria-current", "page"); else $("to-" + n).removeAttribute("aria-current");
   }
@@ -590,10 +591,11 @@ $("library-page").addEventListener("drop", (ev) => { if (!ev.dataTransfer?.files
 // ---------- the Activity panel on the right
 let statusOpen = window.innerWidth >= 1280, statusN = 0, statusTimer = null;
 try { const s = localStorage.getItem("status"); if (s) statusOpen = s === "1"; } catch { /* default */ }
-function showStatus(on) {
+function showStatus(on) {  // one panel on the right at a time: Activity or Transcribe
   $("status").hidden = !on;
   $("to-status").setAttribute("aria-expanded", on);
-  document.body.classList.toggle("statused", on);
+  if (on) { $("trans").hidden = true; $("to-trans").setAttribute("aria-expanded", false); }
+  document.body.classList.toggle("statused", on || !$("trans").hidden);
   if (on) pollStatus(); else clearTimeout(statusTimer);
 }
 function setStatus(on) {
