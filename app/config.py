@@ -44,6 +44,7 @@ SERVICES = {
 }
 DEFAULTS["tickers"] = []
 DEFAULTS["speech"] = {"model": "small", "language": "", "preview": "small"}  # speech to text: a Whisper model, and the language ("" = detect)
+DEFAULTS["voice"] = {"model": "int8", "voice": "af_heart", "speed": 1.0}  # reading answers aloud: a Kokoro model, voice and speed
 DEFAULTS["search"] = {
     "mode": "switch",
     "order": list(SERVICES),
@@ -114,6 +115,7 @@ def load() -> dict:
     s["context"] = saved.get("context", s["context"])
     s["tickers"] = saved.get("tickers", [])
     s["speech"].update({k: v for k, v in (saved.get("speech") or {}).items() if k in s["speech"] and isinstance(v, str)})
+    s["voice"].update({k: v for k, v in (saved.get("voice") or {}).items() if k in s["voice"] and isinstance(v, (str, int, float))})
     new, old = s["search"], saved.get("search", {})
     if old:
         new["mode"] = "together" if old.get("mode") == "together" else "switch"

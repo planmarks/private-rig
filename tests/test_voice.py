@@ -1,0 +1,112 @@
+import io
+import wave
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import auth, config, main, voice
+
+
+@pytest.fixture(scope="module")
+def client():
+    auth.set_password("correct horse battery")
+    c = TestClient(main.app)
+    auth._fails.clear()
+    assert c.post("/api/login", json={"password": "correct horse battery"}).status_code == 200
+    return c
+
+
+@pytest.fixture(autouse=True)
+def no_downloads(monkeypatch):
+    """Nothing here may download or load the real model."""
+    started = []
+    monkeypatch.setattr(voice, "prepare", lambda name="": started.append(name))
+    monkeypatch.setattr(voice, "download", lambda *a, **k: pytest.fail("a test tried to download"))
+    voice._loaded.clear()
+    yield started
+    voice._loaded.clear()
+
+
+class FakeKokoro:
+    def __init__(self):
+        self.said = []
+
+    def create(self, text, voice, speed, lang):
+        import numpy as np
+        self.said.append((text, voice, speed, lang))
+        return np.zeros(2400, dtype="float32"), 24000
+
+
+def test_answers_become_plain_sentences():
+    text = ("## Weather in Tartu\n\n**Tomorrow** it is cloudy, about 4 degrees [1]. See [the forecast](https://example.com/x).\n\n"
+            "| Day | Temp |\n|---|:---:|\n| Mon | 4 |\n\n- one\n- two\n\n```\ncode here\n```\n![](/api/thumb/abc.jpg)\nMore at https://example.com")
+    t = voice.clean(text)
+    assert t == "Weather in Tartu. Tomorrow it is cloudy, about 4 degrees. See the forecast. Day, Temp. Mon, 4. one. two. More at."
+    long = " ".join(f"Sentence number {i} is here and it says a few more words." for i in range(40))
+    parts = voice.pieces(long)
+    assert len(parts[0]) <= voice.FIRST and all(len(p) <= voice.PIECE for p in parts)
+    assert " ".join(parts) == voice.clean(long)  # nothing lost
+    one = "word " * 300  # one very long sentence is cut at spaces
+    assert all(len(p) <= voice.PIECE for p in voice.pieces(one)) and "".join(voice.pieces(one)).replace(" ", "") == one.replace(" ", "") + "."
+    assert voice.pieces("") == []
+
+
+def test_settings_and_status(client, no_downloads):
+    s = client.get("/api/voice").json()
+    assert s["model"] == "int8" and s["voice"] == "af_heart" and s["speed"] == 1.0
+    assert [m["id"] for m in s["models"]] == ["int8", "fp16", "fp32"] and "American English" in s["voices"]
+    assert all(v["id"][0] in voice.LANGS for g in s["voices"].values() for v in g)
+    called = no_downloads
+    try:
+        r = client.post("/api/voice/settings", json={"model": "fp16", "voice": "bf_emma", "speed": 1.2})
+        assert r.status_code == 200 and r.json()["voice"] == "bf_emma" and called == ["fp16"]
+        assert config.load()["voice"] == {"model": "fp16", "voice": "bf_emma", "speed": 1.2}
+        for bad in ({"model": "x", "voice": "bf_emma"}, {"model": "int8", "voice": "jf_alpha"}, {"model": "int8", "voice": "af_heart", "speed": 3}):
+            assert client.post("/api/voice/settings", json=bad).status_code in (400, 422), bad
+    finally:
+        client.post("/api/voice/settings", json={"model": "int8", "voice": "af_heart", "speed": 1.0})
+
+
+def test_speaking(client, monkeypatch, no_downloads):
+    # not downloaded yet: the download starts in the background and the page is told so
+    started = no_downloads
+    monkeypatch.setattr(voice, "_ready", lambda name: False)
+    r = client.post("/api/voice/say", json={"text": "Hello there."})
+    assert r.status_code == 409 and "downloaded" in r.json()["detail"] and started == ["int8"]
+    # ready: WAV sound comes back, in the voice's own language
+    fake = FakeKokoro()
+    monkeypatch.setattr(voice, "_ready", lambda name: True)
+    monkeypatch.setitem(voice._loaded, "int8", fake)
+    r = client.post("/api/voice/say", json={"text": "Hello there."})
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
+    with wave.open(io.BytesIO(r.content)) as w:
+        assert w.getframerate() == 24000 and w.getnchannels() == 1 and w.getnframes() == 2400
+    assert fake.said[-1] == ("Hello there.", "af_heart", 1.0, "en-us")
+    # Try this voice: a sample sentence in that voice's language
+    assert client.post("/api/voice/say", json={"text": "", "voice": "ff_siwis"}).status_code == 200
+    assert fake.said[-1][1:] == ("ff_siwis", 1.0, "fr-fr") and "Bonjour" in fake.said[-1][0]
+    assert client.post("/api/voice/say", json={"text": "Hi", "voice": "zz_nobody"}).status_code == 409
+    assert client.post("/api/voice/say", json={"text": "x" * 1501}).status_code == 422
+    assert client.post("/api/voice/pieces", json={"text": "**One.** Two [3]."}).json() == {"pieces": ["One. Two."]}
+
+
+def test_a_wrong_download_is_thrown_away(monkeypatch, tmp_path):
+    monkeypatch.setattr(voice, "folder", lambda: tmp_path)
+    monkeypatch.setattr(voice, "download", lambda url, path, progress: path.write_bytes(b"not the model"))
+    with pytest.raises(voice.Bad):
+        voice._get("voices-v1.0.bin", 13, "0" * 64)
+    assert not list(tmp_path.iterdir())
+    import hashlib
+    monkeypatch.setattr(voice, "download", lambda url, path, progress: path.write_bytes(b"right"))
+    voice._get("voices-v1.0.bin", 5, hashlib.sha256(b"right").hexdigest())
+    assert (tmp_path / "voices-v1.0.bin").read_bytes() == b"right"
+
+
+def test_page_has_the_speaker():
+    out = TestClient(main.app)
+    r = out.get("/voice.js")
+    assert r.status_code == 200 and "voSpeak" in r.text
+    page = out.get("/").text
+    assert 'id="voice-on"' in page and 'src="/voice.js"' in page and 'id="vo-voice"' in page
+    assert page.index('id="voice-on"') < page.index('id="rec"')  # next to Rec
+    assert "media-src blob:" in r.headers["content-security-policy"]  # the voice plays from memory

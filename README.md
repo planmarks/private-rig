@@ -163,6 +163,8 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - News pictures: the computer downloads them from the news sites and keeps them for 7 days.
 - Weather: the places you choose or search for go to Open-Meteo.
 - Chat and Library questions stay on the computer. So does your voice: speech is turned into text here.
+- Reading aloud: the answers are spoken on the computer. Only the Kokoro voice model is downloaded once, from GitHub
+  (kokoro-onnx releases), and checked before use.
 - Speech models are downloaded once from Hugging Face, the first time you use each.
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Incognito (only when you run it): see below for what goes where. Passwords never leave the computer.
@@ -222,6 +224,20 @@ of the model or in a `ct2` folder; only those files are downloaded. For example
 Limits: the models run on the processor, not the graphics card (the chat program is kept away from devices for
 safety). Browsers allow the microphone only on `localhost`, so Rec and Transcribe work on the computer itself, not from
 other home devices. The first use of a model waits for its download.
+
+## Answers read aloud
+
+Click the **speaker** next to Rec to have answers read aloud; click it again to turn it off. It remembers the choice
+on each device. Sending a new message, pressing Rec or starting a new chat stops the voice.
+
+- It uses **Kokoro**, which runs on the computer. The first time, it downloads the voice model and the voices once (about
+  140 MB for the small model).
+- In **Options → Reading answers aloud** choose the model (small, medium or full), the voice and the speed. **Try this
+  voice** plays a short sample.
+- Voices: American and British English, Spanish, French, Hindi, Italian and Portuguese. Heart and Bella are the best.
+  Kokoro cannot speak Estonian, so answers in Estonian are hard to follow when read aloud.
+- Links, code, pictures and source numbers are left out; tables are read row by row. My Space answers are not read
+  aloud, because the chat program cannot see them.
 
 ## Activity panel and Shut down
 

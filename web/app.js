@@ -317,6 +317,7 @@ $("ask").addEventListener("submit", async (ev) => {
   $("send").disabled = true;
   addMsg("user").textContent = text || NAMES[used];
   $("text").value = "";
+  if (typeof voStop === "function") voStop();
   if (used === "space") {
     try {
       await saveChat();
@@ -344,6 +345,7 @@ $("ask").addEventListener("submit", async (ev) => {
     if (r.tool === "space") await spaceTurn(box, text.slice(0, 1000), text, used, true);
     else {
       showAnswer(box, r);
+      voSpeak(r.text);
       turn({ role: "user", text, tool: used }, { role: "ai", ...answerOf(r) });
       if (text) history.push(...pair(text, r.text));
     }
@@ -407,6 +409,7 @@ async function spaceTurn(box, q, text, tool, asked) {
 }
 function newChat() {
   chatNo++;
+  if (typeof voStop === "function") voStop();
   spaceWaiting = false;
   if (firstJob) stopJob(firstJob);
   firstJob = null; chatId = ""; first = []; history = [];
@@ -474,7 +477,7 @@ async function openChat(id) {
     const r = await follow(d.job, (j) => { steps.textContent = j.status === "waiting" ? "Waiting for another job" : j.steps.at(-1) || "Starting"; });
     if (no !== chatNo) return;
     if (r.tool === "space") await spaceTurn(box, q.text.slice(0, 1000), q.text, q.tool, true);
-    else { showAnswer(box, r); if (q?.text) history.push(...pair(q.text, r.text)); }
+    else { showAnswer(box, r); voSpeak(r.text); if (q?.text) history.push(...pair(q.text, r.text)); }
   } catch (e) { if (no !== chatNo) return; box.textContent = ""; box.append(el("p", e.message, "error")); }
   $("send").disabled = false;
 }
@@ -1047,6 +1050,7 @@ const loadOptions = act(async () => {
     row.append(sel); $("tools").append(row);
   }
   optSpeech();
+  if (typeof voOptions === "function") voOptions();
   const hw = o.hardware;
   const vram = Math.max(0, ...(hw?.cards || []).map((c) => c.gb));
   $("hardware").textContent = hw ? `This computer: ${hw.ram} GB memory, ${hw.cards.map((c) => `${c.name} with ${c.gb} GB`).join(", ") || "no usable graphics card"}. Suggested model: ${hw.model}.` : "";

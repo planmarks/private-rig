@@ -14,15 +14,15 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import activity, auth, chats, config, docs, geonews, jobs, library, llm, places, router, search, speech, status, thumbs, tickers, weather, wiki
+from . import activity, auth, chats, config, docs, geonews, jobs, library, llm, places, router, search, speech, status, thumbs, tickers, voice, weather, wiki
 from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 FILES = {"": "index.html", "app.js": "app.js", "style.css": "style.css", "mic.js": "mic.js", "speech.js": "speech.js",
-         "geonews.js": "geonews.js", "world.json": "world.json"}
+         "geonews.js": "geonews.js", "voice.js": "voice.js", "world.json": "world.json"}
 ASSETS = WEB.parent / "assets"
 LOGOS = {"logo.svg": "LocalAI icon.svg", "favicon.svg": "LocalAI favicon.svg"}
-OPEN = {"/", "/logo.svg", "/favicon.svg", "/app.js", "/speech.js", "/geonews.js", "/style.css", "/api/login"}
+OPEN = {"/", "/logo.svg", "/favicon.svg", "/app.js", "/speech.js", "/geonews.js", "/voice.js", "/style.css", "/api/login"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,150}(:[A-Za-z0-9._-]{1,80})?")
 UPLOAD = "/api/library/upload"
 SOUND = re.compile(r"/api/speech/(once|live/[0-9a-f]{32}/audio)")  # plain sound from the microphone
@@ -55,7 +55,7 @@ async def guard(req: Request, call_next):
     if req.url.path not in OPEN and not auth.valid(req.cookies.get("session")):
         return JSONResponse({"detail": "Please log in"}, 401)
     r = await call_next(req)
-    r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
+    r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; media-src blob:; "
                                             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
                                             "frame-src http://localhost:8081 http://127.0.0.1:8081")
     r.headers["X-Content-Type-Options"] = "nosniff"
@@ -682,6 +682,65 @@ async def speech_live_audio(i: str, req: Request):
 @app.get("/api/speech/live/{i}")
 def speech_live_text(i: str):
     return _speech(speech.live_text, i)
+
+
+# ---------- reading answers aloud (Kokoro)
+
+V_SPEEDS, V_LONGEST = voice.SPEEDS, voice.LONGEST  # a field called voice hides the module inside the classes
+
+
+class VoiceChoice(BaseModel):
+    model: str = Field(max_length=10)
+    voice: str = Field(max_length=20)
+    speed: float = Field(1.0, ge=V_SPEEDS[0], le=V_SPEEDS[1])
+
+
+class Say(BaseModel):
+    text: str = Field(max_length=V_LONGEST)
+    voice: str = Field("", max_length=20)  # empty: the chosen one
+
+
+class Speak(BaseModel):
+    text: str = Field(max_length=60000)
+
+
+def _voice(fn, *a):
+    try:
+        return fn(*a)
+    except voice.Bad as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/api/voice")
+def voice_status():
+    return voice.status()
+
+
+@app.post("/api/voice/settings")
+def voice_settings(b: VoiceChoice):
+    if b.model not in voice.MODELS or b.voice not in voice.VOICES:
+        raise HTTPException(400, "Unknown voice model or voice.")
+    config.update(lambda s: s["voice"].update(model=b.model, voice=b.voice, speed=round(b.speed, 2)))
+    voice.prepare(b.model)
+    return voice.status()
+
+
+@app.post("/api/voice/prepare")
+def voice_prepare():
+    voice.prepare()
+    return voice.status()
+
+
+@app.post("/api/voice/pieces")
+def voice_pieces(b: Speak):
+    """An answer as plain sentences in pieces; each piece is then spoken on its own, so the first one plays soon."""
+    return {"pieces": voice.pieces(b.text)}
+
+
+@app.post("/api/voice/say")
+def voice_say(b: Say):
+    wav = _voice(voice.sample, b.voice) if b.text == "" and b.voice else _voice(voice.say, b.text, b.voice)
+    return Response(wav, media_type="audio/wav")
 
 
 class Nothing(BaseModel):

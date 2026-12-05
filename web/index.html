@@ -217,6 +217,9 @@
       </label>
       <div class="row">
         <textarea id="text" rows="2" maxlength="6000" aria-label="Message"></textarea>
+        <button id="voice-on" type="button" aria-pressed="false" aria-label="Read answers aloud">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="box" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="w1" d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path class="w2" d="M18.3 6.5a8 8 0 0 1 0 11"/><path class="x" d="m16 9.5 5 5m0-5-5 5"/></svg>
+        </button>
         <button id="rec" type="button" aria-pressed="false">Rec</button>
         <button class="main" id="send">Send</button>
       </div>
@@ -231,6 +234,18 @@
     <div class="panel">
     <h2>Model for each tool</h2>
     <div id="tools"></div>
+    </div>
+
+    <div class="panel" id="voice-panel">
+    <h2>Reading answers aloud</h2>
+    <p class="hint">The speaker button next to Rec turns it on and off. Kokoro runs on this computer; the text is not sent anywhere.</p>
+    <div class="tool"><label for="vo-model">Voice model</label><select id="vo-model"></select></div>
+    <div class="tool"><label for="vo-voice">Voice</label><select id="vo-voice"></select></div>
+    <div class="tool"><label for="vo-speed">Speed <b id="vo-speed-n"></b></label><input id="vo-speed" type="range" step="0.05"></div>
+    <div class="pair"><button id="vo-try" type="button">Try this voice</button></div>
+    <p id="vo-state" class="hint" role="status"></p>
+    <p class="hint">Kokoro speaks English, Spanish, French, Hindi, Italian and Portuguese. It cannot speak Estonian: an answer in
+      another language is read with the chosen voice's sounds, which is hard to follow.</p>
     </div>
 
     <div class="panel">
@@ -338,5 +353,6 @@
 <script src="/app.js"></script>
 <script src="/speech.js"></script>
 <script src="/geonews.js"></script>
+<script src="/voice.js"></script>
 </body>
 </html>

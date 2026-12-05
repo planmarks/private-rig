@@ -88,6 +88,9 @@ rm -rf "$D/app" "$D/web" "$D/assets" "$D/private"
 cp -r app private web assets requirements.txt "$D/"
 [ -x "$D/venv/bin/pip" ] || python3 -m venv "$D/venv"
 "$D/venv/bin/pip" install -q --disable-pip-version-check -r "$D/requirements.txt"
+# reading answers aloud (Kokoro). Its package asks for Python up to 3.13, but it is plain Python and the parts it uses
+# have newer builds, so a newer Python is allowed. If it still fails, everything else works without it.
+"$D/venv/bin/pip" install -q --disable-pip-version-check --ignore-requires-python kokoro-onnx==0.6.1   || echo "Note: reading answers aloud could not be installed. Everything else works."
 # free OSINT programs for Incognito, each in its own folder so their parts do not clash
 osint() {  # folder, then what pip installs
   local t=$1; shift

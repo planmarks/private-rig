@@ -1,0 +1,120 @@
+"use strict";
+// ---------- reading answers aloud with Kokoro, on this computer. The speaker button next to Rec turns it on and off.
+// An answer is cut into pieces of whole sentences; the next piece is made while the one before it plays.
+
+const VO = { on: false, n: 0, audio: new Audio(), stop: null };
+try { VO.on = localStorage.getItem("voice") === "1"; } catch { /* off */ }
+
+function voButton() {
+  const b = $("voice-on");
+  b.setAttribute("aria-pressed", VO.on);
+  b.title = VO.on ? "Answers are read aloud. Click to turn off." : "Read answers aloud";
+}
+function voStop() {
+  VO.n++;
+  VO.audio.pause();
+  VO.audio.removeAttribute("src");
+  VO.stop?.();
+  $("voice-on").classList.remove("speaking");
+}
+async function voPiece(text, voice = "") {
+  let r;
+  try { r = await fetch("/api/voice/say", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, voice }) }); }
+  catch { throw new Error("The computer is not answering."); }
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    throw new Error(typeof d.detail === "string" ? d.detail : "The answer could not be read aloud.");
+  }
+  return r.blob();
+}
+function voPlay(blob, my) {
+  return new Promise((done) => {
+    if (my !== VO.n) { done(); return; }
+    const url = URL.createObjectURL(blob);
+    const end = () => { URL.revokeObjectURL(url); VO.audio.onended = VO.audio.onerror = null; VO.stop = null; done(); };
+    VO.stop = end;
+    VO.audio.onended = VO.audio.onerror = end;
+    VO.audio.src = url;
+    VO.audio.play().catch((e) => {
+      spSay(e.name === "NotAllowedError" ? "The browser did not allow the sound. Click the page once, then try again." : "This browser could not play the voice.");
+      end();
+    });
+  });
+}
+// called with each new answer; does nothing while the speaker is off
+async function voSpeak(text, force) {
+  if (!(VO.on || force) || !text) return;
+  voStop();
+  const my = VO.n;
+  let parts;
+  try { ({ pieces: parts } = await api("/api/voice/pieces", { text: text.slice(0, 60000) })); } catch (e) { spSay(e.message); return; }
+  if (my !== VO.n || !parts.length) return;
+  $("voice-on").classList.add("speaking");
+  let next = voPiece(parts[0]);
+  for (let i = 0; i < parts.length; i++) {
+    let blob;
+    try { blob = await next; } catch (e) { if (my === VO.n) { spSay(e.message); voStop(); } return; }
+    if (my !== VO.n) return;
+    next = i + 1 < parts.length ? voPiece(parts[i + 1]) : null;
+    next?.catch(() => {});  // its error is shown when its turn comes
+    await voPlay(blob, my);
+    if (my !== VO.n) return;
+  }
+  $("voice-on").classList.remove("speaking");
+}
+$("voice-on").onclick = async () => {
+  VO.on = !VO.on;
+  try { localStorage.setItem("voice", VO.on ? "1" : "0"); } catch { /* not remembered */ }
+  voButton();
+  if (!VO.on) { voStop(); spSay(""); return; }
+  try {  // load the model now, so the next answer is read without a wait
+    const s = await api("/api/voice/prepare", {});
+    if (!s.models.find((m) => m.id === s.model)?.ready) spSay("Getting the voice ready. The first time it downloads once, about 140 MB.");
+  } catch (e) { spSay(e.message); }
+};
+voButton();
+
+// ---------- Options: the voice model, the voice and the speed
+async function voOptions() {
+  let s;
+  try { s = await api("/api/voice"); } catch { return; }
+  $("vo-model").replaceChildren(...s.models.map((m) => Object.assign(el("option", `${m.label} · ${m.ready ? "downloaded" : m.size} · ${m.note}`), { value: m.id })));
+  $("vo-voice").replaceChildren(...Object.entries(s.voices).map(([lang, list]) => {
+    const g = el("optgroup");
+    g.label = lang;
+    g.append(...list.map((v) => Object.assign(el("option", v.label), { value: v.id })));
+    return g;
+  }));
+  $("vo-model").value = s.model; $("vo-voice").value = s.voice;
+  $("vo-speed").min = s.speeds[0]; $("vo-speed").max = s.speeds[1]; $("vo-speed").value = s.speed;
+  voSpeedText();
+  voState(s);
+}
+function voState(s) {
+  const m = s.models.find((x) => x.id === s.model);
+  $("vo-state").className = s.error ? "error" : "hint";
+  $("vo-state").textContent = s.error || s.loading || (s.loaded === s.model ? "Ready." : m?.ready
+    ? "Downloaded. It loads when it is first used." : `Not downloaded yet (${m?.size}). It downloads when you turn the speaker on or press Try this voice.`);
+  clearTimeout(voState.t);
+  if (s.loading) voState.t = setTimeout(async () => { if (!$("options").hidden) try { voState(await api("/api/voice")); } catch { /* later */ } }, 2000);
+}
+const voSpeedText = () => { $("vo-speed-n").textContent = Number(Number($("vo-speed").value).toFixed(2)) + "×"; };
+async function voSave() {
+  try {
+    voState(await api("/api/voice/settings", { model: $("vo-model").value, voice: $("vo-voice").value, speed: Number($("vo-speed").value) }));
+    note("Saved.");
+  } catch (e) { note(e.message); }
+}
+$("vo-model").onchange = $("vo-voice").onchange = $("vo-speed").onchange = voSave;
+$("vo-speed").oninput = voSpeedText;
+$("vo-try").onclick = async () => {
+  voStop();
+  const my = VO.n;
+  $("vo-try").disabled = true;
+  try { await voPlay(await voPiece("", $("vo-voice").value), my); }
+  catch (e) {
+    $("vo-state").className = "hint"; $("vo-state").textContent = e.message;
+    setTimeout(() => api("/api/voice").then(voState).catch(() => {}), 1500);
+  }
+  $("vo-try").disabled = false;
+};

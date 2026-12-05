@@ -52,6 +52,7 @@ async function spRecToggle() {
   const b = $("rec");
   if (!SP_MIC_OK) { spSay(SP_NO_MIC); return; }
   if (spRec) { spRecStop(); return; }
+  if (typeof voStop === "function") voStop();  // the AI stops talking while you talk
   const chunks = [], started = Date.now();
   try {
     api("/api/speech/prepare", {}).catch(() => {});  // the model gets ready while you talk
