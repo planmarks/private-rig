@@ -14,14 +14,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import activity, auth, chats, config, docs, jobs, library, llm, places, router, search, status, thumbs, tickers, weather, wiki
+from . import activity, auth, chats, config, docs, jobs, library, llm, places, router, search, speech, status, thumbs, tickers, weather, wiki
 from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
-FILES = {"": "index.html", "app.js": "app.js", "style.css": "style.css"}
-OPEN = {"/", "/app.js", "/style.css", "/api/login"}
+FILES = {"": "index.html", "app.js": "app.js", "style.css": "style.css", "mic.js": "mic.js", "speech.js": "speech.js"}
+OPEN = {"/", "/app.js", "/speech.js", "/style.css", "/api/login"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,150}(:[A-Za-z0-9._-]{1,80})?")
 UPLOAD = "/api/library/upload"
+SOUND = re.compile(r"/api/speech/(once|live/[0-9a-f]{32}/audio)")  # plain sound from the microphone
 
 
 @asynccontextmanager
@@ -38,14 +39,15 @@ async def guard(req: Request, call_next):
         origin = req.headers.get("origin")
         if origin and urlsplit(origin).netloc != req.headers.get("host"):
             return JSONResponse({"detail": "Wrong origin"}, 403)
-        raw = req.url.path == UPLOAD
+        sound = bool(SOUND.fullmatch(req.url.path))
+        raw = req.url.path == UPLOAD or sound
         if not req.headers.get("content-type", "").startswith("application/octet-stream" if raw else "application/json"):
             return JSONResponse({"detail": "JSON only"}, 415)
         try:
             size = int(req.headers.get("content-length", ""))
         except ValueError:
             return JSONResponse({"detail": "Length needed"}, 411)
-        if size > 200_000 and not raw:
+        if size > 200_000 and not raw or sound and size > 40_000_000:  # 40 MB is about 20 minutes of sound
             return JSONResponse({"detail": "Too long"}, 413)
     if req.url.path not in OPEN and not auth.valid(req.cookies.get("session")):
         return JSONResponse({"detail": "Please log in"}, 401)
@@ -575,6 +577,72 @@ def status_now(since: int = 0):
     running = [j for j in list(jobs._jobs.values()) if j.status in ("waiting", "running")]
     return {"cpu": status.cpu(), "ram": status.ram(), "gpu": status.gpu(), "ollama": status.ollama(), "now": activity.now(),
             "jobs": [{"kind": jobs.NAMES.get(j.kind, j.kind), "status": j.status} for j in running], "log": activity.since(since)}
+
+
+# ---------- speech to text
+
+class SpeechChoice(BaseModel):
+    model: str = Field("", max_length=40)
+    language: str = Field("", max_length=5)
+
+
+def _speech(fn, *a):
+    try:
+        return fn(*a)
+    except speech.Bad as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/speech")
+def speech_status():
+    return speech.status()
+
+
+@app.post("/api/speech/settings")
+def speech_settings(b: SpeechChoice):
+    if b.model not in speech.MODELS or b.language not in speech.LANGS:
+        raise HTTPException(400, "Unknown speech model or language.")
+    config.update(lambda s: s["speech"].update(model=b.model, language=b.language))
+    speech.prepare(b.model)
+    return speech.status()
+
+
+@app.post("/api/speech/prepare")
+def speech_prepare():
+    speech.prepare(speech.settings()["model"])
+    return speech.status()
+
+
+@app.post("/api/speech/once")
+async def speech_once(req: Request):
+    raw = await req.body()
+    return {"text": await run_in_threadpool(_speech, speech.once, raw)}
+
+
+@app.post("/api/speech/live")
+def speech_live(b: SpeechChoice):
+    return {"id": _speech(speech.live_start, b.model, b.language)}
+
+
+@app.post("/api/speech/live/{i}/audio")
+async def speech_live_audio(i: str, req: Request):
+    if len(raw := await req.body()) > 2_000_000:
+        raise HTTPException(413, "Too long")
+    return _speech(speech.live_add, i, raw)
+
+
+@app.get("/api/speech/live/{i}")
+def speech_live_text(i: str):
+    return _speech(speech.live_text, i)
+
+
+class Nothing(BaseModel):
+    pass
+
+
+@app.post("/api/speech/live/{i}/stop")
+async def speech_live_stop(i: str, _: Nothing):
+    return await run_in_threadpool(_speech, speech.live_stop, i)
 
 
 @app.post("/api/shutdown")

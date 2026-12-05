@@ -65,6 +65,7 @@ $("to-chat").onclick = () => { location.href = "http://localhost:8080/"; };
 
 function opened() {
   $("login").hidden = $("locked").hidden = true; $("space").hidden = false; $("nav").hidden = EMBED;
+  if (EMBED && saving) { showSave(); return; }
   if (EMBED) { tab = "ask"; $("qa").hidden = false; $("box").hidden = true; tell("open"); askWaiting(); return; }
   go("all");
   if (location.hash.length > 1) {  // a source opened from the chat page
@@ -499,7 +500,7 @@ function actionCard(c, id) {
 // inside the chat page: Ask, and the cards above. The chat page gets no text, only a size and whether Ask waits for an answer.
 function openSource(path) { if (EMBED) window.open("/#" + encodeURIComponent(path)); else view(path); }
 const CHAT = ["http://localhost:8080", "http://127.0.0.1:8080"];
-let chat = "", waiting = null;
+let chat = "", waiting = null, saving = null;
 function tell(state) { if (EMBED && chat) window.parent.postMessage({ space: state, height: document.documentElement.scrollHeight, waiting: !!askDraft }, chat); }
 function askWaiting() {
   if (!waiting || !token) return;
@@ -534,6 +535,11 @@ if (EMBED) {
       if (token && keys.length) post("/api/kept/forget", { keys }).then(() => window.parent.postMessage({ forgot: keys }, chat), () => {});
       return;
     }
+    if (typeof m.saveText === "string") {  // a transcript from the chat page, to check and save here
+      saving = { text: m.saveText.slice(0, 500000), name: typeof m.name === "string" ? m.name.slice(0, 100) : "Transcript" };
+      if (token) showSave(); else tell("locked");
+      return;
+    }
     if (asking) return;
     if (isKey(m.show)) waiting = { show: m.show };
     else if (typeof m.question === "string") {
@@ -546,6 +552,46 @@ if (EMBED) {
   new ResizeObserver(() => tell("size")).observe(document.body);
   $("unlock").onclick = () => window.open("/?unlock");
 }
+const toChat = (m) => { if (EMBED && chat) window.parent.postMessage(m, chat); };
+// the chat page's Transcribe: check the text, choose a folder, save it as a note. The chat page never sees the result.
+async function showSave() {
+  const box = $("save-panel"), s = saving;
+  $("qa").hidden = $("box").hidden = true; box.hidden = false; box.textContent = "";
+  let dirs = [];
+  try { dirs = await get("/api/folders"); } catch (e) { box.append(el("p", e.message, "error")); tell("size"); return; }
+  const f = el("form"), name = el("input"), dir = el("select"), text = el("textarea"), msg = el("p");
+  msg.setAttribute("role", "status");
+  name.id = "save-name"; name.maxLength = 100; name.value = s.name; name.required = true; name.autocomplete = "off";
+  dir.id = "save-dir";
+  for (const d of dirs) dir.append(Object.assign(el("option", d), { value: d }));
+  dir.value = dirs.includes("inbox") ? "inbox" : dirs[0] || "";
+  text.id = "save-text"; text.rows = 14; text.value = s.text; text.setAttribute("aria-label", "Transcript");
+  const ok = el("button", "Save to My Space", "main"), cancel = btn("Cancel", () => { saving = null; box.hidden = true; toChat({ saved: false }); });
+  ok.type = "submit";
+  const row = el("div", undefined, "grid");
+  const cell = (l, i) => { const c = el("div"), lab = el("label", l); lab.htmlFor = i.id; c.append(lab, i); return c; };
+  row.append(cell("Name", name), cell("Folder", dir));
+  const tools = el("div", undefined, "tools");
+  tools.append(ok, cancel);
+  f.append(row, el("label", "Text"), text, tools, msg);
+  f.querySelectorAll("label")[2].htmlFor = text.id;
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    ok.disabled = true; msg.className = ""; msg.textContent = "Saving…";
+    try {
+      const r = await post("/api/note", { dir: dir.value, name: name.value.trim().replace(/[\\/:*?"<>|]/g, "-"), text: text.value });
+      saving = null;
+      box.textContent = "";
+      box.append(el("h2", "Saved"), el("p", r.path), btn("Open in My Space", () => window.open("/#" + encodeURIComponent(r.path))));
+      toChat({ saved: true });  // only that it is done: the chat does not learn the name or folder
+    } catch (e) { msg.className = "error"; msg.textContent = e.message; ok.disabled = false; }
+    tell("size");
+  };
+  box.append(el("h2", "Check and save the transcript"), el("p", "Correct the text if needed, then choose where it goes. The chat cannot see what you save.", "hint"), f);
+  tell("size");
+  name.focus();
+}
+
 // a tab that was opened only to unlock the frame gives it the key and closes
 function handBack() {
   if (EMBED || location.search !== "?unlock" || !window.opener) return;

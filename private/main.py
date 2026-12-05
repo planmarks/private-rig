@@ -238,6 +238,7 @@ def version(path: str, id: int):
 class New(BaseModel):
     dir: str = Field("", max_length=2000)
     name: str = Field(min_length=1, max_length=150)
+    text: str = Field("", max_length=store.SMALL)  # a transcript from the chat page comes with its text
 
 
 @app.post("/api/folder")
@@ -247,7 +248,7 @@ def folder(b: New):
 
 @app.post("/api/note")
 def note(b: New):
-    path = files.new_note(b.dir, b.name.strip())
+    path = files.new_note(b.dir, b.name.strip(), b.text.replace("\r\n", "\n"))
     store.wake()
     return {"path": path}
 

@@ -9,3 +9,4 @@ libzim==4.1.0
 pypdf==7.1.1
 fpdf2==2.9.0
 cryptography==51.0.0
+faster-whisper==1.2.1

@@ -191,3 +191,12 @@ form.edit { margin:2px 0; } form.edit input { min-height:40px; } form.edit butto
 @media (min-width:1280px) { body.statused { padding-right:315px; } }
 
 iframe.space { display:block; width:100%; height:120px; border:0; border-radius:18px; color-scheme:inherit; }
+/* speech to text */
+#rec { min-width:5.2em; } #rec.on, #tr-go.on { background:var(--bad); color:var(--solid); border-color:transparent; animation:rec-pulse 1.6s ease-in-out infinite; }
+@keyframes rec-pulse { 50% { box-shadow:0 0 0 6px color-mix(in srgb, var(--bad) 25%, transparent); } }
+@media (prefers-reduced-motion:reduce) { #rec.on, #tr-go.on { animation:none; } }
+#rec-note { margin:6px 0 0; font-size:.9rem; }
+#tr { display:grid; gap:6px; } .tr-row { display:flex; gap:6px; align-items:center; } .tr-row select { min-height:36px; padding:4px 8px; font-size:.85rem; border-radius:12px; flex:3; min-width:0; } .tr-row #tr-lang { flex:2; }
+#tr-go { min-height:38px; padding:4px 16px; } #tr-level { flex:1; height:10px; } #tr-hint { margin:0; font-size:.8rem; } #tr-state:empty { display:none; }
+#tr-text { max-height:30vh; overflow:auto; white-space:pre-wrap; } #tr-text .tail { color:var(--soft); font-style:italic; }
+#tr-save iframe.space { width:100%; border:0; height:420px; display:block; }

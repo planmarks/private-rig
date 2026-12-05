@@ -42,6 +42,7 @@ SERVICES = {
                "note": "2,500 free searches in total, then paid."},
 }
 DEFAULTS["tickers"] = []
+DEFAULTS["speech"] = {"model": "small", "language": ""}  # speech to text: a Whisper model, and the language ("" = detect)
 DEFAULTS["search"] = {
     "mode": "switch",
     "order": list(SERVICES),
@@ -111,6 +112,7 @@ def load() -> dict:
     s["models"].update({k: v for k, v in saved.get("models", {}).items() if k in TOOLS})
     s["context"] = saved.get("context", s["context"])
     s["tickers"] = saved.get("tickers", [])
+    s["speech"].update({k: v for k, v in (saved.get("speech") or {}).items() if k in s["speech"] and isinstance(v, str)})
     new, old = s["search"], saved.get("search", {})
     if old:
         new["mode"] = "together" if old.get("mode") == "together" else "switch"

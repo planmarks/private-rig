@@ -41,6 +41,18 @@
 
   <aside id="status" aria-label="Activity" hidden>
     <div class="newshead"><h2>Activity</h2><button id="status-close" type="button">Hide</button></div>
+    <div id="tr" class="st-box">
+      <div class="tr-row"><button id="tr-go" class="main" type="button" aria-pressed="false">Transcribe</button>
+        <meter id="tr-level" min="0" max="1" hidden aria-label="Sound level"></meter></div>
+      <div class="tr-row">
+        <select id="tr-model" aria-label="Speech model"></select>
+        <select id="tr-lang" aria-label="Language spoken"></select>
+      </div>
+      <p id="tr-hint" class="hint"></p>
+      <p id="tr-state" class="st-head" role="status"></p>
+      <div id="tr-text" class="st-text" hidden></div>
+      <div id="tr-result" class="tr-row" hidden><button id="tr-again" type="button" class="small">Save in My Space</button><button id="tr-copy" type="button" class="small">Copy</button></div>
+    </div>
     <div class="meters">
       <label class="meter">Processor <b id="cpu-n">–</b><meter id="cpu" min="0" max="100" low="70" high="90" optimum="0"></meter></label>
       <label class="meter">Memory <b id="ram-n">–</b><meter id="ram" min="0" max="100" low="75" high="90" optimum="0"></meter></label>
@@ -149,8 +161,10 @@
       </label>
       <div class="row">
         <textarea id="text" rows="2" maxlength="6000" aria-label="Message"></textarea>
+        <button id="rec" type="button" aria-pressed="false">Rec</button>
         <button class="main" id="send">Send</button>
       </div>
+      <p id="rec-note" class="hint" role="status" hidden></p>
     </form>
   </section>
 
@@ -257,6 +271,11 @@
   <h1 id="reader-title"></h1>
   <div id="reader-text"></div>
 </dialog>
+<dialog id="tr-save" aria-labelledby="tr-save-title">
+  <div class="pair"><h1 id="tr-save-title">Transcript</h1><button id="tr-save-close" type="button">Close</button></div>
+  <div id="tr-save-body"></div>
+</dialog>
 <script src="/app.js"></script>
+<script src="/speech.js"></script>
 </body>
 </html>

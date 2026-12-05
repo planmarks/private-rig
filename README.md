@@ -129,7 +129,8 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Markets: the symbols you add or search for go to Yahoo Finance. It is free but unofficial, so it may stop working.
 - News pictures: the computer downloads them from the news sites and keeps them for 7 days.
 - Weather: the places you choose or search for go to Open-Meteo.
-- Chat and Library questions stay on the computer.
+- Chat and Library questions stay on the computer. So does your voice: speech is turned into text here.
+- Speech models are downloaded once from Hugging Face, the first time you use each.
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Incognito (only when you run it): see below for what goes where. Passwords never leave the computer.
 - Chosen models are downloaded from Ollama or Hugging Face.
@@ -148,6 +149,32 @@ They are found within a minute. In the Library tab you can also view, rename and
 - PDF and e-book files packed inside a `.zim` file are read too, up to 3,000 per file.
 - Scans without text, and files with a password or copy protection, cannot be read.
 - The chat program can read these files, and it goes online. Put private papers in My Space instead.
+
+## Speaking instead of typing
+
+Speech is turned into text on this computer, with Whisper models (faster-whisper). Your voice is never sent online. The
+model you choose is downloaded once from Hugging Face, into `/var/lib/local-ai/speech`.
+
+- **Rec** (next to Send): press, say your message, press **Stop**. The text appears in the message box; check it and send.
+- **Transcribe** (top of the Activity panel): press it and talk. The text appears as you speak; the grey part at the end
+  may still change. Press **Stop** when done. A window opens where you correct the text, pick a My Space folder and save
+  it as a note. The chat program never sees what you save. The last transcript stays in the panel, with **Save in My
+  Space** and **Copy**, until you start a new one.
+- Choose the model and the language under the Transcribe button. Both Rec and Transcribe use them. *Detect* works for
+  most speech; choosing the language is more reliable for short messages.
+
+| Model | Download | Notes |
+|---|---|---|
+| Tiny, Base | 75 MB, 145 MB | Fast, rough. Good for trying it out. |
+| Small | 485 MB | The default: a good balance on a laptop processor. |
+| Medium | 1.5 GB | Better, slower. |
+| Large v3 Turbo | 1.6 GB | Very good, needs a strong processor. Best for Estonian if it keeps up. |
+| Large v3 | 3 GB | Best, but slow without a graphics card. |
+| Distil Large v3 | 1.5 GB | Very good, English only. |
+
+Limits: the models run on the processor, not the graphics card (the chat program is kept away from devices for
+safety). Browsers allow the microphone only on `localhost`, so Rec and Transcribe work on the computer itself, not from
+other home devices. The first use of a model waits for its download.
 
 ## Activity panel and Shut down
 

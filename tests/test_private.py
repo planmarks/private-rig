@@ -326,31 +326,42 @@ def test_ask_when_ollama_is_off_or_replaced(c, monkeypatch):
     assert "nothing was sent" in asked(c, "hello rent")[2]["error"]
 
 
-def test_page_scripts_share_no_names():
-    """space.js and business.js run on one page: a name made twice stops the second file from loading."""
+def page_names(path):
+    """The names a page script makes at its top level."""
     import re
+    out = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"(?:async\s+)?function\s+(\w+)", line)
+        if m:
+            out.add(m[1])
+        m = re.match(r"(?:let|const|var)\s+(.*)", line)
+        if not m:
+            continue
+        depth, start = 0, True
+        text = re.sub(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`", "''", m[1])  # strings out
+        for i, ch in enumerate(text):  # a name starts the line or follows a comma outside brackets
+            if start and depth == 0:
+                n = re.match(r"\s*([A-Za-z_$][\w$]*)", text[i:])
+                if n:
+                    out.add(n[1])
+                start = False
+            depth += ch in "([{" or -(ch in ")]}")
+            start = start or (ch == "," and depth == 0)
+    return out
+
+
+def test_page_scripts_share_no_names():
+    """space.js, business.js and incognito.js run on one page: a name made twice stops the later file from loading."""
     from pathlib import Path
     web = Path(__file__).resolve().parent.parent / "private" / "web"
-
-    def names(f):
-        out = set()
-        for line in (web / f).read_text(encoding="utf-8").splitlines():
-            m = re.match(r"(?:async\s+)?function\s+(\w+)", line)
-            if m:
-                out.add(m[1])
-            m = re.match(r"(?:let|const|var)\s+(.*)", line)
-            if not m:
-                continue
-            depth, start = 0, True
-            text = re.sub(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`", "''", m[1])  # strings out
-            for i, ch in enumerate(text):  # a name starts the line or follows a comma outside brackets
-                if start and depth == 0:
-                    n = re.match(r"\s*([A-Za-z_$][\w$]*)", text[i:])
-                    if n:
-                        out.add(n[1])
-                    start = False
-                depth += ch in "([{" or -(ch in ")]}")
-                start = start or (ch == "," and depth == 0)
-        return out
-    s, b, i = names("space.js"), names("business.js"), names("incognito.js")
+    s, b, i = (page_names(web / f) for f in ("space.js", "business.js", "incognito.js"))
     assert not s & b and not s & i and not b & i
+
+
+def test_note_with_text(c):
+    """A transcript from the chat page is saved as a note with its text."""
+    r = c.post("/api/note", json={"dir": "inbox", "name": "Transcript 2026-12-05 10.30", "text": "Hello.\r\nSecond line."})
+    assert r.status_code == 200 and r.json()["path"] == "inbox/Transcript 2026-12-05 10.30.md"
+    assert (ROOT / "inbox/Transcript 2026-12-05 10.30.md").read_text(encoding="utf-8") == "Hello.\nSecond line."
+    assert c.post("/api/note", json={"dir": "inbox", "name": "a/b"}).status_code == 400
+    (ROOT / "inbox/Transcript 2026-12-05 10.30.md").unlink()

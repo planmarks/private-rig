@@ -38,7 +38,7 @@ LockPersonality=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
-MemoryMax=1500M
+MemoryMax=5G
 TasksMax=128
 
 [Install]
