@@ -11,10 +11,13 @@ from . import ask, business, files
 # what is asked about: how the words for it start
 KINDS = {"clients": ("client", "customer", "klien"), "invoices": ("invoic", "arve"), "services": ("servic", "product", "teenus"),
          "companies": ("compan", "firm"), "education": ("educat", "school", "degree"), "experience": ("experienc", "job", "project"),
-         "skills": ("skill",), "contacts": ("contact", "kontakt"), "birthdays": ("birthda", "sunnipaev")}
+         "skills": ("skill",), "contacts": ("contact", "kontakt"), "birthdays": ("birthda", "sunnipaev"),
+         "events": ("event", "calendar", "meet", "appointment", "schedul", "kalend", "sundmus", "kohtumi", "upcom", "agenda", "tomorrow",
+                    "busy", "plan")}
 SMALL = set("""many much count number total all every each name full complete give see get got current now there we have exist database
 saved record personal business please altogether""".split())
 MOST = 2500  # letters of lists that a model gets
+VAGUE = ("tomorrow", "busy", "plan", "upcom")  # bring the list, but are a question of their own
 
 
 def _size(n, kind):
@@ -25,6 +28,14 @@ def _size(n, kind):
 
 def _rows(kind, scope):
     """[(owner, file, items, extra)]"""
+    if kind == "events":
+        if scope not in ("personal", "both"):
+            return []
+        from datetime import date, timedelta
+
+        from . import events
+        got = events.occurrences(date.today(), date.today() + timedelta(days=90))
+        return [("You", "me/" + events.NOTE, [events.line(x) for x in got], " in the next 90 days")]
     if kind in ("contacts", "birthdays"):
         if scope not in ("personal", "both"):
             return []
@@ -94,7 +105,7 @@ def find(question, before, scope):
         rows = mine or rows
         if any(r[2] for r in rows):
             out += [(kind, *r) for r in rows]
-    known = tuple(s for k in [*kinds, "companies"] for s in KINDS[k])
+    known = tuple(s for k in [*kinds, "companies"] for s in KINDS[k] if s not in VAGUE)  # "busy tomorrow" needs the model
     rest = [w for w in words if w not in SMALL and w not in names and not w.startswith(known)]
     return out, bool(out) and not rest
 

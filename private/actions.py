@@ -1,4 +1,4 @@
-"""Changes made from Ask: add a contact, add a client, make or change an invoice, add a portfolio entry.
+"""Changes made from Ask: add a contact or a calendar event, add a client, make or change an invoice, add a portfolio entry.
 
 The model only reads the owner's message and fills in fields. Code checks every field, and nothing is saved until
 the owner clicks the button on the card. The chat program cannot click inside My Space's frame, so it can never
@@ -8,17 +8,19 @@ import json
 import re
 import secrets
 import time
-from datetime import date
+from datetime import date, timedelta
 
 from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
 from . import contacts as people
+from . import events as cal
 from . import files
 
 CLIENT = ("name", "contact", "address", "reg", "vat", "email", "phone")
 PERSON = ("first", "last", "relationship", "birthday", "address")
 PEOPLE = ("companies", "personal_emails", "business_emails", "phones", "social")
+EVENT = ("title", "date", "end_date", "start", "end", "place", "notes", "repeat")
 PORT = ("title", "client", "date", "role", "skills", "link", "problem", "did", "result")
 NAMES = {"name": "name", "contact": "contact person", "address": "address", "reg": "registration number", "vat": "VAT number",
          "email": "email", "phone": "phone", "title": "title", "client": "client", "date": "date", "role": "your role",
@@ -46,12 +48,13 @@ W = {
     "change": r"\b(change|modify|edit|fix|update|correct|amend|re-?export|redo|re-?issue|muuda\w*|paranda\w*|uuenda\w*)\b",
     "portfolio": r"\b(portfol\w*|portfoolio\w*)\b",
     "contact": r"\b(contacts?|kontakt\w*)\b",
+    "event": r"\b(events?|meetings?|appointments?|calendar|kalend\w*|sundmus\w*|kohtumi\w*)\b",
 }
 QUESTION = re.compile(r"^\W*(how|what|which|when|who|where|why|list|show|count|did|have|has|does|is|are|was|were|kas|mitu|mis|millal|kes|kus|naita)\b")
 YES = re.compile(r"^\W*(yes|yep|ok|okay|sure|go ahead|do it|save( it)?|make it|confirm\w*|jah|jaa|sobib|tee ara|salvesta)\W*$")
 STOP = re.compile(r"\b(cancel|stop|forget it|never ?mind|discard|tuhista|katkesta|unusta)\b")
 SKIP = re.compile(r"\b(don'?t have|do not have|dont know|don'?t know|no more|skip|not provided|that'?s all|thats it|that is all|nothing else|"
-                  r"leave (it|them) (empty|blank)|ei ole|pole|ei tea|jata vahele|rohkem ei)\b")
+                  r"all[- ]day|terve paev|kogu paev|leave (it|them) (empty|blank)|ei ole|pole|ei tea|jata vahele|rohkem ei)\b")
 NUMBER = re.compile(r"(?<!\d)(20\d\d(?:0[1-9]|1[0-2])\d{5})(?!\d)")
 LAST = re.compile(r"\b(last|latest|previous|recent|newest|viimane|viimase|eelmine|eelmise)\b")
 
@@ -69,6 +72,8 @@ def kind_of(question):
         return "change"
     if has["invoice"] and has["make"]:
         return "invoice"
+    if has["event"] and (has["add"] or has["make"] or re.search(r"\b(schedule|book|plan|put)\b", t)):
+        return "event"
     if has["client"] and has["add"]:
         return "client"
     return None
@@ -78,7 +83,9 @@ def kind_of(question):
 
 def _schema(kind):
     s = {"type": "string"}
-    if kind == "contact":
+    if kind == "event":
+        props = {k: s for k in EVENT}
+    elif kind == "contact":
         props = {**{k: s for k in PERSON}, **{k: {"type": "array", "items": s} for k in PEOPLE}}
     elif kind == "client":
         props = {k: s for k in ("company", *CLIENT)}
@@ -92,6 +99,10 @@ def _schema(kind):
 
 
 GUIDE = {
+    "event": "The owner wants to put an event in their own calendar. 'title' is short, such as 'Dentist' or 'Meeting with Jaan'. "
+             "'date' is the first day as YYYY-MM-DD: work out words such as tomorrow or next Friday from the days listed. "
+             "'end_date' only if it lasts several days. 'start' and 'end' are times as HH:MM, 24-hour. 'repeat' is daily, weekly, "
+             "monthly or yearly, only if the owner says it repeats. 'notes' only for details the owner wants written down.",
     "contact": "The owner wants to save a person to their own contacts, or add details to one. 'first' and 'last' are the "
                "person's names. 'relationship' is how the owner knows them, such as friend, colleague or grandmother. 'companies' "
                "are where the person works. 'birthday' is YYYY-MM-DD, or --MM-DD if the year is not given. Emails go in "
@@ -118,7 +129,10 @@ RULES = """Return the whole draft as JSON with the owner's message added to it.
 async def _fill(model, d, question):
     from .ask import _chat
     ctx = [f"Today is {date.today():%A %Y-%m-%d}."]
-    if d["kind"] != "contact":  # the owner's own companies would only be mixed up with the person's
+    if d["kind"] == "event":
+        days = [date.today() + timedelta(days=n) for n in range(15)]
+        ctx.append("The next days: " + ", ".join(f"{x:%A} {x.isoformat()}" for x in days))
+    if d["kind"] not in ("contact", "event"):  # the owner's own companies would only be mixed up with the person's
         ctx.append("The owner's companies: " + (", ".join(c["name"] for c in d["firms"]) or "none"))
     co = _firm(d)
     if co and d["kind"] in ("invoice", "change"):
@@ -251,6 +265,8 @@ def _missing(d):
         return ["Which invoice should I change? Give its number, such as 20261210001, or say 'the last invoice'."]
     if d["kind"] == "contact":
         return _person(d)
+    if d["kind"] == "event":
+        return _event(d)
     ask = _company(d)
     if ask:
         return [ask]
@@ -331,10 +347,36 @@ def _person(d):
     return []
 
 
+def _event(d):
+    """Questions about an event, or [] when it is ready."""
+    data = d["data"]
+    if not data.get("title"):
+        return ["What is the event? Give it a short name, such as Dentist."]
+    if not data.get("date"):
+        return ["Which day is it?"]
+    if not data.get("start") and not d.get("skip") and not d.get("asked"):
+        d["asked"] = True
+        return ["What time does it start, and when does it end? Say all day if it has no time. You can also tell me the place."]
+    r = fold(data.get("repeat")).strip()
+    data["repeat"] = r if r in cal.REPEATS else {"every day": "daily", "every week": "weekly", "every month": "monthly",
+                                                 "every year": "yearly"}.get(r, "")
+    try:
+        d["event"] = cal.clean({k: data.get(k, "") for k in EVENT})
+    except files.Bad as e:
+        return [str(e)]
+    on = date.fromisoformat(d["event"]["date"])
+    d["clash"] = [x["title"] + (f" at {x['start']}" if x["start"] else "") for x in cal.occurrences(on, on)]
+    return []
+
+
 def _card(d):
     """What the owner sees before saving."""
     data, kind = d["data"], d["kind"]
     co = _firm(d)
+    if kind == "event":
+        e = d["event"]
+        also = ("That day you also have: " + "; ".join(d["clash"][:5]) + ".") if d["clash"] else ""
+        return {"title": "New event", "rows": [("What", e["title"])] + cal.describe(e), "ok": "Add to calendar", "note": also}
     if kind == "contact":
         c = d["person"]
         rows = [("Name", people.name(c))] + people.describe(c)
@@ -472,7 +514,10 @@ def save(draft_id):
     if not d or not d.get("ready"):
         raise files.Bad("This draft is gone, or it was saved already. Ask again.")
     data = d["data"]
-    if d["kind"] == "contact":
+    if d["kind"] == "event":
+        e = cal.save({**d["event"], "id": ""})
+        out = {"text": f"{e['title']} is in your calendar: {cal.when(e)}.", "path": "me/" + cal.NOTE}
+    elif d["kind"] == "contact":
         c = people.save({**d["person"], "id": d.get("update", "")})
         out = {"text": f"{people.name(c)} is saved in your contacts.", "path": "me/" + people.NOTE}
     elif d["kind"] == "client":

@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
 from . import contacts as people
-from . import cv, files, store
+from . import cv, events, files, store
 
 api = APIRouter(prefix="/api")
 S = Field("", max_length=1000)
@@ -372,6 +372,59 @@ class Contacts(BaseModel):
 @api.post("/contacts/add")
 def contacts_add(b: Contacts):
     n = people.add_many([c.model_dump(exclude={"id"}) for c in b.contacts])
+    store.wake()
+    return {"added": n}
+
+
+class Event(BaseModel):
+    id: str = Field("", max_length=40)
+    title: str = S
+    date: str = S
+    end_date: str = S
+    start: str = S
+    end: str = S
+    repeat: str = S
+    until: str = S
+    place: str = S
+    notes: str = Field("", max_length=2000)
+    uid: str = S
+
+
+@api.get("/events")
+def events_list(start: str, end: str):
+    from datetime import date
+    a, b = date.fromisoformat(events.day(start)), date.fromisoformat(events.day(end))
+    return {"items": events.occurrences(a, b), "repeats": events.REPEATS}
+
+
+@api.post("/event")
+def event_save(b: Event):
+    e = events.save(b.model_dump(exclude_unset=True, exclude={"uid"}))  # an imported event keeps its uid
+    store.wake()
+    return e
+
+
+@api.post("/event/remove")
+def event_remove(b: Id):
+    events.remove(b.id)
+    store.wake()
+    return {"ok": True}
+
+
+@api.post("/events/read")
+async def events_read(req: Request, name: str = ""):
+    if store.kind(name) != "ics":
+        raise files.Bad("Choose a calendar file (.ics). In Google Calendar: Settings, Import and export, Export.")
+    return await run_in_threadpool(events.read, await _raw(req, 5_000_000))
+
+
+class Events(BaseModel):
+    events: list[Event] = Field(max_length=events.MOST)
+
+
+@api.post("/events/add")
+def events_add(b: Events):
+    n = events.add_many([e.model_dump(exclude={"id"}) for e in b.events])
     store.wake()
     return {"added": n}
 

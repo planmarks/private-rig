@@ -79,6 +79,7 @@ In My Space, **Settings** holds your personal details and your companies. Each c
 In Ask, in My Space in Chat, or in Auto, you can write for example:
 
 - "Add grandma Mari Tamm to my contacts, her phone is +372 5555 1234"
+- "Add dentist next Tuesday at 9:30 to my calendar"
 - "Add client Mets OÜ to Firm OÜ, reg 12345678, email info@mets.ee"
 - "Make an invoice for Mets OÜ: 3 hours of design at 40 €"
 - "Change invoice 20261210001: the price is 45 €" or "Change the last invoice for Mets OÜ"
@@ -87,7 +88,7 @@ In Ask, in My Space in Chat, or in Auto, you can write for example:
 The model only fills in the fields. If something needed is missing, it asks. For a portfolio entry, say you don't have
 the rest and the blanks become "not provided". Say "cancel" to stop.
 
-Nothing is saved until you click the button on the card (**Save contact**, **Add client**, **Make invoice**, **Save changes** or **Save entry**).
+Nothing is saved until you click the button on the card (**Save contact**, **Add to calendar**, **Add client**, **Make invoice**, **Save changes** or **Save entry**).
 Invoices also have **Preview**. In Chat only a click saves: a typed "yes" works only on the My Space page, so the chat
 program can never change your files. A changed invoice keeps its number and its month; the old PDF is kept in
 `Invoices sent/<year>/Replaced`.
@@ -105,6 +106,21 @@ The details are kept in `About me/.contacts.json`, and My Space writes `About me
 can answer "What is Jaan's phone number?" or "Whose birthday is in March?". Counts and lists ("How many contacts do I
 have?") are counted by the program, not the model. To add someone by asking, see above: the model asks once for the
 details you didn't give, and asking to add someone you already have adds the new details to them.
+
+## Calendar
+
+My Space has a **Calendar** tab: a month at a time, with the chosen day's events below it. An event has a name, a day
+(or several days), start and end times or all day, a place, notes, and can repeat every day, week, month or year.
+Birthdays from Contacts show up by themselves. On a phone the days show dots instead of names.
+
+**Import from Google Calendar:** in Google Calendar open Settings, then Import and export, then Export. Unzip the file and
+import the .ics in My Space. My Space cannot go online, so changes made in Google later need a new import; events you
+already have are skipped. Events that ended over a year ago are left out. Repeats that are not a plain "every day, week,
+month or year" (such as every second week) come in as their first time only, with a note.
+
+Ask and Chat answer "What's on my calendar?" with an exact list of the next 90 days, and can answer "Am I busy
+tomorrow?" from it. Adding an event by asking works like the other changes above: it asks for the time once (say "all
+day" if there is none), shows what else you have that day, and saves only when you click **Add to calendar**.
 
 ## My Space in Chat
 

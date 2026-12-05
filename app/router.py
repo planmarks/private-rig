@@ -22,8 +22,9 @@ Tools:
 - web: current facts, prices, products, opening times, or asks to search online.
 - research: asks for research or a detailed report.
 - space: asks about the user's own saved files, notes, documents, contracts, companies, clients, invoices, portfolio,
-  personal details, or people the user knows: contacts, their phone numbers, emails, addresses and birthdays. Also asks
-  to add a contact, add a client, make or change an invoice, or add a portfolio entry.
+  personal details, or people the user knows: contacts, their phone numbers, emails, addresses and birthdays. Also the
+  user's calendar: events, meetings, appointments and plans. Also asks to add a contact or an event, add a client, make or
+  change an invoice, or add a portfolio entry.
 - chat: greetings, writing help, ideas, anything else.
 """
 SCHEMA = {"type": "object", "required": ["requests", "ask"], "properties": {
@@ -40,7 +41,9 @@ ACT = [(r"\b(invoices?|bill|arve\w*)\b", r"\b(make|create|new|generate|prepare|w
         r"amend|re-?export|redo|re-?issue|bill|koosta\w*|tee|teha|loo|genereeri\w*|muuda\w*|paranda\w*)\b"),
        (r"\b(clients?|customers?|klien\w*)\b", r"\b(add|new|save|register|lisa\w*|salvesta\w*|uus|uue)\b"),
        (r"\b(portfol\w*|portfoolio\w*)\b", r"\b(add|new|save|create|make|lisa\w*|salvesta\w*|uus|uue|loo|tee)\b"),
-       (r"\b(contacts?|kontakt\w*)\b", r"\b(add|new|save|create|put|update|change|lisa\w*|salvesta\w*|uus|uue|muuda\w*)\b")]
+       (r"\b(contacts?|kontakt\w*)\b", r"\b(add|new|save|create|put|update|change|lisa\w*|salvesta\w*|uus|uue|muuda\w*)\b"),
+       (r"\b(calendar|events?|meetings?|appointments?|kalend\w*|sundmus\w*|kohtumi\w*)\b",
+        r"\b(add|new|save|create|put|schedule|book|make|lisa\w*|salvesta\w*|pane|uus|uue)\b")]
 
 
 def changes_space(text):
