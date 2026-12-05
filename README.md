@@ -81,6 +81,7 @@ In Ask, in My Space in Chat, or in Auto, you can write for example:
 - "Add grandma Mari Tamm to my contacts, her phone is +372 5555 1234"
 - "Add dentist next Tuesday at 9:30 to my calendar"
 - "Add bread and butter to my shopping list and mark milk as done"
+- "Remind me to call grandma tomorrow at 10"
 - "Add client Mets OÜ to Firm OÜ, reg 12345678, email info@mets.ee"
 - "Make an invoice for Mets OÜ: 3 hours of design at 40 €"
 - "Change invoice 20261210001: the price is 45 €" or "Change the last invoice for Mets OÜ"
@@ -89,7 +90,7 @@ In Ask, in My Space in Chat, or in Auto, you can write for example:
 The model only fills in the fields. If something needed is missing, it asks. For a portfolio entry, say you don't have
 the rest and the blanks become "not provided". Say "cancel" to stop.
 
-Nothing is saved until you click the button on the card (**Save contact**, **Add to calendar**, **Save** for a list, **Add client**, **Make invoice**, **Save changes** or **Save entry**).
+Nothing is saved until you click the button on the card (**Save contact**, **Add to calendar**, **Save** for a list, **Set reminder**, **Add client**, **Make invoice**, **Save changes** or **Save entry**).
 Invoices also have **Preview**. In Chat only a click saves: a typed "yes" works only on the My Space page, so the chat
 program can never change your files. A changed invoice keeps its number and its month; the old PDF is kept in
 `Invoices sent/<year>/Replaced`.
@@ -132,6 +133,30 @@ Items with a due day show in the Calendar with a dashed outline, and overdue one
 Ask and Chat answer "What's on my shopping list?" or "Show my to-do lists" with the exact open items. By asking you can
 add items, tick them off and take them off a list, several at once. Naming a list you don't have makes it. Nothing
 changes until you click **Save** on the card.
+
+## Reminders and notifications
+
+My Space has a **Reminders** tab: what to do, a day and a time, and it can repeat. Reminders show in the Calendar too.
+Asking works as well: "Remind me to call grandma tomorrow at 10". If you give no time, it is 9:00 and the card says so.
+
+When something is due, it appears under the **bell**:
+
+- a reminder at its time (**Done** on a repeating one moves it to the next time),
+- an event a set time before it starts (15 minutes unless you change it; all-day events in the morning),
+- birthdays from Contacts, and to-dos due today, at a morning time you choose,
+- **daily check-ins**: at the times you set (8:00 to start with), a short summary of the day.
+
+Each one can be **Done**, or snoozed for 10 minutes, an hour, or until tomorrow morning. Change the times in the
+Reminders tab, under Notifications. Things from more than 12 hours ago (for example while the computer was off) are not
+brought up, except reminders.
+
+The bell is in My Space's header, and in Chat's header on this computer. In Chat it is a small My Space frame: Chat
+cannot read what is in it. It needs My Space to be unlocked in that tab; click the grey bell to unlock. The bell checks
+every half minute while a page is open. Nothing comes when no page is open.
+
+**Desktop pop-ups:** in My Space's Reminders tab, **Show them as desktop pop-ups too** makes the browser show them while
+a My Space tab is open in the background. In Chat, Options, Notifications, you can get a pop-up when an answer, a
+download or Geonews is finished while the Chat tab is in the background.
 
 ## My Space in Chat
 

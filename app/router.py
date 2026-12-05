@@ -23,8 +23,8 @@ Tools:
 - research: asks for research or a detailed report.
 - space: asks about the user's own saved files, notes, documents, contracts, companies, clients, invoices, portfolio,
   personal details, or people the user knows: contacts, their phone numbers, emails, addresses and birthdays. Also the
-  user's calendar: events, meetings, appointments and plans, and the user's to-do lists and shopping lists. Also asks to
-  add to or tick off a to-do list, add a contact or an event, add a client, make or change an invoice, or add a portfolio entry.
+  user's calendar: events, meetings, appointments and plans, the user's to-do lists and shopping lists, and reminders.
+  Also asks to be reminded of something, to add to or tick off a to-do list, add a contact or an event, add a client, make or change an invoice, or add a portfolio entry.
 - chat: greetings, writing help, ideas, anything else.
 """
 SCHEMA = {"type": "object", "required": ["requests", "ask"], "properties": {
@@ -45,7 +45,8 @@ ACT = [(r"\b(invoices?|bill|arve\w*)\b", r"\b(make|create|new|generate|prepare|w
        (r"\b(calendar|events?|meetings?|appointments?|kalend\w*|sundmus\w*|kohtumi\w*)\b",
         r"\b(add|new|save|create|put|schedule|book|make|lisa\w*|salvesta\w*|pane|uus|uue)\b"),
        (r"\b(to-?dos?|to do|todo\w*|checklist|shopping list|grocery list|ulesan\w*|ostunimekir\w*)\b",
-        r"\b(add|put|mark|tick|check off|cross off|done|bought|remove|delete|lisa\w*|pane|kustuta\w*|margi\w*)\b")]
+        r"\b(add|put|mark|tick|check off|cross off|done|bought|remove|delete|lisa\w*|pane|kustuta\w*|margi\w*)\b"),
+       (r"\b(remind\w*|reminders?|meeldetulet\w*)\b", r"\b(me|set|add|new|create|make|lisa\w*|mulle)\b")]
 
 
 def changes_space(text):

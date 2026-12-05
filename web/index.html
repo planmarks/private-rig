@@ -21,6 +21,7 @@
       </div>
     </div>
     <button id="to-space" type="button" hidden>My Space</button>
+    <span id="bell-slot" hidden></span>
     <div class="drop">
       <button id="cog" type="button" class="cog" aria-haspopup="menu" aria-expanded="false" aria-controls="cog-menu" aria-label="Options menu">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.3a3.3 3.3 0 1 1 0-6.6 3.3 3.3 0 0 1 0 6.6z"/></svg>
@@ -246,6 +247,15 @@
     <p id="vo-state" class="hint" role="status"></p>
     <p class="hint">Kokoro speaks English, Spanish, French, Hindi, Italian and Portuguese. It cannot speak Estonian: an answer in
       another language is read with the chosen voice's sounds, which is hard to follow.</p>
+    </div>
+
+    <div class="panel" id="alert-panel">
+    <h2>Notifications</h2>
+    <p class="hint">Reminders, events, birthdays and check-ins from My Space appear under the bell at the top, on this computer.
+      They are shown by My Space inside a small frame: Chat cannot read them.</p>
+    <label class="check"><input id="job-alert" type="checkbox"> Pop up on the desktop when an answer, a download or Geonews is
+      finished while this tab is in the background</label>
+    <p id="job-alert-state" class="hint" role="status"></p>
     </div>
 
     <div class="panel">

@@ -167,7 +167,19 @@ def occurrences(a, b):
             if _on(e, d, first):
                 out.append({**e, "on": d.isoformat(), "kind": "event", "day_of": [1, 1]})
             d += timedelta(days=1)
-    from . import todo
+    from . import reminders, todo
+    for r in reminders.reminders():
+        if r["done"]:
+            continue
+        first, hm = date.fromisoformat(r["when"][:10]), r["when"][11:]
+        d = max(first, a)
+        while d <= b:
+            if d == first or r["repeat"] and _on({**r, "until": ""}, d, first):
+                out.append({"id": r["id"], "title": r["text"], "on": d.isoformat(), "start": hm, "end": "", "place": "", "notes": r["note"],
+                            "repeat": r["repeat"], "kind": "reminder", "day_of": [1, 1]})
+            if not r["repeat"]:
+                break
+            d += timedelta(days=1)
     for name, it in todo.due_items():
         if a.isoformat() <= it["due"] <= b.isoformat():
             out.append({"id": it["id"], "title": it["text"], "on": it["due"], "start": "", "end": "", "place": "", "notes": it["note"],
@@ -201,7 +213,7 @@ def when(e, on=None):
 
 def line(x):
     """One occurrence as text, for lists."""
-    t = when(x, x["on"]) + ": " + ("To do: " if x.get("kind") == "todo" else "") + x["title"]
+    t = when(x, x["on"]) + ": " + {"todo": "To do: ", "reminder": "Reminder: "}.get(x.get("kind"), "") + x["title"]
     if x.get("day_of", [1, 1])[1] > 1:
         t += f" (day {x['day_of'][0]} of {x['day_of'][1]})"
     return t + (f" ({x['place']})" if x.get("place") else "")

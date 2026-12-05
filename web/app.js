@@ -111,7 +111,7 @@ async function follow(id, onStep) {
     try { j = await api("/api/job/" + id); misses = 0; }
     catch (e) { if (++misses > 5 || !$("login").hidden) throw e; await sleep(2000); continue; }
     onStep(j);
-    if (j.status === "done") return j.result;
+    if (j.status === "done") { jobDone(j.kind); return j.result; }
     if (j.status === "failed") throw new Error(j.error);
     if (j.status === "stopped") throw new Error("Stopped.");
     await sleep(1000);
@@ -1192,6 +1192,42 @@ $("to-geo").onclick = () => show("geo");
 $("to-library").onclick = $("to-library2").onclick = () => show("library");
 // My Space is a separate program that only opens on the computer itself
 $("to-space").hidden = !LOCAL;
+
+// ---------- the bell: My Space's notifications, in My Space's own frame. This page only sizes the frame.
+if (LOCAL) {
+  const origin = `http://${location.hostname}:8081`, f = el("iframe", undefined, "bell");
+  f.title = "Notifications from My Space"; f.src = origin + "/bell";
+  window.addEventListener("message", (ev) => {
+    if (ev.origin !== origin || ev.source !== f.contentWindow || typeof ev.data?.bell !== "object") return;
+    const w = Number(ev.data.bell.w), h = Number(ev.data.bell.h);
+    f.style.width = Math.min(Math.max(w, 44), 420) + "px"; f.style.height = Math.min(Math.max(h, 44), 640) + "px";
+  });
+  $("bell-slot").append(f);
+  $("bell-slot").hidden = false;  // shown before it loads: a hidden frame cannot measure itself
+}
+
+// ---------- a desktop pop-up when a job is done while this tab is in the background
+const JOB_NAMES = { ask: "Your answer is ready.", download: "A download is finished.", library: "A library download is finished.", geonews: "Geonews is updated." };
+let jobAlert = false;
+try { jobAlert = localStorage.getItem("job-alert") === "1"; } catch { /* off */ }
+function alertState() {
+  const ok = "Notification" in window;
+  $("job-alert").disabled = !ok;
+  $("job-alert").checked = ok && jobAlert && Notification.permission === "granted";
+  $("job-alert-state").textContent = !ok ? "This browser cannot show pop-ups."
+    : Notification.permission === "denied" ? "The browser blocks pop-ups for this page. Allow them in its site settings." : "";
+}
+$("job-alert").onchange = async () => {
+  jobAlert = $("job-alert").checked;
+  if (jobAlert && Notification.permission === "default") await Notification.requestPermission();
+  try { localStorage.setItem("job-alert", jobAlert ? "1" : "0"); } catch { /* not remembered */ }
+  alertState();
+};
+alertState();
+function jobDone(kind) {
+  if (!jobAlert || !document.hidden || !JOB_NAMES[kind] || !("Notification" in window) || Notification.permission !== "granted") return;
+  try { new Notification("Local AI", { body: JOB_NAMES[kind], tag: "job-" + kind }); } catch { /* not allowed */ }
+}
 $("to-space").onclick = () => { location.href = "http://localhost:8081/"; };
 $("to-options").onclick = () => { note(""); if (newsDirty) autoSaveNews(); else fillForms = true; show("options"); };
 $("logout").onclick = act(async () => { await api("/api/logout", {}); newChat(); $("chats").textContent = ""; show("login"); });

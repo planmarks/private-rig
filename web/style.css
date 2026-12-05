@@ -314,3 +314,5 @@ body.wide main { max-width:1500px; }
 .geo-art { border-bottom:1px solid var(--line); padding:8px 0; } .geo-art summary { cursor:pointer; } .geo-art p { margin:6px 0 0 18px; font-size:.95rem; }
 #geo-ev-body tr.geo-big td { font-weight:600; } #geo-ev-body .chips a { padding:3px 12px; border-radius:99px; border:1px solid var(--line); background:var(--card); text-decoration:none; font-size:.9rem; }
 @media (max-width:900px) { #geo-wrap { grid-template-columns:1fr; height:auto; } #geo-map { height:60vh; } #geo-side { max-height:60vh; } .geo-who { grid-template-columns:1fr; } }
+#bell-slot { position:relative; display:inline-block; width:44px; height:40px; }
+#bell-slot iframe.bell { position:absolute; top:0; right:0; z-index:30; width:44px; height:44px; border:0; background:transparent; overflow:hidden; }

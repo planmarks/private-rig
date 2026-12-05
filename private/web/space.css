@@ -111,3 +111,20 @@ button.cal-day { min-height:86px; display:flex; flex-direction:column; align-ite
 .td-item label.open { cursor:pointer; } .td-item input[type=checkbox] { width:22px; height:22px; flex:0 0 22px; accent-color:var(--main); }
 .td-item.done .open > span { text-decoration:line-through; color:var(--soft); } .td-item small.late { color:var(--red, #e5484d); }
 @media (max-width:600px) { .td-add { flex-wrap:wrap; } .td-add input:first-child { flex-basis:100%; } }
+.cal-day .ev.rm { background:color-mix(in srgb, #f5b041 24%, transparent); }
+#bell-root { position:relative; display:inline-flex; flex-direction:column; align-items:flex-end; }
+button.bell-btn { position:relative; display:grid; place-items:center; width:40px; min-width:40px; height:40px; min-height:40px; padding:0; border-radius:50%; background:var(--grey, rgba(127,127,127,.18)); border-color:transparent; box-shadow:none; font-size:1.05rem; }
+button.bell-btn.locked { opacity:.5; }
+button.bell-btn .badge { position:absolute; top:-3px; right:-3px; min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:var(--red, #e5484d); color:#fff; font-size:.7rem; font-weight:700; line-height:18px; text-align:center; }
+button.bell-btn.ring .bell-icon { display:inline-block; animation:bell-ring 1s ease-in-out 3; transform-origin:50% 10%; }
+@keyframes bell-ring { 0%, 100% { transform:rotate(0); } 20% { transform:rotate(16deg); } 40% { transform:rotate(-14deg); } 60% { transform:rotate(8deg); } 80% { transform:rotate(-4deg); } }
+@media (prefers-reduced-motion:reduce) { button.bell-btn.ring .bell-icon { animation:none; } }
+.bell-panel { position:absolute; top:46px; right:0; z-index:20; width:min(340px, calc(100vw - 24px)); max-height:min(70vh, 520px); overflow:auto; overflow-x:hidden; padding:10px; border-radius:18px; background:var(--solid, #1d1f24); border:1px solid var(--line); box-shadow:var(--shadow); text-align:left; }
+.bell-item { padding:8px 4px 10px; border-bottom:1px solid var(--line); } .bell-item:last-of-type { border-bottom:0; }
+.bell-item p { margin:2px 0; font-size:.9rem; } .bell-item small { color:var(--soft); font-size:.78rem; }
+.bell-acts { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+body.bellframe { background:transparent; min-height:0; margin:0; padding:0; overflow:hidden; }
+body.bellframe #bell-root { position:absolute; top:0; right:0; padding:2px; }
+body.bellframe .bell-panel { position:static; margin-top:6px; width:330px; max-height:460px; }
+html:has(body.bellframe) { background:transparent; }
+body.bellframe::before { display:none; }

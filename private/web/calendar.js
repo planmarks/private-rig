@@ -3,7 +3,7 @@
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const cal = { month: null, picked: null, repeats: {} };
-const MARK = { birthday: "🎂 ", todo: "☐ " };
+const MARK = { birthday: "🎂 ", todo: "☐ ", reminder: "⏰ " };
 
 function longDay(s) {
   const d = new Date(s + "T12:00");
@@ -25,10 +25,11 @@ function eventRow(x, withDay) {
   const d = el("div", undefined, "item"), t = el("span"), a = el("div", undefined, "acts");
   const time = x.start ? x.start + (x.end ? "–" + x.end : "") : "All day";
   t.append((MARK[x.kind] || "") + x.title,
-    el("small", [withDay && longDay(x.on), x.kind === "todo" ? "To do, on " + x.list : time, x.day_of[1] > 1 && `day ${x.day_of[0]} of ${x.day_of[1]}`, x.repeat && cal.repeats[x.repeat]?.toLowerCase(), x.place].filter(Boolean).join(" · ")));
+    el("small", [withDay && longDay(x.on), x.kind === "todo" ? "To do, on " + x.list : x.kind === "reminder" ? "Reminder at " + x.start : time, x.day_of[1] > 1 && `day ${x.day_of[0]} of ${x.day_of[1]}`, x.repeat && cal.repeats[x.repeat]?.toLowerCase(), x.place].filter(Boolean).join(" · ")));
   if (x.kind !== "event") {  // it belongs to a contact or a to-do list
     const open = el("div", undefined, "open"); open.append(t); d.append(open);
-    a.append(x.kind === "birthday" ? btn("Open contact", () => go("contacts")) : btn("Open list", () => go("todo")));
+    a.append(x.kind === "birthday" ? btn("Open contact", () => go("contacts")) : x.kind === "reminder" ? btn("Open reminders", () => go("reminders"))
+      : btn("Open list", () => go("todo")));
   } else {
     const open = btn("", async () => { if (await editEvent(x)) showCalendar("Saved."); }, "open");
     open.append(t); d.append(open);
@@ -76,7 +77,7 @@ async function showCalendar(note = "") {
     if (k === cal.picked) cell.setAttribute("aria-pressed", "true");
     cell.setAttribute("aria-label", longDay(k) + (items.length ? `, ${items.length} event${items.length > 1 ? "s" : ""}` : ""));
     cell.append(el("span", String(d.getDate()), "n"));
-    for (const x of items.slice(0, 3)) cell.append(el("span", (MARK[x.kind] || (x.start ? x.start + " " : "")) + x.title, "ev" + ({ birthday: " bd", todo: " td" }[x.kind] || "")));
+    for (const x of items.slice(0, 3)) cell.append(el("span", (MARK[x.kind] || (x.start ? x.start + " " : "")) + x.title, "ev" + ({ birthday: " bd", todo: " td", reminder: " rm" }[x.kind] || "")));
     if (items.length > 3) cell.append(el("span", `+${items.length - 3} more`, "ev more"));
     if (items.length) cell.append(el("span", "•".repeat(Math.min(items.length, 3)), "dots"));
     grid.append(cell);

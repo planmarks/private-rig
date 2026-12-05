@@ -1,4 +1,4 @@
-"""Changes made from Ask: change a to-do list, add a contact or a calendar event, add a client, make or change an invoice, add a portfolio entry.
+"""Changes made from Ask: set a reminder, change a to-do list, add a contact or a calendar event, add a client, make or change an invoice, add a portfolio entry.
 
 The model only reads the owner's message and fills in fields. Code checks every field, and nothing is saved until
 the owner clicks the button on the card. The chat program cannot click inside My Space's frame, so it can never
@@ -8,7 +8,7 @@ import json
 import re
 import secrets
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from starlette.concurrency import run_in_threadpool
 
@@ -16,11 +16,13 @@ from . import business as biz
 from . import contacts as people
 from . import events as cal
 from . import files, todo
+from . import reminders as rem
 
 CLIENT = ("name", "contact", "address", "reg", "vat", "email", "phone")
 PERSON = ("first", "last", "relationship", "birthday", "address")
 PEOPLE = ("companies", "personal_emails", "business_emails", "phones", "social")
 TODO = ("add", "done", "remove")
+REMIND = ("text", "date", "time", "repeat", "note")
 EVENT = ("title", "date", "end_date", "start", "end", "place", "notes", "repeat")
 PORT = ("title", "client", "date", "role", "skills", "link", "problem", "did", "result")
 NAMES = {"name": "name", "contact": "contact person", "address": "address", "reg": "registration number", "vat": "VAT number",
@@ -49,6 +51,7 @@ W = {
     "change": r"\b(change|modify|edit|fix|update|correct|amend|re-?export|redo|re-?issue|muuda\w*|paranda\w*|uuenda\w*)\b",
     "portfolio": r"\b(portfol\w*|portfoolio\w*)\b",
     "contact": r"\b(contacts?|kontakt\w*)\b",
+    "remind": r"\b(remind\w*|reminders?|meeldetulet\w*)\b",
     "todo": r"\b(to-?dos?|to do|todo\w*|checklist|shopping list|grocery list|tasks?|ulesan\w*|ostunimekir\w*)\b",
     "list": r"\b(lists?|nimekir\w*)\b",
     "tick": r"\b(mark|tick|check off|cross off|done|finished|completed|bought|remove|delete|take off|take .{1,60}? off|kustuta\w*|tehtud|margi\w*)\b",
@@ -68,6 +71,8 @@ def kind_of(question):
     has = {k: bool(re.search(p, t)) for k, p in W.items()}
     if QUESTION.search(t) and not re.search(r"\b(can|could|would|will) you\b|\bplease\b", t):
         return None
+    if has["remind"] and (re.search(r"\bremind me\b|\bremind\b.{0,40}\b(at|on|in|tomorrow|today|every)\b", t) or has["add"] or has["make"]):
+        return "reminder"
     if has["todo"] and (has["add"] or has["tick"] or has["change"]):
         return "todo"
     if has["contact"] and (has["add"] or has["change"]):
@@ -91,7 +96,9 @@ def kind_of(question):
 
 def _schema(kind):
     s = {"type": "string"}
-    if kind == "todo":
+    if kind == "reminder":
+        props = {k: s for k in REMIND}
+    elif kind == "todo":
         props = {"list": s, "due": s, **{k: {"type": "array", "items": s} for k in TODO}}
     elif kind == "event":
         props = {k: s for k in EVENT}
@@ -109,6 +116,10 @@ def _schema(kind):
 
 
 GUIDE = {
+    "reminder": "The owner wants to be reminded of something at a set time. 'text' is what to do, short, without 'remind me to', "
+                "such as 'Call grandma'. 'date' is the day as YYYY-MM-DD: work out words such as tomorrow or next Friday from the days "
+                "listed, and 'in 2 hours' from the time now. 'time' is HH:MM, 24-hour, empty if not given. 'repeat' is daily, weekly, "
+                "monthly or yearly, only if the owner says it repeats. 'note' only for extra details the owner gives.",
     "todo": "The owner wants to change one of their own to-do lists. 'list' is the list's name, such as Shopping. 'add' are new "
             "items, each one short thing. 'done' are items on the list that are done (bought, finished, ticked off). 'remove' are "
             "items to take off the list. Write items in 'done' and 'remove' as they are on the list. 'due' is the day the new "
@@ -146,10 +157,12 @@ async def _fill(model, d, question):
     if d["kind"] == "todo":
         shown = [f"{x['name']}: " + (", ".join([it["text"] for it in x["items"] if not it["done"]][:40]) or "empty") for x in todo.lists()]
         ctx.append("The owner's lists and their open items: " + ("; ".join(shown) or "none yet"))
-    if d["kind"] in ("event", "todo"):
+    if d["kind"] == "reminder":
+        ctx.append(f"The time now is {datetime.now():%H:%M}.")
+    if d["kind"] in ("event", "todo", "reminder"):
         days = [date.today() + timedelta(days=n) for n in range(15)]
         ctx.append("The next days: " + ", ".join(f"{x:%A} {x.isoformat()}" for x in days))
-    if d["kind"] not in ("contact", "event", "todo"):  # the owner's own companies would only be mixed up with the person's
+    if d["kind"] not in ("contact", "event", "todo", "reminder"):  # the owner's own companies would only be mixed up with the person's
         ctx.append("The owner's companies: " + (", ".join(c["name"] for c in d["firms"]) or "none"))
     co = _firm(d)
     if co and d["kind"] in ("invoice", "change"):
@@ -286,6 +299,8 @@ def _missing(d):
         return _event(d)
     if d["kind"] == "todo":
         return _todo(d)
+    if d["kind"] == "reminder":
+        return _reminder(d)
     ask = _company(d)
     if ask:
         return [ask]
@@ -366,6 +381,30 @@ def _person(d):
     return []
 
 
+def _reminder(d):
+    """Questions about a reminder, or [] when it is ready."""
+    data = d["data"]
+    if not data.get("text"):
+        return ["What should I remind you about?"]
+    if not data.get("date"):
+        return ["When should I remind you? Give a day and a time."]
+    r = fold(data.get("repeat")).strip()
+    data["repeat"] = r if r in rem.REPEATS else {"every day": "daily", "every week": "weekly", "every month": "monthly",
+                                                 "every year": "yearly"}.get(r, "")
+    d["guessed"] = not data.get("time")
+    try:
+        got = rem.clean({k: data.get(k, "") for k in REMIND})
+    except files.Bad as e:
+        return [str(e)]
+    if rem.at(got) <= datetime.now() and not got["repeat"]:
+        data["date"] = data["time"] = ""
+        return [f"{rem.when_text(got)} has already passed. When should I remind you?"]
+    if got["repeat"] and rem.at(got) <= datetime.now():
+        got["when"] = rem.next_time(got).isoformat(timespec="minutes")
+    d["reminder"] = got
+    return []
+
+
 def _todo(d):
     """Questions about a change to a to-do list, or [] when it is ready."""
     data, rows = d["data"], todo.lists()
@@ -426,6 +465,11 @@ def _card(d):
     """What the owner sees before saving."""
     data, kind = d["data"], d["kind"]
     co = _firm(d)
+    if kind == "reminder":
+        r = d["reminder"]
+        rows = [("Remind me to", r["text"]), ("When", rem.when_text(r))] + ([("Note", r["note"])] if r["note"] else [])
+        return {"title": "New reminder", "rows": rows, "ok": "Set reminder",
+                "note": "No time was given, so it is at 9:00. Tell me another time to change it." if d.get("guessed") else ""}
     if kind == "todo":
         t = d["todo"]
         rows = [("Add", a + (f" (due {t['due']})" if t["due"] else "")) for a in t["add"]] + [("Done", it["text"]) for it in t["done"]] \
@@ -572,7 +616,10 @@ def save(draft_id):
     if not d or not d.get("ready"):
         raise files.Bad("This draft is gone, or it was saved already. Ask again.")
     data = d["data"]
-    if d["kind"] == "todo":
+    if d["kind"] == "reminder":
+        r = rem.save({**d["reminder"], "id": ""})
+        out = {"text": f"I will remind you: {r['text']}, {rem.when_text(r)}. It shows under the bell then.", "path": "me/" + rem.NOTE}
+    elif d["kind"] == "todo":
         t = d["todo"]
         x = todo.change(t["name"], t["add"], {it["id"] for it in t["done"]}, {it["id"] for it in t["remove"]}, t["due"])
         left = sum(1 for it in x["items"] if not it["done"])

@@ -12,6 +12,7 @@ from . import ask, business, files
 KINDS = {"clients": ("client", "customer", "klien"), "invoices": ("invoic", "arve"), "services": ("servic", "product", "teenus"),
          "companies": ("compan", "firm"), "education": ("educat", "school", "degree"), "experience": ("experienc", "job", "project"),
          "skills": ("skill",), "contacts": ("contact", "kontakt"), "birthdays": ("birthda", "sunnipaev"),
+         "reminders": ("remind", "meeldetulet"),
          "todo": ("todo", "task", "checklist", "shop", "grocer", "ulesan", "ostunimekir"),
          "events": ("event", "calendar", "meet", "appointment", "schedul", "kalend", "sundmus", "kohtumi", "upcom", "agenda", "tomorrow",
                     "busy", "plan")}
@@ -29,6 +30,11 @@ def _size(n, kind):
 
 def _rows(kind, scope):
     """[(owner, file, items, extra)]"""
+    if kind == "reminders":
+        if scope not in ("personal", "both"):
+            return []
+        from . import reminders
+        return [("You", "me/" + reminders.NOTE, [f"{reminders.when_text(r)}: {r['text']}" for r in reminders.reminders() if not r["done"]], "")]
     if kind == "todo":
         if scope not in ("personal", "both"):
             return []
