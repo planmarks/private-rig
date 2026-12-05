@@ -591,6 +591,24 @@ def test_tickers(client, monkeypatch):
     client.post("/api/tickers", json={"tickers": []})
 
 
+def test_metal_tickers(client, monkeypatch):
+    from app import tickers
+    asked = []
+
+    def fake(url, **k):
+        asked.append(url)
+        return b'{"quotes": [{"symbol": "GC=F", "shortname": "Gold Feb 27", "quoteType": "FUTURE"}, {"symbol": "GS", "shortname": "Goldman Sachs", "quoteType": "EQUITY"}]}', url
+    monkeypatch.setattr(tickers, "fetch", fake)
+    assert [x["symbol"] for x in tickers.find("metals")] == ["GC=F", "SI=F", "PL=F", "PA=F", "HG=F"] and not asked  # all, without asking online
+    gold = tickers.find("Gold")
+    assert gold[0] == {"symbol": "GC=F", "name": "Gold (troy oz)", "kind": "metal", "where": "futures, USD"}
+    assert [x["symbol"] for x in gold].count("GC=F") == 1 and "GS" in [x["symbol"] for x in gold]  # other finds stay too
+    assert tickers.find("hõbe")[0]["symbol"] == "SI=F" and tickers.find("xauusd")[0]["symbol"] == "GC=F"
+    assert all(x["kind"] != "metal" for x in tickers.find("Goldman"))
+    assert client.post("/api/tickers", json={"tickers": [{"symbol": "GC=F", "name": "Gold (troy oz)"}]}).status_code == 200
+    client.post("/api/tickers", json={"tickers": []})
+
+
 def test_weather_now(client, monkeypatch):
     W = __import__("app.weather", fromlist=["x"])
     monkeypatch.setattr(W, "chosen", lambda: [{"name": "Aa", "lat": 1, "lon": 2}])

@@ -127,6 +127,8 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Web search and research: search words go to the search services you turn on in Options. Pages are downloaded from their sites.
 - News: feeds and chosen articles are downloaded from their sites. Topic and place names go to your search services only where you turn that on.
 - Markets: the symbols you add or search for go to Yahoo Finance. It is free but unofficial, so it may stop working.
+  Metals (gold, silver, platinum, palladium, copper) can be added with one click under Edit, or found by name, also in
+  Estonian (kuld, hõbe). They show the nearest futures price in US dollars per troy ounce (copper: per pound).
 - News pictures: the computer downloads them from the news sites and keeps them for 7 days.
 - Weather: the places you choose or search for go to Open-Meteo.
 - Chat and Library questions stay on the computer. So does your voice: speech is turned into text here.
@@ -164,6 +166,11 @@ model you choose is downloaded once from Hugging Face, into `/var/lib/local-ai/s
   with **Save in My Space** and **Copy**, until you start a new one.
 - Choose the model and the language under the Transcribe button. Both Rec and Transcribe use them. *Detect* works for
   most speech; choosing the language is more reliable for short messages.
+- **Live words** (shown for big models): Whisper works on 30-second windows, so a big model such as Large v3 Turbo or
+  the TalTech one takes several seconds for each live update on a processor. So a quick model (*Small*, or the rougher
+  but quicker *Base*) writes the grey live words, and the chosen model replaces them with its own text, a few sentences
+  at a time, and does the final text. *Off* uses only the chosen model: live words then come every several seconds.
+  The models load when you open the Transcribe panel, so they are ready when you start.
 
 | Model | Download | Notes |
 |---|---|---|

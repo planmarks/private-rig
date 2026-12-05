@@ -64,6 +64,7 @@
         <meter id="tr-level" min="0" max="1" hidden aria-label="Sound level"></meter></div>
       <label class="tr-field">Model <select id="tr-model"></select></label>
       <label class="tr-field">Language <select id="tr-lang"></select></label>
+      <label class="tr-field" id="tr-preview-row" hidden>Live words <select id="tr-preview"></select></label>
       <p id="tr-hint" class="hint"></p>
       <p id="tr-state" class="st-head" role="status"></p>
     </div>
@@ -115,9 +116,10 @@
           <div id="prices-list"></div>
           <form id="prices-form" hidden>
             <div class="row">
-              <input id="prices-q" placeholder="Company, symbol or EUR/USD" aria-label="Find a stock, currency or crypto">
+              <input id="prices-q" placeholder="Company, symbol, EUR/USD or gold" aria-label="Find a stock, currency, crypto or metal">
               <button>Find</button>
             </div>
+            <div id="prices-metals" role="group" aria-label="Add a metal"></div>
             <div id="prices-found" role="status"></div>
           </form>
         </div>

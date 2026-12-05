@@ -584,6 +584,7 @@ def status_now(since: int = 0):
 class SpeechChoice(BaseModel):
     model: str = Field("", max_length=200)
     language: str = Field("", max_length=5)
+    preview: str | None = Field(None, max_length=20)  # left out: keep the saved one
 
 
 def _speech(fn, *a):
@@ -600,16 +601,18 @@ def speech_status():
 
 @app.post("/api/speech/settings")
 def speech_settings(b: SpeechChoice):
-    if not speech.valid(b.model) or b.language not in speech.LANGS:
+    if not speech.valid(b.model) or b.language not in speech.LANGS or (b.preview is not None and b.preview not in speech.PREVIEWS):
         raise HTTPException(400, "Unknown speech model or language.")
-    config.update(lambda s: s["speech"].update(model=b.model, language=b.language))
-    speech.prepare(b.model)
+    config.update(lambda s: s["speech"].update(model=b.model, language=b.language, **({} if b.preview is None else {"preview": b.preview})))
+    s = speech.settings()
+    speech.prepare(s["model"], speech.preview_for(s["model"], s["preview"]))
     return speech.status()
 
 
 @app.post("/api/speech/prepare")
 def speech_prepare():
-    speech.prepare(speech.settings()["model"])
+    s = speech.settings()
+    speech.prepare(s["model"], speech.preview_for(s["model"], s["preview"]))
     return speech.status()
 
 
@@ -621,7 +624,7 @@ async def speech_once(req: Request):
 
 @app.post("/api/speech/live")
 def speech_live(b: SpeechChoice):
-    return {"id": _speech(speech.live_start, b.model, b.language)}
+    return {"id": _speech(speech.live_start, b.model, b.language, b.preview)}
 
 
 @app.post("/api/speech/live/{i}/audio")

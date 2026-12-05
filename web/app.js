@@ -189,7 +189,7 @@ async function loadPrices() {
 function showPrices() {
   const box = $("prices-list");
   box.textContent = "";
-  if (!myTickers.length) box.append(el("p", "Click Edit to add stocks, currencies or crypto.", "hint"));
+  if (!myTickers.length) box.append(el("p", "Click Edit to add stocks, currencies, crypto or metals.", "hint"));
   for (const t of myTickers) {
     const row = el("div", undefined, "price"), left = el("div"), num = el("div", undefined, "num");
     left.append(el("strong", t.name));
@@ -210,6 +210,21 @@ function showPrices() {
     box.append(row);
   }
 }
+async function showMetals() {  // one click for the metals
+  const box = $("prices-metals");
+  box.textContent = "";
+  let all = [];
+  try { all = await api("/api/tickers/find?" + new URLSearchParams({ q: "metals" })); } catch { return; }
+  const left = all.filter((m) => !myTickers.some((t) => t.symbol === m.symbol));
+  if (!left.length) return;
+  box.append(el("span", "Metals:", "soft"));
+  for (const m of left) {
+    box.append(button("+ " + m.name.replace(/ \(.*/, ""), async () => {
+      if (myTickers.length >= 20) { $("prices-found").textContent = "You can have up to 20."; return; }
+      await saveTickers([...myTickers, m]); showMetals();
+    }));
+  }
+}
 async function saveTickers(list) {
   try { await api("/api/tickers", { tickers: list.map(({ symbol, name }) => ({ symbol, name })) }); }
   catch (e) { $("prices-found").textContent = e.message; return; }
@@ -222,6 +237,7 @@ $("prices-edit").onclick = () => {
   $("prices").classList.toggle("edit", editing);
   $("prices-form").hidden = !editing; $("prices-found").textContent = ""; $("prices-q").value = "";
   showPrices();
+  if (editing) showMetals();
   if (editing) $("prices-q").focus();
 };
 $("prices-form").addEventListener("submit", async (ev) => {

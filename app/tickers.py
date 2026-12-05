@@ -1,4 +1,4 @@
-"""Prices of stocks, currencies and crypto from Yahoo Finance. The service is free but unofficial, so it may change."""
+"""Prices of stocks, currencies, crypto and metals from Yahoo Finance. The service is free but unofficial, so it may change."""
 import json
 import re
 import threading
@@ -14,6 +14,15 @@ BASE = "https://query1.finance.yahoo.com"
 KINDS = {"EQUITY": "stock", "ETF": "fund", "MUTUALFUND": "fund", "INDEX": "index", "CURRENCY": "currency",
          "CRYPTOCURRENCY": "crypto", "FUTURE": "future"}
 FRESH = 300  # seconds
+# metals: the nearest futures price in US dollars (Yahoo has no spot price for them). Words to find them by, also Estonian.
+METALS = [
+    {"symbol": "GC=F", "name": "Gold (troy oz)", "words": ["gold", "kuld", "xau"]},
+    {"symbol": "SI=F", "name": "Silver (troy oz)", "words": ["silver", "hõbe", "hobe", "xag"]},
+    {"symbol": "PL=F", "name": "Platinum (troy oz)", "words": ["platinum", "plaatina", "xpt"]},
+    {"symbol": "PA=F", "name": "Palladium (troy oz)", "words": ["palladium", "pallaadium", "xpd"]},
+    {"symbol": "HG=F", "name": "Copper (pound)", "words": ["copper", "vask"]},
+]
+ALL_METALS = {"metal", "metals", "precious metals", "metallid", "väärismetallid"}
 _cache, _lock = {}, threading.Lock()
 
 
@@ -68,7 +77,12 @@ def prices():
 def find(text):
     """Find symbols by company name, symbol, or a currency pair such as EUR/USD."""
     text = text.strip()[:60]
-    out = []
+    low = text.lower()
+    words = set(re.findall(r"[a-zõäöü]+", low))  # "gold price", "XAU/USD" and "xauusd" find gold; "Goldman" does not
+    out = [{"symbol": m["symbol"], "name": m["name"], "kind": "metal", "where": "futures, USD"} for m in METALS
+           if low in ALL_METALS or any(w in words or w + "usd" in words for w in m["words"])]
+    if low in ALL_METALS:
+        return out
     pair = re.fullmatch(r"([A-Za-z]{3})\s*[/ -]?\s*([A-Za-z]{3})", text)
     if pair:
         a, b = pair[1].upper(), pair[2].upper()

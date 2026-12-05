@@ -42,7 +42,7 @@ SERVICES = {
                "note": "2,500 free searches in total, then paid."},
 }
 DEFAULTS["tickers"] = []
-DEFAULTS["speech"] = {"model": "small", "language": ""}  # speech to text: a Whisper model, and the language ("" = detect)
+DEFAULTS["speech"] = {"model": "small", "language": "", "preview": "small"}  # speech to text: a Whisper model, and the language ("" = detect)
 DEFAULTS["search"] = {
     "mode": "switch",
     "order": list(SERVICES),

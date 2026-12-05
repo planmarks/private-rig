@@ -102,7 +102,7 @@ function spPanel(on) {
   $("to-trans").setAttribute("aria-expanded", on);
   if (on && !$("status").hidden) showStatus(false);  // Activity comes back when it is opened again
   document.body.classList.toggle("statused", on || !$("status").hidden);
-  if (on) spLoadInfo();
+  if (on) { spLoadInfo(); if (!spLive) api("/api/speech/prepare", {}).catch(() => {}); }  // the models load while you get ready
 }
 
 let spLive = null;
@@ -112,15 +112,23 @@ async function spLoadInfo() {
     if (!r.ok) return;
     spInfo = await r.json();
   } catch { return; }
-  const m = $("tr-model"), l = $("tr-lang");
-  m.textContent = ""; l.textContent = "";
+  const m = $("tr-model"), l = $("tr-lang"), p = $("tr-preview");
+  m.textContent = ""; l.textContent = ""; p.textContent = "";
   for (const x of spInfo.models) m.append(Object.assign(el("option", `${x.label} · ${x.ready ? "ready" : x.size || "not downloaded"}`), { value: x.id, title: x.note }));
   for (const [k, n] of Object.entries(spInfo.languages)) l.append(Object.assign(el("option", n), { value: k }));
-  m.value = spInfo.model; l.value = spInfo.language;
-  $("tr-hint").textContent = spInfo.models.find((x) => x.id === spInfo.model)?.note || "";
+  for (const [k, n] of Object.entries(spInfo.previews)) p.append(Object.assign(el("option", n), { value: k }));
+  m.value = spInfo.model; l.value = spInfo.language; p.value = spInfo.preview;
+  spHint();
+}
+function spHint() {  // big models are slow on a processor: then a quick one writes the live words
+  const big = !spInfo.fast.includes(spInfo.model);
+  $("tr-preview-row").hidden = !big;
+  $("tr-hint").textContent = (spInfo.models.find((x) => x.id === spInfo.model)?.note || "") +
+    (big && spInfo.preview ? ". The live words come from a quick model; the chosen one corrects them a little later, sentence by sentence." :
+      big ? ". Live words come only every few seconds with a big model." : "");
 }
 async function spChoose() {
-  try { spInfo = await api("/api/speech/settings", { model: $("tr-model").value, language: $("tr-lang").value }); $("tr-hint").textContent = spInfo.models.find((x) => x.id === spInfo.model)?.note || ""; }
+  try { spInfo = await api("/api/speech/settings", { model: $("tr-model").value, language: $("tr-lang").value, preview: $("tr-preview").value }); spHint(); }
   catch (e) { $("tr-state").textContent = e.message; }
 }
 
@@ -139,7 +147,7 @@ async function spLiveToggle() {
   const go = $("tr-go"), state = $("tr-state");
   go.disabled = true; state.textContent = "Starting…";
   let id;
-  try { id = (await api("/api/speech/live", { model: $("tr-model").value, language: $("tr-lang").value })).id; }
+  try { id = (await api("/api/speech/live", { model: $("tr-model").value, language: $("tr-lang").value, preview: $("tr-preview").value })).id; }
   catch (e) { state.textContent = e.message; go.disabled = false; return; }
   const live = { id, pending: [], sending: false, level: 0, started: Date.now(), error: "" };
   try { live.mic = await spMic((pcm, level) => { if (pcm.byteLength) live.pending.push(pcm); live.level = level; }); }
@@ -149,7 +157,7 @@ async function spLiveToggle() {
   spShowText({});
   go.disabled = false; go.textContent = "Stop"; go.classList.add("on"); go.setAttribute("aria-pressed", "true");
   $("to-trans").classList.add("on"); $("to-trans").textContent = "Transcribing";
-  $("tr-model").disabled = $("tr-lang").disabled = true;
+  $("tr-model").disabled = $("tr-lang").disabled = $("tr-preview").disabled = true;
   live.timer = setInterval(() => spSend(live), 1000);
   live.meter = setInterval(() => {
     $("tr-level").value = live.level;
@@ -187,7 +195,7 @@ async function spLiveStop() {
   } catch (e) { d.error = e.message; }
   go.disabled = false; go.textContent = "Transcribe";
   $("to-trans").classList.remove("on"); $("to-trans").textContent = "Transcribe";
-  $("tr-model").disabled = $("tr-lang").disabled = false;
+  $("tr-model").disabled = $("tr-lang").disabled = $("tr-preview").disabled = false;
   state.textContent = d.error || (d.text ? `${spClock(d.seconds || 0)} transcribed.` : "No speech was heard.");
   spShowText({ settled: d.text }, "No speech was heard. Press Transcribe to try again.");
   spLoadInfo();
@@ -269,6 +277,7 @@ $("rec").title = SP_MIC_OK ? "Say your message; it is written into the box" : SP
 $("tr-go").onclick = spLiveToggle;
 $("tr-model").onchange = spChoose;
 $("tr-lang").onchange = spChoose;
+$("tr-preview").onchange = spChoose;
 $("tr-again").onclick = () => spReview(spLastText);
 $("to-trans").onclick = () => spPanel($("trans").hidden);
 $("trans-close").onclick = () => spPanel(false);

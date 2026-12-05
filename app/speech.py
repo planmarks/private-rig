@@ -5,6 +5,10 @@ downloaded once, from Hugging Face, into the program's own folder.
 
 Live transcription keeps the sound of one session in memory and keeps transcribing the part that is not settled yet.
 When that part grows long, everything but its last sentence is settled, so each pass stays short.
+
+Whisper always works on a 30-second window, so one pass of a big model takes seconds on a processor however little is
+new. So with a big model a small one writes the live words (the preview), and the big one settles them, sentence by
+sentence, a little behind.
 """
 import os
 import re
@@ -31,12 +35,16 @@ HF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95
 CT2 = ["config.json", "model.bin", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"]
 LANGS = {"": "Detect", "et": "Estonian", "en": "English", "fi": "Finnish", "ru": "Russian", "lv": "Latvian", "lt": "Lithuanian",
          "de": "German", "sv": "Swedish", "fr": "French", "es": "Spanish"}
+# the live words while a big model works behind them; "" = the chosen model does both (slow with big models)
+PREVIEWS = {"small": "Small: clearer", "base": "Base: quickest, rough", "": "Off: only the chosen model, slow with big ones"}
+FAST = {"tiny", "base", "small"}  # quick enough to show live words themselves
 SETTLE = 12  # seconds of unsettled sound before the earlier sentences are settled
+SETTLE_BIG = 18  # the same with a preview: the big model works on longer pieces, fewer times
 LONGEST = 25  # one sentence longer than this is settled anyway
 IDLE = 600  # a live session with no sound for this long is dropped
 
-_lock = threading.Lock()  # one model in memory, loaded once
-_loaded: dict = {}  # name -> model
+_lock = threading.Lock()  # models load one at a time
+_loaded: dict = {}  # name -> model; at most two: the chosen one and its preview
 _state = {"loading": "", "error": ""}
 _live: dict = {}
 _live_lock = threading.Lock()
@@ -60,7 +68,13 @@ def label(name):
 
 def settings():
     s = config.load()["speech"]
-    return {"model": s["model"] if valid(s["model"]) else "small", "language": s["language"] if s["language"] in LANGS else ""}
+    return {"model": s["model"] if valid(s["model"]) else "small", "language": s["language"] if s["language"] in LANGS else "",
+            "preview": s["preview"] if s["preview"] in PREVIEWS else "small"}
+
+
+def preview_for(name, preview):
+    """The preview model to use with this one, or "" for none."""
+    return "" if name in FAST or not preview or preview == name else preview
 
 
 def status():
@@ -68,7 +82,7 @@ def status():
     own = [] if s["model"] in MODELS else [{"id": s["model"], "label": label(s["model"]), "size": "", "note": "From Hugging Face: " + s["model"],
                                             "ready": _downloaded(s["model"]), "hf": True}]
     return {"models": own + [{"id": k, "label": v[0], "size": v[1], "note": v[2], "ready": _downloaded(k)} for k, v in MODELS.items()],
-            "languages": LANGS, "loaded": next(iter(_loaded), ""), **_state, **s}
+            "languages": LANGS, "previews": PREVIEWS, "fast": sorted(FAST), "loaded": next(iter(_loaded), ""), **_state, **s}
 
 
 def _repo_dir(name):
@@ -90,14 +104,21 @@ def _fetch(name):
     raise Bad("That Hugging Face model has no faster-whisper (CTranslate2) files. Choose one that has, such as a model with a ct2 folder.")
 
 
-def model(name):
-    """The model, loaded (and downloaded the first time). Only one stays in memory."""
+def _threads(small):
+    n = os.cpu_count() or 2
+    # more than about 8 does not make Whisper faster; a preview runs beside the big model, so it gets a few
+    return max(2, min(4, n // 4)) if small else max(1, min(8, n - 1))
+
+
+def model(name, small=False):
+    """The model, loaded (and downloaded the first time). The chosen one and its preview stay in memory."""
     if not valid(name):
         raise Bad("Unknown speech model.")
     with _lock:
         if name in _loaded:
             return _loaded[name]
-        _loaded.clear()  # free the memory of the one before
+        while len(_loaded) >= 2:
+            _loaded.pop(next(iter(_loaded)))  # free the memory of the oldest
         _state.update(loading=f"{'Getting' if _downloaded(name) else 'Downloading (only the first time)'} the {label(name)} speech model…", error="")
         activity.add("job", _state["loading"])
         try:
@@ -105,7 +126,7 @@ def model(name):
             os.environ.setdefault("HF_HOME", str(folder() / "hub"))
             from faster_whisper import WhisperModel
             folder().mkdir(parents=True, exist_ok=True)
-            m = WhisperModel(name if name in MODELS else _fetch(name), device="cpu", compute_type="int8", cpu_threads=max(1, (os.cpu_count() or 2) - 1),
+            m = WhisperModel(name if name in MODELS else _fetch(name), device="cpu", compute_type="int8", cpu_threads=_threads(small),
                              download_root=str(folder() / "models"))
         except Bad as e:
             _state.update(error=str(e))
@@ -122,11 +143,12 @@ def model(name):
         return m
 
 
-def prepare(name):
-    """Load in the background, so it is ready when the talking ends."""
-    if name in _loaded or _state["loading"]:
+def prepare(name, preview=""):
+    """Load in the background, so it is ready when the talking starts or ends. The preview first: it is needed first."""
+    todo = [(n, n == preview) for n in (preview, name) if n and n not in _loaded]
+    if not todo or _state["loading"]:
         return
-    threading.Thread(target=lambda: _quiet(model, name), daemon=True).start()
+    threading.Thread(target=lambda: [_quiet(model, n, s) for n, s in todo], daemon=True).start()
 
 
 def _quiet(fn, *a):
@@ -168,8 +190,8 @@ def once(raw: bytes, name="", lang=None):
 # ---------- live
 
 class Live:
-    def __init__(self, name, lang):
-        self.id, self.name, self.lang = secrets.token_hex(16), name, lang
+    def __init__(self, name, lang, preview=""):
+        self.id, self.name, self.lang, self.preview = secrets.token_hex(16), name, lang, preview
         self.audio = bytearray()  # all sound of this session
         self.start = 0  # samples before this are settled
         self.settled: list[str] = []
@@ -180,22 +202,27 @@ class Live:
         self.lock = threading.Lock()
         self.done = threading.Event()
         self.done.set()
+        self.peeking = False
+        self.peeked = threading.Event()
+        self.peeked.set()
 
 
-def live_start(name="", lang=None):
+def live_start(name="", lang=None, preview=None):
     s = settings()
-    name, lang = name or s["model"], s["language"] if lang is None else lang
-    if not valid(name) or lang not in LANGS:
+    name, lang, preview = name or s["model"], s["language"] if lang is None else lang, s["preview"] if preview is None else preview
+    if not valid(name) or lang not in LANGS or preview not in PREVIEWS:
         raise Bad("Unknown speech model or language.")
+    preview = preview_for(name, preview)
     with _live_lock:
         for k in [k for k, v in _live.items() if time.time() - v.seen > IDLE]:
             _live.pop(k)
         if len(_live) >= 2:
             raise Bad("Two transcriptions are running already. Stop one first.")
-        x = Live(name, lang)
+        x = Live(name, lang, preview)
         _live[x.id] = x
-    prepare(name)
-    activity.add("job", f"Live transcription started: {label(name)} model, language: {LANGS[lang]}")
+    prepare(name, preview)
+    activity.add("job", f"Live transcription started: {label(name)} model, language: {LANGS[lang]}"
+                 + (f", live words by the {label(preview)} model" if preview else ""))
     return x.id
 
 
@@ -217,13 +244,17 @@ def live_add(i, raw: bytes):
             x.busy = True
             x.done.clear()
             threading.Thread(target=_work, args=(x,), daemon=True).start()
+        if x.preview and not x.peeking:
+            x.peeking = True
+            x.peeked.clear()
+            threading.Thread(target=_peek, args=(x,), daemon=True).start()
     return live_text(i)
 
 
 def live_text(i):
     x = _get(i)
     return {"settled": join(x.settled), "tail": x.tail, "text": join([*x.settled, x.tail]), "seconds": len(x.audio) // (2 * RATE),
-            "loading": _state["loading"], "error": x.error}
+            "loading": _state["loading"], "error": x.error, "preview": label(x.preview) if x.preview else ""}
 
 
 def _pass(x, final=False):
@@ -233,6 +264,8 @@ def _pass(x, final=False):
     audio = samples(raw)
     if len(audio) < RATE // 2 and not final:
         return
+    if x.preview and not final and len(audio) <= SETTLE_BIG * RATE:
+        return  # the preview shows these words; the big model waits for a longer piece
     m = model(x.name)
     segs = _run(m, audio, x.lang, prompt=join(x.settled)[-200:]) if len(audio) >= RATE // 4 else []
     dur = len(audio) / RATE
@@ -243,11 +276,11 @@ def _pass(x, final=False):
         elif dur > SETTLE and len(segs) > 1:
             x.settled += [t for _, _, t in segs[:-1]]
             x.start = start + int(segs[-1][0] * RATE)
-            x.tail = segs[-1][2]
+            x.tail = "" if x.preview else segs[-1][2]  # the preview writes the rest again, from the new start
         elif dur > LONGEST:
             x.settled += [t for _, _, t in segs]
             x.tail, x.start = "", start + len(audio)
-        else:
+        elif not x.preview:
             x.tail = join(t for _, _, t in segs)
 
 
@@ -271,10 +304,35 @@ def _work(x):
         x.done.set()
 
 
+def _peek(x):
+    """The live words: the quick model on the part that is not settled yet, again whenever more sound has come."""
+    try:
+        while True:
+            with x.lock:
+                size, start = len(x.audio), x.start
+                raw = bytes(x.audio[start * 2:])
+            audio = samples(raw)
+            if len(audio) >= RATE // 2:
+                segs = _run(model(x.preview, small=True), audio[-30 * RATE:], x.lang, prompt=join(x.settled)[-200:])
+                with x.lock:
+                    if x.start == start:  # not settled meanwhile: then these words are already old
+                        x.tail = join(t for _, _, t in segs)
+            with x.lock:
+                if len(x.audio) == size:
+                    break
+    except Exception:
+        x.preview = ""  # no live words from the quick model: the chosen model writes them, as without a preview
+    finally:
+        with x.lock:
+            x.peeking = False
+        x.peeked.set()
+
+
 def live_stop(i):
     """The end: transcribe what is left, carefully, and give the whole text."""
     x = _get(i)
     x.done.wait(timeout=600)
+    x.peeked.wait(timeout=60)
     try:
         if not x.error:
             _pass(x, final=True)

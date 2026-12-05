@@ -44,8 +44,8 @@ def sound(seconds, start=0):
 @pytest.fixture()
 def fake(monkeypatch):
     f = Fake()
-    monkeypatch.setattr(speech, "model", lambda name: f)
-    monkeypatch.setattr(speech, "prepare", lambda name: None)
+    monkeypatch.setattr(speech, "model", lambda name, small=False: f)
+    monkeypatch.setattr(speech, "prepare", lambda *a: None)
     yield f
     speech._live.clear()
 
@@ -56,7 +56,7 @@ def test_settings_and_status(client, fake):
     assert client.post("/api/speech/settings", json={"model": "huge", "language": ""}).status_code == 400
     assert client.post("/api/speech/settings", json={"model": "tiny", "language": "xx"}).status_code == 400
     assert client.post("/api/speech/settings", json={"model": "tiny", "language": "et"}).json()["language"] == "et"
-    assert config.load()["speech"] == {"model": "tiny", "language": "et"}
+    assert config.load()["speech"] == {"model": "tiny", "language": "et", "preview": "small"}  # the preview is kept when not sent
     client.post("/api/speech/settings", json={"model": "small", "language": ""})
 
 
@@ -112,10 +112,10 @@ def test_live_limits(client, fake):
 
 
 def test_live_error_is_shown(client, monkeypatch):
-    def broken(name):
+    def broken(name, small=False):
         raise speech.Bad("Speech to text is not installed. Run the installer again.")
     monkeypatch.setattr(speech, "model", broken)
-    monkeypatch.setattr(speech, "prepare", lambda name: None)
+    monkeypatch.setattr(speech, "prepare", lambda *a: None)
     i = client.post("/api/speech/live", json={}).json()["id"]
     client.post(f"/api/speech/live/{i}/audio", content=sound(1), headers={"Content-Type": "application/octet-stream"})
     wait(i)
@@ -181,3 +181,36 @@ def test_transcribe_has_its_own_panel():
     assert 'id="to-trans"' in page and "tr-go" not in activity
     for part in ("tr-go", "tr-model", "tr-lang", "tr-text"):
         assert f'id="{part}"' in trans
+
+
+def test_big_model_gets_live_words_from_a_quick_one(client, monkeypatch):
+    """A big model takes seconds a pass: a quick model writes the live words, the big one settles them later."""
+    big, quick = Fake(), Fake()
+    monkeypatch.setattr(speech, "model", lambda name, small=False: quick if small else big)
+    monkeypatch.setattr(speech, "prepare", lambda *a: None)
+    assert client.post("/api/speech/settings", json={"model": "medium", "language": "et", "preview": "nope"}).status_code == 400
+    assert client.post("/api/speech/settings", json={"model": "medium", "language": "et", "preview": "base"}).json()["preview"] == "base"
+    i = client.post("/api/speech/live", json={"model": "medium", "language": "et", "preview": "base"}).json()["id"]
+    x = speech._live[i]
+    assert x.preview == "base"
+
+    def send(seconds, start):
+        client.post(f"/api/speech/live/{i}/audio", content=sound(seconds, start), headers={"Content-Type": "application/octet-stream"})
+        for _ in range(300):
+            if not x.busy and not x.peeking:
+                return
+            time.sleep(0.01)
+    send(5, 0)
+    d = client.get(f"/api/speech/live/{i}").json()
+    assert d["tail"].split() == ["s0", "s4"] and not d["settled"] and d["preview"] == "Base" and not big.calls  # live words, quickly
+    for s in range(5, 21, 2):
+        send(2, s)
+    d = client.get(f"/api/speech/live/{i}").json()
+    assert big.calls and d["settled"].startswith("s0 s4")  # the big model settled the older sentences
+    assert d["text"].split() == ["s0", "s4", "s8", "s12", "s16", "s20"][: len(d["text"].split())]
+    end = client.post(f"/api/speech/live/{i}/stop", json={}).json()
+    assert end["text"].split() == ["s0", "s4", "s8", "s12", "s16", "s20"] and end["error"] == ""
+    # small models need no preview
+    assert speech.preview_for("small", "base") == "" and speech.preview_for("medium", "") == "" and speech.preview_for(TALTECH, "small") == "small"
+    client.post("/api/speech/settings", json={"model": "small", "language": "", "preview": "small"})
+    speech._live.clear()
