@@ -582,7 +582,7 @@ def status_now(since: int = 0):
 # ---------- speech to text
 
 class SpeechChoice(BaseModel):
-    model: str = Field("", max_length=40)
+    model: str = Field("", max_length=200)
     language: str = Field("", max_length=5)
 
 
@@ -600,7 +600,7 @@ def speech_status():
 
 @app.post("/api/speech/settings")
 def speech_settings(b: SpeechChoice):
-    if b.model not in speech.MODELS or b.language not in speech.LANGS:
+    if not speech.valid(b.model) or b.language not in speech.LANGS:
         raise HTTPException(400, "Unknown speech model or language.")
     config.update(lambda s: s["speech"].update(model=b.model, language=b.language))
     speech.prepare(b.model)

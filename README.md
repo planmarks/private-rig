@@ -172,6 +172,12 @@ model you choose is downloaded once from Hugging Face, into `/var/lib/local-ai/s
 | Large v3 | 3 GB | Best, but slow without a graphics card. |
 | Distil Large v3 | 1.5 GB | Very good, English only. |
 
+**Other models from Hugging Face.** In **Options → Model for each tool → Transcription**, choose *Hugging Face model…*,
+write the model as `owner/name` and press **Save**. Only models with faster-whisper (CTranslate2) files work, at the top
+of the model or in a `ct2` folder; only those files are downloaded. For example
+`TalTechNLP/whisper-large-v3-turbo-et-verbatim-2604` (Estonian, word for word, about 1.6 GB): with it, also choose
+**Estonian** as the language under Transcribe.
+
 Limits: the models run on the processor, not the graphics card (the chat program is kept away from devices for
 safety). Browsers allow the microphone only on `localhost`, so Rec and Transcribe work on the computer itself, not from
 other home devices. The first use of a model waits for its download.

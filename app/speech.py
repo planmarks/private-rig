@@ -7,9 +7,11 @@ Live transcription keeps the sound of one session in memory and keeps transcribi
 When that part grows long, everything but its last sentence is settled, so each pass stays short.
 """
 import os
+import re
 import secrets
 import threading
 import time
+from pathlib import Path
 
 from . import activity, config
 
@@ -24,6 +26,9 @@ MODELS = {
     "large-v3": ("Large v3", "3 GB", "best, slow without a graphics card"),
     "distil-large-v3": ("Distil Large v3", "1.5 GB", "very good, English only"),
 }
+# or a model on Hugging Face, written as owner/name, that has faster-whisper (CTranslate2) files, at the top or in ct2/
+HF = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}")
+CT2 = ["config.json", "model.bin", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"]
 LANGS = {"": "Detect", "et": "Estonian", "en": "English", "fi": "Finnish", "ru": "Russian", "lv": "Latvian", "lt": "Lithuanian",
          "de": "German", "sv": "Swedish", "fr": "French", "es": "Spanish"}
 SETTLE = 12  # seconds of unsettled sound before the earlier sentences are settled
@@ -45,37 +50,66 @@ def folder():
     return config.STATE / "speech"
 
 
+def valid(name):
+    return name in MODELS or bool(HF.fullmatch(name or "")) and ".." not in name
+
+
+def label(name):
+    return MODELS[name][0] if name in MODELS else name.split("/")[-1]
+
+
 def settings():
     s = config.load()["speech"]
-    return {"model": s["model"] if s["model"] in MODELS else "small", "language": s["language"] if s["language"] in LANGS else ""}
+    return {"model": s["model"] if valid(s["model"]) else "small", "language": s["language"] if s["language"] in LANGS else ""}
 
 
 def status():
-    return {"models": [{"id": k, "label": v[0], "size": v[1], "note": v[2], "ready": _downloaded(k)} for k, v in MODELS.items()],
-            "languages": LANGS, "loaded": next(iter(_loaded), ""), **_state, **settings()}
+    s = settings()
+    own = [] if s["model"] in MODELS else [{"id": s["model"], "label": label(s["model"]), "size": "", "note": "From Hugging Face: " + s["model"],
+                                            "ready": _downloaded(s["model"]), "hf": True}]
+    return {"models": own + [{"id": k, "label": v[0], "size": v[1], "note": v[2], "ready": _downloaded(k)} for k, v in MODELS.items()],
+            "languages": LANGS, "loaded": next(iter(_loaded), ""), **_state, **s}
+
+
+def _repo_dir(name):
+    """Where Hugging Face keeps a model: models--owner--name. The built-in names live in Systran's (and others') folders."""
+    return f"models--{name.replace('/', '--')}" if "/" in name else f"models--*-{name}"
 
 
 def _downloaded(name):
-    return any((folder() / "models").glob(f"models--*{name}*/snapshots/*/model.bin"))
+    return any((folder() / "models").glob(f"{_repo_dir(name)}/snapshots/*/model.bin")) or any((folder() / "models").glob(f"{_repo_dir(name)}/snapshots/*/ct2/model.bin"))
+
+
+def _fetch(name):
+    """A Hugging Face model's faster-whisper files: only those, not the rest of the repository. Returns their folder."""
+    from huggingface_hub import snapshot_download
+    root = Path(snapshot_download(name, cache_dir=str(folder() / "models"), allow_patterns=CT2 + ["ct2/" + p for p in CT2]))
+    for d in (root / "ct2", root):
+        if (d / "model.bin").is_file():
+            return str(d)
+    raise Bad("That Hugging Face model has no faster-whisper (CTranslate2) files. Choose one that has, such as a model with a ct2 folder.")
 
 
 def model(name):
     """The model, loaded (and downloaded the first time). Only one stays in memory."""
-    if name not in MODELS:
+    if not valid(name):
         raise Bad("Unknown speech model.")
     with _lock:
         if name in _loaded:
             return _loaded[name]
         _loaded.clear()  # free the memory of the one before
-        _state.update(loading=f"{'Getting' if _downloaded(name) else 'Downloading (only the first time)'} the {MODELS[name][0]} speech model…", error="")
+        _state.update(loading=f"{'Getting' if _downloaded(name) else 'Downloading (only the first time)'} the {label(name)} speech model…", error="")
         activity.add("job", _state["loading"])
         try:
             os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
             os.environ.setdefault("HF_HOME", str(folder() / "hub"))
             from faster_whisper import WhisperModel
             folder().mkdir(parents=True, exist_ok=True)
-            m = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=max(1, (os.cpu_count() or 2) - 1),
+            m = WhisperModel(name if name in MODELS else _fetch(name), device="cpu", compute_type="int8", cpu_threads=max(1, (os.cpu_count() or 2) - 1),
                              download_root=str(folder() / "models"))
+        except Bad as e:
+            _state.update(error=str(e))
+            raise
         except ImportError:
             _state.update(error="Speech to text is not installed. Run the installer again.")
             raise Bad(_state["error"])
@@ -127,7 +161,7 @@ def once(raw: bytes, name="", lang=None):
     if len(audio) < RATE // 4:
         return ""
     m = model(name)
-    activity.add("step", f"Transcribing a recording: {len(audio) / RATE:.0f} seconds, {MODELS[name][0]} model")
+    activity.add("step", f"Transcribing a recording: {len(audio) / RATE:.0f} seconds, {label(name)} model")
     return join(t for _, _, t in _run(m, audio, lang, fast=False))
 
 
@@ -151,7 +185,7 @@ class Live:
 def live_start(name="", lang=None):
     s = settings()
     name, lang = name or s["model"], s["language"] if lang is None else lang
-    if name not in MODELS or lang not in LANGS:
+    if not valid(name) or lang not in LANGS:
         raise Bad("Unknown speech model or language.")
     with _live_lock:
         for k in [k for k, v in _live.items() if time.time() - v.seen > IDLE]:
@@ -161,7 +195,7 @@ def live_start(name="", lang=None):
         x = Live(name, lang)
         _live[x.id] = x
     prepare(name)
-    activity.add("job", f"Live transcription started: {MODELS[name][0]} model, language: {LANGS[lang]}")
+    activity.add("job", f"Live transcription started: {label(name)} model, language: {LANGS[lang]}")
     return x.id
 
 

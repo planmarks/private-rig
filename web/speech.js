@@ -106,7 +106,7 @@ async function spLoadInfo() {
   } catch { return; }
   const m = $("tr-model"), l = $("tr-lang");
   m.textContent = ""; l.textContent = "";
-  for (const x of spInfo.models) m.append(Object.assign(el("option", `${x.label} · ${x.ready ? "ready" : x.size}`), { value: x.id, title: x.note }));
+  for (const x of spInfo.models) m.append(Object.assign(el("option", `${x.label} · ${x.ready ? "ready" : x.size || "not downloaded"}`), { value: x.id, title: x.note }));
   for (const [k, n] of Object.entries(spInfo.languages)) l.append(Object.assign(el("option", n), { value: k }));
   m.value = spInfo.model; l.value = spInfo.language;
   $("tr-hint").textContent = spInfo.models.find((x) => x.id === spInfo.model)?.note || "";

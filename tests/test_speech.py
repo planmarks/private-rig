@@ -136,3 +136,38 @@ def test_page_scripts_load_before_login():
     t = TestClient(main.app)
     assert t.get("/speech.js").status_code == 200  # the login page loads it too
     assert t.get("/mic.js").status_code == 401  # only used after signing in
+
+
+TALTECH = "TalTechNLP/whisper-large-v3-turbo-et-verbatim-2604"
+
+
+def test_hugging_face_model_choice(client, fake):
+    assert speech.valid(TALTECH) and speech.valid("tiny")
+    for bad in ("x", "a/../b", "../x/y", "a/b/c", "/a", "a b/c", "a/" + "b" * 100):
+        assert not speech.valid(bad), bad
+        assert client.post("/api/speech/settings", json={"model": bad, "language": ""}).status_code in (400, 422)
+    s = client.post("/api/speech/settings", json={"model": TALTECH, "language": "et"}).json()
+    assert s["model"] == TALTECH and s["models"][0]["id"] == TALTECH and s["models"][0]["hf"] and not s["models"][0]["ready"]
+    assert client.post("/api/speech/live", json={"model": TALTECH, "language": "et"}).status_code == 200
+    speech._live.clear()
+    client.post("/api/speech/settings", json={"model": "small", "language": ""})
+
+
+def test_hugging_face_files(tmp_path, monkeypatch):
+    import huggingface_hub
+    asked = {}
+
+    def fake_download(repo, cache_dir, allow_patterns):
+        asked.update(repo=repo, patterns=allow_patterns)
+        return str(tmp_path / repo.replace("/", "_"))
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_download)
+    (tmp_path / "a_ct2" / "ct2").mkdir(parents=True)
+    (tmp_path / "a_ct2" / "ct2" / "model.bin").write_bytes(b"x")  # like TalTech's: in a ct2 folder
+    assert speech._fetch("a/ct2").endswith("ct2") and asked["repo"] == "a/ct2"
+    assert "ct2/model.bin" in asked["patterns"] and not any("safetensors" in p or p == "*" for p in asked["patterns"])  # only what faster-whisper needs
+    (tmp_path / "a_top").mkdir()
+    (tmp_path / "a_top" / "model.bin").write_bytes(b"x")
+    assert speech._fetch("a/top") == str(tmp_path / "a_top")
+    (tmp_path / "a_none").mkdir()
+    with pytest.raises(speech.Bad, match="faster-whisper"):
+        speech._fetch("a/none")

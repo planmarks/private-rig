@@ -936,6 +936,37 @@ const browse = async (more) => {
 
 const lines = (t) => t.split("\n").map((x) => x.trim()).filter(Boolean);
 
+// Transcription: a built-in Whisper model, or any faster-whisper model on Hugging Face (owner/name)
+async function optSpeech() {
+  let s;
+  try { s = await api("/api/speech"); } catch { return; }
+  const box = el("div", undefined, "tool-speech"), row = el("label", "Transcription", "tool"), sel = el("select");
+  const own = el("div", undefined, "tool-own"), repo = el("input"), hint = el("p", "", "hint");
+  for (const m of s.models) sel.append(Object.assign(el("option", `${m.hf ? m.id : m.label} · ${m.ready ? "ready" : m.size || "not downloaded"}`), { value: m.id, title: m.note }));
+  sel.append(Object.assign(el("option", "Hugging Face model…"), { value: "" }));
+  sel.value = s.model;
+  repo.placeholder = "owner/name, such as TalTechNLP/whisper-large-v3-turbo-et-verbatim-2604";
+  repo.setAttribute("aria-label", "Hugging Face model"); repo.maxLength = 200;
+  const save = async (model) => {
+    try { await api("/api/speech/settings", { model, language: s.language }); } catch (e) { note(e.message); return; }
+    note("Saved. The model downloads the first time it is used."); loadOptions();
+    if (typeof spLoadInfo === "function") spLoadInfo();  // the Transcribe list in the side panel
+  };
+  own.append(repo, button("Save", () => {
+    const v = repo.value.trim();
+    if (!/^[\w.-]+\/[\w.-]+$/.test(v)) { note("Write the model as owner/name, as on its Hugging Face page."); return; }
+    save(v);
+  }, "main"));
+  own.hidden = true;
+  hint.textContent = "Only models with faster-whisper (CTranslate2) files work. For an Estonian model, also choose Estonian in Transcribe.";
+  hint.hidden = true;
+  sel.onchange = () => {
+    own.hidden = hint.hidden = sel.value !== "";
+    if (sel.value) save(sel.value); else repo.focus();
+  };
+  row.append(sel); box.append(row, own, hint); $("tools").append(box);
+}
+
 let fillForms = true;
 const loadOptions = act(async () => {
   const fill = fillForms;
@@ -954,6 +985,7 @@ const loadOptions = act(async () => {
     sel.onchange = act(async () => { await api("/api/options/model", { tool: k, model: sel.value }); note("Saved."); });
     row.append(sel); $("tools").append(row);
   }
+  optSpeech();
   const hw = o.hardware;
   const vram = Math.max(0, ...(hw?.cards || []).map((c) => c.gb));
   $("hardware").textContent = hw ? `This computer: ${hw.ram} GB memory, ${hw.cards.map((c) => `${c.name} with ${c.gb} GB`).join(", ") || "no usable graphics card"}. Suggested model: ${hw.model}.` : "";

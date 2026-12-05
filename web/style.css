@@ -127,6 +127,7 @@ input[type=checkbox] { width:22px; height:22px; min-height:0; margin:0; padding:
 
 /* options */
 .tool { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); } .tool:last-child { border:0; } .tool label { margin:0; } .tool select { width:auto; min-width:46%; max-width:60%; }
+.tool-own { display:flex; gap:8px; padding:0 0 8px; } .tool-own input { flex:1; }
 #models, #library, #docs { list-style:none; padding:0; margin:0 0 14px; }
 #models li, #library li, #docs li { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 #models button, #library button, #docs button { min-height:40px; padding:4px 16px; }
