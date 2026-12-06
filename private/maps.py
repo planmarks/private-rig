@@ -41,7 +41,7 @@ REGIONS["world"] = {"id": "world", "name": "Whole world (less detail)", "in": ""
 DATA = config.STATE / "maps"  # public map files only
 ZOOM = 15  # the most detail Protomaps has
 MOST_TILES = 3_000_000  # a bigger country gets less detail, so the list of tiles fits in memory
-MOST_MAPS, MOST_ITEMS, MOST_STOPS, MOST_CORNERS = 50, 2000, 25, 500
+MOST_MAPS, MOST_ITEMS, MOST_STOPS, MOST_CORNERS, MOST_GROUPS = 50, 2000, 25, 500, 50
 ICONS = ("📍", "🏠", "💼", "⭐", "❤️", "🍽️", "☕", "🍺", "🛒", "⛽", "🅿️", "🏥", "💊", "🏫", "🏨", "⛺", "✈️", "🚉", "🚗",
          "🚲", "🚶", "⛰️", "🌲", "🏖️", "🎣", "🏋️", "⛪", "🏛️", "🎭", "📷", "🐾", "🛠️", "⚠️", "🚩")
 COLORS = ("#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899", "#e5e7eb")
@@ -69,9 +69,15 @@ def data():
     maps = [m for m in d.get("maps", []) if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]]
     for m in maps:
         m["name"] = str(m.get("name") or "My map")[:80]
+        m["groups"] = [{"id": g["id"], "name": str(g.get("name") or "Group")[:80], "hidden": bool(g.get("hidden"))}
+                       for g in m.get("groups", []) if isinstance(g, dict) and isinstance(g.get("id"), str) and g["id"]]
+        ids = {g["id"] for g in m["groups"]}
         m["items"] = [x for x in m.get("items", []) if isinstance(x, dict) and x.get("id") and x.get("kind") in KINDS]
+        for x in m["items"]:
+            x["group"] = x.get("group") if x.get("group") in ids else ""
+        m["loose_hidden"] = bool(m.get("loose_hidden"))  # the things in no group
     if not maps:
-        maps = [{"id": "main", "name": "My map", "items": []}]
+        maps = [{"id": "main", "name": "My map", "items": [], "groups": [], "loose_hidden": False}]
     view = d.get("view") if isinstance(d.get("view"), dict) else None
     return {"maps": maps, "view": view}
 
@@ -104,7 +110,13 @@ def _note(d):
     t = "# My maps\nYour places, routes and areas. Change them in My Space, Tools, My Maps.\n"
     for m in d["maps"]:
         t += f"\n## {m['name']}\n"
-        t += "".join(f"- {describe_item(x)}\n" for x in m["items"]) or "Nothing marked yet.\n"
+        if not m["items"]:
+            t += "Nothing marked yet.\n"
+        for g in [*m["groups"], {"id": "", "name": "Not in a group"}]:
+            got = [x for x in m["items"] if x["group"] == g["id"]]
+            if got and (m["groups"] or g["id"]):
+                t += f"\n### {g['name']}\n"
+            t += "".join(f"- {describe_item(x)}\n" for x in got)
     return t
 
 
@@ -158,12 +170,15 @@ def area_text(points):
     return f"{a / 1e6:,.2f} km²" if a >= 1e6 else f"{a / 1e4:,.2f} ha" if a >= 1e4 else f"{round(a):,} m²"
 
 
-def clean(x, old=None):
+def clean(x, old=None, groups=()):
     kind = x.get("kind") if not old else old["kind"]
     if kind not in KINDS:
         raise files.Bad("Choose a place, a route or an area.")
     out = {"id": old["id"] if old else _id(), "kind": kind, "name": _text(x.get("name"), 120) or KINDS[kind],
            "note": _text(x.get("note"), 2000), "color": x.get("color") if COLOR.fullmatch(str(x.get("color") or "")) else COLORS[5]}
+    if x.get("group") and x["group"] not in groups:
+        raise files.Bad("That group is gone. Reload the page.")
+    out["group"] = x.get("group") or ""
     if kind == "place":
         out["lon"], out["lat"] = _point(x, "The place")
         out["icon"] = x.get("icon") if x.get("icon") in ICONS else ICONS[0]
@@ -202,7 +217,7 @@ def save_map(m):
         else:
             if len(d["maps"]) >= MOST_MAPS:
                 raise files.Bad(f"You can keep up to {MOST_MAPS} maps.")
-            got = {"id": _id(), "name": name, "items": []}
+            got = {"id": _id(), "name": name, "items": [], "groups": [], "loose_hidden": False}
             d["maps"].append(got)
         _store(d)
         return got
@@ -233,7 +248,7 @@ def save_item(mid, x):
             raise files.Bad("That was removed meanwhile. Reload the page.")
         if at is None and sum(len(y["items"]) for y in d["maps"]) >= MOST_ITEMS:
             raise files.Bad(f"You can keep up to {MOST_ITEMS} places, routes and areas.")
-        got = clean(x, m["items"][at] if at is not None else None)
+        got = clean(x, m["items"][at] if at is not None else None, {g["id"] for g in m["groups"]})
         if at is None:
             m["items"].append(got)
         else:
@@ -252,6 +267,73 @@ def remove_item(mid, iid):
         _store(d)
 
 
+def save_group(mid, g):
+    """A new group, or a new name for one."""
+    with files._lock:
+        d = data()
+        m = _map(d, mid)
+        name = _text(g.get("name"), 80)
+        if not name:
+            raise files.Bad("Give the group a name.")
+        got = next((x for x in m["groups"] if x["id"] == g.get("id")), None)
+        if g.get("id") and not got:
+            raise files.Bad("That group is gone. Reload the page.")
+        if any(x["name"].lower() == name.lower() and x is not got for x in m["groups"]):
+            raise files.Bad("This map has a group with that name already.")
+        if got:
+            got["name"] = name
+        else:
+            if len(m["groups"]) >= MOST_GROUPS:
+                raise files.Bad(f"A map can have up to {MOST_GROUPS} groups.")
+            got = {"id": _id(), "name": name, "hidden": False}
+            m["groups"].append(got)
+        _store(d)
+        return got
+
+
+def remove_group(mid, gid):
+    """The group goes; what was in it stays, in no group."""
+    with files._lock:
+        d = data()
+        m = _map(d, mid)
+        if not any(g["id"] == gid for g in m["groups"]):
+            raise files.Bad("That group was removed already.")
+        m["groups"] = [g for g in m["groups"] if g["id"] != gid]
+        for x in m["items"]:
+            if x["group"] == gid:
+                x["group"] = ""
+        _store(d)
+
+
+def show_group(mid, gid, shown):
+    """Show or hide a group on the map. '' is everything in no group."""
+    with files._lock:
+        d = data()
+        m = _map(d, mid)
+        if gid:
+            g = next((g for g in m["groups"] if g["id"] == gid), None)
+            if not g:
+                raise files.Bad("That group is gone. Reload the page.")
+            g["hidden"] = not shown
+        else:
+            m["loose_hidden"] = not shown
+        biz._write(_folder() / FILE, json.dumps(d, ensure_ascii=False, indent=1))  # the note does not change
+
+
+def move_group(mid, gid, step):
+    """Move a group up (-1) or down (1) in the list."""
+    with files._lock:
+        d = data()
+        m = _map(d, mid)
+        at = next((n for n, g in enumerate(m["groups"]) if g["id"] == gid), None)
+        if at is None:
+            raise files.Bad("That group is gone. Reload the page.")
+        to = at + (1 if step > 0 else -1)
+        if 0 <= to < len(m["groups"]):
+            m["groups"][at], m["groups"][to] = m["groups"][to], m["groups"][at]
+            _store(d)
+
+
 def save_view(v):
     with files._lock:
         d = data()
@@ -263,7 +345,8 @@ def save_view(v):
 def describe():
     """For Ask: (lines, extra)."""
     d = data()
-    items = [f"{m['name']}: {describe_item(x)}" for m in d["maps"] for x in m["items"]]
+    names = {g["id"]: g["name"] for m in d["maps"] for g in m["groups"]}
+    items = [f"{m['name']}" + (f", {names[x['group']]}" if x["group"] else "") + f": {describe_item(x)}" for m in d["maps"] for x in m["items"]]
     return items, ""
 
 

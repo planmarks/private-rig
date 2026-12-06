@@ -29,6 +29,24 @@ class ItemId(BaseModel):
     id: str = Field(max_length=40)
 
 
+class Group(BaseModel):
+    map: str = Field(max_length=40)
+    id: str = Field("", max_length=40)
+    name: str = Field("", max_length=200)
+
+
+class Shown(BaseModel):
+    map: str = Field(max_length=40)
+    id: str = Field("", max_length=40)
+    shown: bool
+
+
+class Step(BaseModel):
+    map: str = Field(max_length=40)
+    id: str = Field(max_length=40)
+    step: int = Field(ge=-1, le=1)
+
+
 class Route(BaseModel):
     stops: list[dict[str, Any]] = Field(max_length=maps.MOST_STOPS)
     mode: str = Field("auto", max_length=20)
@@ -74,6 +92,29 @@ def save_item(b: Item):
 @api.post("/item/remove")
 def remove_item(b: ItemId):
     maps.remove_item(b.map, b.id)
+    return {"ok": True}
+
+
+@api.post("/group")
+def save_group(b: Group):
+    return maps.save_group(b.map, {"id": b.id, "name": b.name})
+
+
+@api.post("/group/remove")
+def remove_group(b: ItemId):
+    maps.remove_group(b.map, b.id)
+    return {"ok": True}
+
+
+@api.post("/group/show")
+def show_group(b: Shown):
+    maps.show_group(b.map, b.id, b.shown)
+    return {"ok": True}
+
+
+@api.post("/group/move")
+def move_group(b: Step):
+    maps.move_group(b.map, b.id, b.step)
     return {"ok": True}
 
 

@@ -170,3 +170,36 @@ def test_check_helper_gives_only_map_files(monkeypatch):
     r = t.post("/map/part", json={"url": "https://download.geofabrik.de/europe/estonia-latest.osm.pbf", "start": 0, "length": 3}, headers=h)
     assert r.content == b"abc" and r.headers["x-total"] == "99"
     assert t.post("/map/part", json={"url": PLANET, "start": 0, "length": 3}).status_code == 403
+
+
+def test_groups(clean):
+    c = clean  # noqa: F811
+    mid = c.get("/api/maps").json()["maps"][0]["id"]
+    shops = c.post("/api/maps/group", json={"map": mid, "name": "Shops"}).json()
+    trips = c.post("/api/maps/group", json={"map": mid, "name": "Trips"}).json()
+    assert shops["hidden"] is False
+    assert c.post("/api/maps/group", json={"map": mid, "name": "shops"}).status_code == 400  # the same name twice
+    a = c.post("/api/maps/item", json={"map": mid, "item": {"kind": "place", "name": "Market", "lon": 24.7, "lat": 59.4, "group": shops["id"]}}).json()
+    b = c.post("/api/maps/item", json={"map": mid, "item": {"kind": "zone", "shape": "circle", "name": "Lake", "lon": 24.8, "lat": 59.3, "radius": 300, "group": trips["id"]}}).json()
+    loose = c.post("/api/maps/item", json={"map": mid, "item": {"kind": "place", "name": "Bench", "lon": 24.6, "lat": 59.4}}).json()
+    assert (a["group"], b["group"], loose["group"]) == (shops["id"], trips["id"], "")
+    assert c.post("/api/maps/item", json={"map": mid, "item": {"kind": "place", "lon": 1, "lat": 1, "group": "nope"}}).status_code == 400
+    note = (files.ROOT / "me" / maps.NOTE).read_text(encoding="utf-8")
+    assert note.index("### Shops") < note.index("Market") < note.index("### Trips") < note.index("Lake") < note.index("### Not in a group") < note.index("Bench")
+    # hiding is kept
+    assert c.post("/api/maps/group/show", json={"map": mid, "id": shops["id"], "shown": False}).json()["ok"]
+    c.post("/api/maps/group/show", json={"map": mid, "id": "", "shown": False})
+    m = c.get("/api/maps").json()["maps"][0]
+    assert [g["hidden"] for g in m["groups"]] == [True, False] and m["loose_hidden"]
+    # order, rename, moving an item, delete
+    c.post("/api/maps/group/move", json={"map": mid, "id": trips["id"], "step": -1})
+    c.post("/api/maps/group", json={"map": mid, "id": trips["id"], "name": "Day trips"})
+    c.post("/api/maps/item", json={"map": mid, "item": {**loose, "group": trips["id"]}})
+    m = c.get("/api/maps").json()["maps"][0]
+    assert [g["name"] for g in m["groups"]] == ["Day trips", "Shops"]
+    assert {x["name"]: x["group"] for x in m["items"]}["Bench"] == trips["id"]
+    assert c.post("/api/maps/group/remove", json={"map": mid, "id": trips["id"]}).json()["ok"]
+    m = c.get("/api/maps").json()["maps"][0]
+    assert [g["name"] for g in m["groups"]] == ["Shops"] and len(m["items"]) == 3
+    assert {x["name"]: x["group"] for x in m["items"]} == {"Market": shops["id"], "Lake": "", "Bench": ""}
+    assert any("Shops: Place: Market" in line for line in maps.describe()[0])

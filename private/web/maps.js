@@ -1,6 +1,6 @@
 "use strict";
 // My Maps: your places, routes and areas on a dark offline map. The map viewer (MapLibre) loads the first time.
-const mm = { lib: null, map: null, d: null, cur: "", edit: null, pins: [], handles: [], turn: 0, poll: 0, token: "", version: -1, filter: "", side: "list" };
+const mm = { lib: null, map: null, d: null, cur: "", edit: null, pins: [], handles: [], turn: 0, poll: 0, token: "", version: -1, filter: "", side: "list", closed: new Set(), lastGroup: "" };
 const MM_KIND = { place: "Place", route: "Route", zone: "Area" };
 
 function mmScript(src) {
@@ -59,7 +59,12 @@ function mmDetail(x) {
   if (x.shape === "circle") return `Circle, ${mmDist(x.radius)} radius, ${mmAreaText(Math.PI * x.radius ** 2)}`;
   return `${x.points.length} corners, ${mmAreaText(mmArea(x.points))}`;
 }
-const mmItems = () => (mm.d.maps.find((m) => m.id === mm.cur) || mm.d.maps[0]).items;
+const mmMap = () => mm.d.maps.find((m) => m.id === mm.cur) || mm.d.maps[0];
+const mmItems = () => mmMap().items;
+function mmHidden() {  // the groups not shown on the map; "" is everything in no group
+  const m = mmMap();
+  return new Set([...m.groups.filter((g) => g.hidden).map((g) => g.id), ...(m.loose_hidden ? [""] : [])]);
+}
 
 async function showMaps(note = "") {
   const box = $("maps");
@@ -145,7 +150,7 @@ function mmFeature(x, extra = {}) {
 
 function mmDraw() {
   if (!mm.map || !mm.map.getSource("mine")) return;
-  const skip = mm.edit && mm.edit.x.id, items = mmItems().filter((x) => x.id !== skip);
+  const skip = mm.edit && mm.edit.x.id, off = mmHidden(), items = mmItems().filter((x) => x.id !== skip && !off.has(x.group || ""));
   mm.map.getSource("mine").setData({ type: "FeatureCollection", features: items.map((x) => mmFeature(x)).filter(Boolean) });
   for (const p of mm.pins) p.remove();
   mm.pins = items.filter((x) => x.kind === "place").map((x) => {
@@ -209,31 +214,65 @@ function mmSide(note = "") {
   const add = el("div", undefined, "mm-add");
   add.setAttribute("role", "group"); add.setAttribute("aria-label", "Add to the map");
   for (const [label, x] of [["📍 Place", { kind: "place" }], ["🛣️ Route", { kind: "route", mode: "auto", stops: [] }], ["⬠ Area", { kind: "zone", shape: "polygon", points: [] }], ["◯ Circle", { kind: "zone", shape: "circle" }]])
-    add.append(btn(label, () => mmEdit({ ...x, id: "", name: "", note: "", color: x.kind === "route" ? "#3b82f6" : x.kind === "zone" ? "#22c55e" : "#ef4444", icon: "📍" })));
+    add.append(btn(label, () => mmEdit({ ...x, id: "", name: "", note: "", group: mmMap().groups.some((g) => g.id === mm.lastGroup) ? mm.lastGroup : "", color: x.kind === "route" ? "#3b82f6" : x.kind === "zone" ? "#22c55e" : "#ef4444", icon: "📍" })));
   s.append(head, menu, add, msg);
   if (!mm.d.map) msg.textContent = "Download a map first, in Map settings.";
-  const items = mmItems(), list = el("div", undefined, "mm-list");
+  const m = mmMap(), items = mmItems(), list = el("div", undefined, "mm-list");
+  const gh = el("div", undefined, "mm-ghead");
+  gh.append(el("h3", "Groups"), btn("+ New group", act(async () => { if (await mmNewGroup()) mmSide(); }), "small"));
   if (items.length > 6) {
     const f = el("input");
     f.type = "search"; f.placeholder = "Find on this map"; f.setAttribute("aria-label", "Find on this map"); f.value = mm.filter;
     f.oninput = () => { mm.filter = f.value; fill(); };
     s.append(f);
   }
-  s.append(list);
+  s.append(gh, list);
+  const row = (x, off) => {
+    const r = el("div", undefined, "mm-item" + (off ? " off" : "")), open = btn("", () => { mmFit(x); if (x.kind === "place" && !off) mmPopup(x.id, [x.lon, x.lat]); }, "mm-open");
+    const mark = el("span", x.kind === "place" ? x.icon : "", "mm-mark " + x.kind + (x.shape === "circle" ? " circle" : ""));
+    mark.style.setProperty("--c", x.color);
+    const t = el("span");
+    t.append(el("b", x.name), el("small", mmDetail(x)));
+    open.append(mark, t);
+    r.append(open, btn("Edit", () => mmEdit(x)));
+    return r;
+  };
   const fill = () => {
     list.textContent = "";
-    const q = mm.filter.trim().toLowerCase(), got = items.filter((x) => !q || (x.name + " " + x.note).toLowerCase().includes(q));
-    if (!items.length) list.append(el("p", "Nothing here yet. Add a place, a route or an area above, then click the map.", "hint"));
-    else if (!got.length) list.append(el("p", "Nothing found.", "hint"));
-    for (const x of got) {
-      const r = el("div", undefined, "mm-item"), open = btn("", () => { mmFit(x); if (x.kind === "place") mmPopup(x.id, [x.lon, x.lat]); }, "mm-open");
-      const mark = el("span", x.kind === "place" ? x.icon : x.kind === "route" ? "" : "", "mm-mark " + x.kind + (x.shape === "circle" ? " circle" : ""));
-      mark.style.setProperty("--c", x.color);
-      const t = el("span");
-      t.append(el("b", x.name), el("small", mmDetail(x)));
-      open.append(mark, t);
-      r.append(open, btn("Edit", () => mmEdit(x)));
-      list.append(r);
+    const q = mm.filter.trim().toLowerCase(), hit = (x) => !q || (x.name + " " + x.note).toLowerCase().includes(q);
+    if (!items.length && !m.groups.length) { list.append(el("p", "Nothing here yet. Add a place, a route or an area above, then click the map. Groups keep them in order, and each group can be shown or hidden.", "hint")); return; }
+    if (q && !items.some(hit)) { list.append(el("p", "Nothing found.", "hint")); return; }
+    for (const g of [...m.groups, { id: "", name: "Not in a group", hidden: m.loose_hidden }]) {
+      const got = items.filter((x) => (x.group || "") === g.id && hit(x));
+      if (!g.id && !got.length) continue;  // "Not in a group" only when something is
+      if (q && !got.length) continue;
+      const box = el("section", undefined, "mm-group" + (g.hidden ? " off" : "")), head = el("div", undefined, "mm-ghrow");
+      const eye = el("input");
+      eye.type = "checkbox"; eye.checked = !g.hidden; eye.title = g.hidden ? "Hidden on the map: click to show" : "Shown on the map: click to hide";
+      eye.setAttribute("aria-label", `Show ${g.name} on the map`);
+      eye.onchange = act(() => mmShow(g, eye.checked));
+      const shut = mm.closed.has(g.id || "-") && !q;
+      const name = btn("", () => { if (mm.closed.has(g.id || "-")) mm.closed.delete(g.id || "-"); else mm.closed.add(g.id || "-"); fill(); }, "mm-gname");
+      name.setAttribute("aria-expanded", !shut);
+      name.append(el("span", shut ? "▸" : "▾", "mm-caret"), el("b", g.name), el("small", ` ${items.filter((x) => (x.group || "") === g.id).length}`));
+      head.append(eye, name);
+      const menu = el("div", undefined, "tools mm-gmenu");
+      menu.hidden = true;
+      if (g.id) {
+        const more = btn("⋯", () => { menu.hidden = !menu.hidden; }, "mm-icon");
+        more.setAttribute("aria-label", `Choices for ${g.name}`);
+        head.append(more);
+        const at = m.groups.indexOf(g), up = btn("↑ Up", act(() => mmMoveGroup(g, -1))), down = btn("↓ Down", act(() => mmMoveGroup(g, 1)));
+        up.disabled = at === 0; down.disabled = at === m.groups.length - 1;
+        menu.append(btn("Rename", act(() => mmRenameGroup(g))), up, down, btn("Delete group", act(() => mmDeleteGroup(g)), "danger"));
+      }
+      box.append(head);
+      if (g.id) box.append(menu);
+      if (!shut) {
+        for (const x of got) box.append(row(x, g.hidden));
+        if (!got.length) box.append(el("p", "Empty. Choose this group when you add or edit something.", "hint"));
+      }
+      list.append(box);
     }
   };
   fill();
@@ -259,6 +298,43 @@ async function mmDeleteMap() {
   const m = mm.d.maps.find((x) => x.id === mm.cur);
   if (await question({ title: "Delete map", text: `Delete "${m.name}" and the ${m.items.length} things on it? This cannot be undone. Earlier versions of the My maps note keep a copy.`, ok: "Delete", danger: true }) !== "yes") return;
   await post("/api/maps/map/remove", { id: m.id }); mm.cur = ""; await showMaps("Map deleted.");
+}
+
+// ---------- groups: each can be shown or hidden on the map
+
+async function mmShow(g, shown) {
+  await post("/api/maps/group/show", { map: mm.cur, id: g.id, shown });
+  if (g.id) g.hidden = !shown; else mmMap().loose_hidden = !shown;
+  mmDraw(); mmSide();
+}
+async function mmNewGroup() {
+  const n = await question({ title: "New group", label: "Name", value: "", ok: "Create" });
+  if (!n) return null;
+  const g = await post("/api/maps/group", { map: mm.cur, name: n });
+  mmMap().groups.push(g);
+  return g;
+}
+async function mmRenameGroup(g) {
+  const n = await question({ title: "Rename group", label: "Name", value: g.name, ok: "Rename" });
+  if (!n || n === g.name) return;
+  const got = await post("/api/maps/group", { map: mm.cur, id: g.id, name: n });
+  g.name = got.name; mmSide();
+}
+async function mmMoveGroup(g, step) {
+  await post("/api/maps/group/move", { map: mm.cur, id: g.id, step });
+  const gs = mmMap().groups, at = gs.indexOf(g), to = at + step;
+  if (to >= 0 && to < gs.length) [gs[at], gs[to]] = [gs[to], gs[at]];
+  mmSide();
+}
+async function mmDeleteGroup(g) {
+  const n = mmItems().filter((x) => x.group === g.id).length;
+  if (await question({ title: "Delete group", text: `Delete the group "${g.name}"?` + (n ? ` The ${n} things in it stay on the map, in no group.` : ""), ok: "Delete", danger: true }) !== "yes") return;
+  await post("/api/maps/group/remove", { map: mm.cur, id: g.id });
+  const m = mmMap();
+  m.groups = m.groups.filter((y) => y !== g);
+  for (const x of m.items) if (x.group === g.id) x.group = "";
+  if (mm.lastGroup === g.id) mm.lastGroup = "";
+  mmDraw(); mmSide("Group deleted.");
 }
 
 // ---------- adding and changing a place, route or area
@@ -357,6 +433,20 @@ function mmEditor(s, msg) {
   const note = el("textarea"); note.rows = 2; note.maxLength = 2000; note.value = x.note; note.placeholder = "Note"; note.setAttribute("aria-label", "Note");
   note.oninput = () => { x.note = note.value; };
   s.append(name, note);
+  const grp = el("select");
+  grp.id = "mm-group";
+  const fillGroups = () => {
+    grp.textContent = "";
+    for (const [v, t] of [["", "No group"], ...mmMap().groups.map((g) => [g.id, g.name + (g.hidden ? " (hidden)" : "")]), ["+", "New group…"]]) { const o = el("option", t); o.value = v; grp.append(o); }
+    grp.value = x.group || "";
+  };
+  fillGroups();
+  grp.onchange = act(async () => {
+    if (grp.value === "+") { const g = await mmNewGroup(); if (g) x.group = g.id; fillGroups(); return; }
+    x.group = grp.value;
+  });
+  const gl = el("label", "Group"); gl.htmlFor = "mm-group";
+  s.append(gl, grp);
   // colors
   const cs = el("div", undefined, "mm-colors");
   cs.setAttribute("role", "group"); cs.setAttribute("aria-label", "Color");
@@ -441,9 +531,11 @@ async function mmSave() {
     const got = await post("/api/maps/item", { map: mm.cur, item: body });
     const items = mmItems(), at = items.findIndex((y) => y.id === got.id);
     if (at >= 0) items[at] = got; else items.push(got);
+    mm.lastGroup = got.group;
+    if (mm.closed.has(got.group || "-")) mm.closed.delete(got.group || "-");
     mmStop();
     const n = $("mm-msg");
-    if (n) n.textContent = "Saved.";
+    if (n) n.textContent = mmHidden().has(got.group) ? "Saved. Its group is hidden on the map: tick the group to show it." : "Saved.";
   } catch (e) { const n = $("mm-msg"); if (n) { n.textContent = e.message; n.className = "error"; } }
 }
 async function mmDelete() {

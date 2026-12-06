@@ -204,6 +204,10 @@ internet: the map and the road data are kept on the computer.
   edge, or type the radius. The size inside is shown.
 - Click anything on the map or in the list to see it, and **Edit** to change or delete it. Keep several maps (⋯ next
   to the map name): for example Trips and Favourite places.
+- **Groups:** click **+ New group** (or choose **New group…** in the Group list while editing) and put places, routes,
+  areas and circles into groups, for example Shops, Friends and Trips. Tick or untick a group to show or hide it on the
+  map; that is remembered. Click a group's name to fold it, and its ⋯ to rename it, move it up or down, or delete it
+  (what was in it stays, in no group). Things in no group are under **Not in a group**, which can be hidden too.
 
 Your places, routes and areas are kept in About me, with a readable note, `My maps.md`, so Ask can use them. The map
 files are in My Space's own folder (`/var/lib/local-private/maps`), not with your files. Road routes need Python 3.12 or
