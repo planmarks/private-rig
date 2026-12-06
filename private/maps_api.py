@@ -1,7 +1,7 @@
 """The web addresses for My Maps: your maps, the offline map file, road routes and country downloads."""
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -130,6 +130,13 @@ def route(b: Route):
 def view(b: View):
     maps.save_view(b.model_dump())
     return {"ok": True}
+
+
+@api.get("/search")
+def search(q: str = Query(max_length=200), lon: float | None = None, lat: float | None = None):
+    """Addresses, streets, towns and named places, from the countries on this computer."""
+    near = (lon, lat) if lon is not None and lat is not None else None
+    return {"results": maps.find(q[:200], near) if not maps.searching() else [], "why": maps.searching()}
 
 
 @api.get("/regions")

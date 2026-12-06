@@ -196,6 +196,12 @@ internet: the map and the road data are kept on the computer.
   road data, and then the road routes are built. That takes a while; you can use My Space meanwhile. Add more countries
   the same way, remove them with **Remove**, and get the newest map with **Update all to the newest map**. Big countries
   (such as Russia or the USA) get less detail, so they fit; a state or province of them can be added instead.
+- **Search:** type an address, street, town or a named place (a shop, café, school) in the box on the map, for example
+  `Narva mnt 7 Tallinn` or `Pärnu`. Short forms (mnt, tn, pst) and letters without accents work. Coordinates such as
+  `59.437, 24.753` work too, and so do the names of your own places. Pick a result to go there, then **Save as place**
+  or **Route from here**. While you draw, a result is added instead: as the next route stop, the place's spot, the
+  circle's middle or the area's next corner. Search works without internet: it is made from the road data of your
+  countries. If you added a country before search existed, open **Map settings** and click **Make address search**.
 - **Place:** click **📍 Place**, then the map. Give it a name, a note, a color and an icon. Drag the pin to move it.
 - **Route:** click **🛣️ Route**, then the map for each stop. Choose **Car**, **Bike** or **Walk** for a route along real
   roads (with distance, time and directions), or **Straight line**. Drag stops to move them; rename, reorder or remove

@@ -11,3 +11,4 @@ fpdf2==2.9.0
 cryptography==51.0.0
 faster-whisper==1.2.1
 pmtiles==3.8.1
+osmium==4.3.2

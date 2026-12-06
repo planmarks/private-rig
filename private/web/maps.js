@@ -1,6 +1,6 @@
 "use strict";
 // My Maps: your places, routes and areas on a dark offline map. The map viewer (MapLibre) loads the first time.
-const mm = { lib: null, map: null, d: null, cur: "", edit: null, pins: [], handles: [], turn: 0, poll: 0, token: "", version: -1, filter: "", side: "list", closed: new Set(), lastGroup: "" };
+const mm = { lib: null, map: null, d: null, cur: "", edit: null, pins: [], handles: [], turn: 0, poll: 0, token: "", version: -1, filter: "", side: "list", closed: new Set(), lastGroup: "", findNo: 0, found: null, foundPop: null };
 const MM_KIND = { place: "Place", route: "Route", zone: "Area" };
 
 function mmScript(src) {
@@ -74,7 +74,7 @@ async function showMaps(note = "") {
     const m = el("div"); m.id = "mm-map";
     const hint = el("p", "", "mm-hint"); hint.id = "mm-hint"; hint.hidden = true;
     const empty = el("div", undefined, "mm-empty"); empty.id = "mm-empty"; empty.hidden = true;
-    stage.append(m, hint, empty);
+    stage.append(m, mmFindBox(), hint, empty);
     wrap.append(side, stage);
     box.append(wrap);
   }
@@ -214,7 +214,7 @@ function mmSide(note = "") {
   const add = el("div", undefined, "mm-add");
   add.setAttribute("role", "group"); add.setAttribute("aria-label", "Add to the map");
   for (const [label, x] of [["📍 Place", { kind: "place" }], ["🛣️ Route", { kind: "route", mode: "auto", stops: [] }], ["⬠ Area", { kind: "zone", shape: "polygon", points: [] }], ["◯ Circle", { kind: "zone", shape: "circle" }]])
-    add.append(btn(label, () => mmEdit({ ...x, id: "", name: "", note: "", group: mmMap().groups.some((g) => g.id === mm.lastGroup) ? mm.lastGroup : "", color: x.kind === "route" ? "#3b82f6" : x.kind === "zone" ? "#22c55e" : "#ef4444", icon: "📍" })));
+    add.append(btn(label, () => mmEdit(mmNew(x))));
   s.append(head, menu, add, msg);
   if (!mm.d.map) msg.textContent = "Download a map first, in Map settings.";
   const m = mmMap(), items = mmItems(), list = el("div", undefined, "mm-list");
@@ -300,6 +300,97 @@ async function mmDeleteMap() {
   await post("/api/maps/map/remove", { id: m.id }); mm.cur = ""; await showMaps("Map deleted.");
 }
 
+// ---------- search: addresses, streets, towns and named places from the countries on this computer, and your own things
+
+function mmFindBox() {
+  const box = el("div", undefined, "mm-find"), input = el("input"), list = el("div", undefined, "mm-found");
+  input.type = "search"; input.id = "mm-q"; input.placeholder = "Search an address or place"; input.autocomplete = "off";
+  input.setAttribute("aria-label", "Search an address or place"); input.setAttribute("role", "combobox");
+  input.setAttribute("aria-controls", "mm-found"); input.setAttribute("aria-expanded", "false");
+  list.id = "mm-found"; list.setAttribute("role", "listbox"); list.hidden = true;
+  let wait = 0;
+  input.oninput = () => { clearTimeout(wait); wait = setTimeout(() => mmFind(input.value), 250); };
+  input.onkeydown = (e) => {
+    const opts = [...list.querySelectorAll("[role=option]")], at = opts.findIndex((o) => o.classList.contains("on"));
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!opts.length) return;
+      const n = (at + (e.key === "ArrowDown" ? 1 : -1) + opts.length) % opts.length;
+      opts.forEach((o, i) => o.classList.toggle("on", i === n));
+      opts[n].scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") { e.preventDefault(); clearTimeout(wait); if (opts.length) opts[Math.max(0, at)].click(); else mmFind(input.value, true); }
+    else if (e.key === "Escape") { list.hidden = true; input.setAttribute("aria-expanded", "false"); }
+  };
+  input.onfocus = () => { if (list.childElementCount) { list.hidden = false; input.setAttribute("aria-expanded", "true"); } };
+  document.addEventListener("click", (e) => { if (!box.contains(e.target)) { list.hidden = true; input.setAttribute("aria-expanded", "false"); } });
+  box.append(input, list);
+  return box;
+}
+
+async function mmFind(q, pickFirst = false) {
+  const list = $("mm-found"), input = $("mm-q"), no = ++mm.findNo;
+  q = q.trim();
+  if (q.length < 2) { list.hidden = true; list.textContent = ""; return; }
+  const got = [], c = /^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,; ]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(q);
+  if (c && Math.abs(+c[1]) <= 85 && Math.abs(+c[2]) <= 180) got.push({ name: `${(+c[1]).toFixed(5)}, ${(+c[2]).toFixed(5)}`, detail: "Coordinates (latitude, longitude)", kind: "coords", lat: +c[1], lon: +c[2] });
+  const low = q.toLowerCase(), names = Object.fromEntries(mmMap().groups.map((g) => [g.id, g.name]));
+  for (const x of mmItems()) if (x.name.toLowerCase().includes(low) && got.length < 6)
+    got.push({ name: x.name, detail: "On your map" + (x.group ? ", " + names[x.group] : ""), kind: "mine", item: x });
+  let why = "";
+  try {
+    const at = mm.map ? mm.map.getCenter() : null;
+    const r = await get("/api/maps/search", at ? { q, lon: at.lng, lat: at.lat } : { q });
+    got.push(...r.results); why = r.why;
+  } catch (e) { why = e.message; }
+  if (no !== mm.findNo) return;
+  list.textContent = "";
+  const icon = { place: "🏙️", street: "🛣️", address: "🏠", thing: "📌", coords: "🧭", mine: "⭐" };
+  got.forEach((r, i) => {
+    const b = btn("", () => mmPick(r), "mm-opt" + (i === 0 ? " on" : ""));
+    b.setAttribute("role", "option");
+    const t = el("span");
+    t.append(el("b", r.name), el("small", r.detail || ""));
+    b.append(el("span", r.kind === "mine" && r.item.kind === "place" ? r.item.icon : icon[r.kind] || "📍", "mm-opt-icon"), t);
+    list.append(b);
+  });
+  if (!got.length) list.append(el("p", why || "Nothing found. Try fewer words, or the town's name.", "hint"));
+  else if (why && !got.some((r) => !["mine", "coords"].includes(r.kind))) list.append(el("p", why, "hint"));
+  list.hidden = false; input.setAttribute("aria-expanded", "true");
+  if (pickFirst && got.length) mmPick(got[0]);
+}
+
+function mmFoundOff() {
+  if (mm.found) { mm.found.remove(); mm.found = null; }
+  if (mm.foundPop) { mm.foundPop.remove(); mm.foundPop = null; }
+}
+
+function mmPick(r) {
+  $("mm-found").hidden = true; $("mm-q").setAttribute("aria-expanded", "false");
+  if (!mm.map || (r.item && mm.edit && r.item.lon === undefined)) return;
+  if (r.item && mm.edit && r.item.lon !== undefined) r = { ...r, lon: r.item.lon, lat: r.item.lat, kind: "address" };  // your own place as a stop
+  if (r.item && !mm.edit) { mmFit(r.item); if (r.item.kind === "place" && !mmHidden().has(r.item.group || "")) mmPopup(r.item.id, [r.item.lon, r.item.lat]); return; }
+  const at = [r.lon, r.lat], zoom = r.kind === "place" ? (/City|Town/.test(r.detail) ? 12 : 14) : r.kind === "street" ? 16 : 17;
+  mm.map.flyTo({ center: at, zoom: Math.max(zoom, r.kind === "place" ? 0 : mm.map.getZoom()) });
+  if (mm.edit) {  // while drawing, what was found goes into the drawing
+    const x = mm.edit.x, p = [mmRound(r.lon), mmRound(r.lat)];
+    if (x.kind === "place") { x.lon = p[0]; x.lat = p[1]; if (!x.name) x.name = r.name; }
+    else if (x.kind === "route") { if (x.stops.length < 25) { x.stops.push({ lon: p[0], lat: p[1], name: r.name.slice(0, 80) }); mmRoute(); } }
+    else if (x.shape === "circle") { x.lon = p[0]; x.lat = p[1]; if (!x.radius) x.radius = 300; }
+    else x.points.push(p);
+    mmDraft(); mmSide();
+    return;
+  }
+  mmFoundOff();
+  const e = el("div", undefined, "mm-hit");
+  mm.found = new mm.lib.Marker({ element: e }).setLngLat(at).addTo(mm.map);
+  const d = el("div", undefined, "mm-pop"), t = el("div", undefined, "tools");
+  d.append(el("strong", r.name), el("small", r.detail || ""));
+  t.append(btn("Save as place", () => mmEdit(mmNew({ kind: "place", name: r.name.slice(0, 120), note: r.kind === "coords" ? "" : r.detail || "", lon: mmRound(r.lon), lat: mmRound(r.lat) })), "main"),
+    btn("Route from here", () => mmEdit(mmNew({ kind: "route", mode: "auto", stops: [{ lon: mmRound(r.lon), lat: mmRound(r.lat), name: r.name.slice(0, 80) }] }))));
+  d.append(t);
+  mm.foundPop = new mm.lib.Popup({ offset: 14, maxWidth: "280px" }).setLngLat(at).setDOMContent(d).addTo(mm.map);
+}
+
 // ---------- groups: each can be shown or hidden on the map
 
 async function mmShow(g, shown) {
@@ -339,7 +430,13 @@ async function mmDeleteGroup(g) {
 
 // ---------- adding and changing a place, route or area
 
+function mmNew(x) {  // a new place, route or area, before it is on the map
+  return { id: "", name: "", note: "", group: mmMap().groups.some((g) => g.id === mm.lastGroup) ? mm.lastGroup : "",
+    color: x.kind === "route" ? "#3b82f6" : x.kind === "zone" ? "#22c55e" : "#ef4444", icon: "📍", ...x };
+}
+
 function mmEdit(x) {
+  mmFoundOff();
   if (!mm.d.map) { mm.side = "countries"; mmSide("Download a map first."); return; }
   mm.edit = { x: JSON.parse(JSON.stringify(x)), busy: 0, info: x.kind === "route" && x.id ? { km: x.km, minutes: x.minutes, steps: x.steps } : null };
   if (x.kind === "route" && x.id) mm.edit.x.line = x.line;
@@ -570,7 +667,7 @@ async function mmCountries(s, msg) {
   if (!have.length) s.append(el("p", "Nothing yet.", "hint"));
   for (const r of mm.d.regions) {
     const row = el("div", undefined, "mm-item"), t = el("span");
-    t.append(el("b", r.name), el("small", `Map ${size(r.map || 0)}` + (r.zoom < 15 ? ", less detail" : "") + (r.roads ? `, roads ${size(r.roads)}` : "") + (r.from ? `, from ${r.from.slice(6, 8)}.${r.from.slice(4, 6)}.${r.from.slice(0, 4)}` : "")));
+    t.append(el("b", r.name), el("small", `Map ${size(r.map || 0)}` + (r.zoom < 15 ? ", less detail" : "") + (r.roads ? `, roads ${size(r.roads)}` : "") + (r.search ? ", address search" : "") + (r.from ? `, from ${r.from.slice(6, 8)}.${r.from.slice(4, 6)}.${r.from.slice(0, 4)}` : "")));
     const rm = btn("Remove", act(async () => {
       if (await question({ title: "Remove " + r.name, text: "Its map and road data are deleted from this computer. Your places stay.", ok: "Remove", danger: true }) !== "yes") return;
       await mmChange(have.filter((k) => k !== r.id));
@@ -578,6 +675,11 @@ async function mmCountries(s, msg) {
     rm.disabled = j.running;
     row.append(t, rm);
     s.append(row);
+  }
+  if (mm.d.regions.some((r) => !r.search) && !/pyosmium/.test(mm.d.searching || "")) {
+    const make = btn("Make address search", act(async () => { await mmChange(have); }), "main");
+    make.disabled = j.running;
+    s.append(el("p", "Address search is made from the road data already on this computer. It takes a few minutes.", "hint"), make);
   }
   if (have.length) {
     const again = btn("Update all to the newest map", act(async () => {

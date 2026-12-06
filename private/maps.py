@@ -20,6 +20,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -459,8 +460,9 @@ def catalog():
 def status():
     have = installed()
     f = map_file()
-    return {"regions": [{"id": k, "name": REGIONS[k]["name"] if k in REGIONS else k, **v} for k, v in have.items()],
-            "map": bool(f), "version": int(f.stat().st_mtime) if f else 0, "routing": routing(),
+    return {"regions": [{"id": k, "name": REGIONS[k]["name"] if k in REGIONS else k, **v, "search": (DATA / "search" / f"{k}.db").is_file()}
+                        for k, v in have.items()],
+            "map": bool(f), "version": int(f.stat().st_mtime) if f else 0, "routing": routing(), "searching": searching(),
             "job": dict(_job), "bounds": _bounds(have)}
 
 
@@ -805,24 +807,33 @@ def _apply(want):
         (DATA / "map.pmtiles").unlink(missing_ok=True)
     _keep(have, want)
     roads = [rid for rid in want if REGIONS[rid]["pbf"]]
+    (DATA / "search").mkdir(parents=True, exist_ok=True)
+    for f in (DATA / "search").glob("*.db"):
+        if f.stem not in roads:
+            f.unlink(missing_ok=True)
+    can_route, can_find = _has("valhalla"), _has("osmium")
+    if not can_route and not can_find:
+        return  # the map works; road routes and address search need their programs
+    for rid in roads:
+        p = DATA / "roads-data" / f"{rid}.osm.pbf"
+        if not p.is_file():
+            _say(f"Downloading the roads and addresses of {REGIONS[rid]['name']}")
+            _download(REGIONS[rid]["pbf"], p)
+            have[rid]["roads"] = p.stat().st_size
+            _keep(have, want)
+        if can_find and not (DATA / "search" / f"{rid}.db").is_file():
+            _say(f"Making the address search for {REGIONS[rid]['name']}")
+            _build_search(p, DATA / "search" / f"{rid}.db")
+            have[rid]["search"] = True
+            _keep(have, want)
+    if not can_route:
+        return
     try:
-        import valhalla  # noqa: F401
-    except ImportError:
-        return  # the map works; road routes need Valhalla
-    built = (_roads_dir() / "built.json")
-    try:
-        before = json.loads(built.read_text(encoding="utf-8"))
+        before = json.loads((_roads_dir() / "built.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         before = None
     if sorted(roads) == before:
         return
-    for rid in roads:
-        p = DATA / "roads-data" / f"{rid}.osm.pbf"
-        if not p.is_file():
-            _say(f"Downloading the roads of {REGIONS[rid]['name']}")
-            _download(REGIONS[rid]["pbf"], p)
-            have[rid]["roads"] = p.stat().st_size
-            _keep(have, want)
     if roads:
         _say("Building road routes. This can take a while.")
         _build_roads([DATA / "roads-data" / f"{rid}.osm.pbf" for rid in roads])
@@ -831,6 +842,39 @@ def _apply(want):
         with _roads["lock"]:
             _drop_actor()
             shutil.rmtree(_roads_dir(), ignore_errors=True)
+
+
+def _has(name):
+    try:
+        __import__(name)
+        return True
+    except ImportError:
+        return False
+
+
+def _build_search(pbf, out):
+    """In a process of its own, so its memory is given back."""
+    p = subprocess.run([sys.executable, "-m", "private.maps_search", str(pbf), str(out)], cwd=str(HERE.parent),
+                       capture_output=True, text=True, timeout=4 * 3600)
+    if p.returncode or not out.is_file():
+        tail = " ".join((p.stderr or "").strip().splitlines()[-1:])[:200]
+        raise files.Bad("Making the address search failed." + (f" ({tail})" if tail else ""))
+
+
+def searching():
+    """'' when address search works, otherwise why not."""
+    if not installed():
+        return "Address search needs a country. Add one in Map settings."
+    if not _has("osmium"):
+        return "Address search needs pyosmium, which is not installed. Run the installer again."
+    if not list((DATA / "search").glob("*.db")):
+        return "Address search is not made yet. Open Map settings and click Make address search."
+    return ""
+
+
+def find(q, near=None):
+    from . import maps_search
+    return maps_search.search(sorted((DATA / "search").glob("*.db")), q, near)
 
 
 def _keep(have, want):

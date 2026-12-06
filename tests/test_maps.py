@@ -203,3 +203,64 @@ def test_groups(clean):
     assert [g["name"] for g in m["groups"]] == ["Shops"] and len(m["items"]) == 3
     assert {x["name"]: x["group"] for x in m["items"]} == {"Market": shops["id"], "Lake": "", "Bench": ""}
     assert any("Shops: Place: Market" in line for line in maps.describe()[0])
+
+
+OSM = """<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="test">
+ <node id="1" lat="59.4370" lon="24.7536"><tag k="place" v="city"/><tag k="name" v="Tallinn"/></node>
+ <node id="2" lat="59.4300" lon="24.7600"/><node id="3" lat="59.4320" lon="24.7700"/><node id="4" lat="59.4340" lon="24.7800"/>
+ <node id="5" lat="59.4330" lon="24.7650"><tag k="addr:street" v="Narva maantee"/><tag k="addr:housenumber" v="7"/>
+  <tag k="addr:city" v="Tallinn"/><tag k="addr:postcode" v="10117"/></node>
+ <node id="6" lat="59.4335" lon="24.7660"><tag k="amenity" v="cafe"/><tag k="name" v="Kohvik Päike"/></node>
+ <node id="7" lat="58.3850" lon="24.4970"><tag k="place" v="city"/><tag k="name" v="Pärnu"/></node>
+ <node id="8" lat="58.3800" lon="24.5000"/><node id="9" lat="58.3810" lon="24.5100"/>
+ <node id="11" lat="59.4400" lon="24.7400"/><node id="12" lat="59.4410" lon="24.7410"/><node id="13" lat="59.4420" lon="24.7400"/>
+ <way id="10"><nd ref="2"/><nd ref="3"/><nd ref="4"/><tag k="highway" v="primary"/><tag k="name" v="Narva maantee"/></way>
+ <way id="20"><nd ref="8"/><nd ref="9"/><tag k="highway" v="residential"/><tag k="name" v="Narva maantee"/></way>
+ <way id="30"><nd ref="11"/><nd ref="12"/><nd ref="13"/><nd ref="11"/><tag k="building" v="yes"/>
+  <tag k="addr:street" v="Pikk"/><tag k="addr:housenumber" v="3a"/></way>
+</osm>
+"""
+
+
+@pytest.fixture()
+def roads_file(tmp_path):
+    p = tmp_path / "tiny.osm"
+    p.write_text(OSM, encoding="utf-8")
+    return p
+
+
+def test_address_search_is_made_from_road_data(roads_file, tmp_path):
+    from private import maps_search as ms
+    db = tmp_path / "s.db"
+    maps._build_search(roads_file, db)  # as its own process, as on the computer
+    find = lambda q, near=None: ms.search([db], q, near)  # noqa: E731
+    top = find("narva mnt 7")[0]
+    assert (top["name"], top["detail"], top["kind"]) == ("Narva maantee 7", "Tallinn, 10117", "address")
+    assert find("parnu")[0]["name"] == "Pärnu" and find("päike")[0]["detail"] == "Cafe, Tallinn"
+    assert find("pikk 3a")[0]["detail"] == "Tallinn"  # the town from the nearest town, as the data has none
+    streets = [r for r in find("narva maantee") if r["kind"] == "street"]
+    assert [s["detail"] for s in streets] == ["Street, Tallinn", "Street, Pärnu"]
+    near_parnu = [r for r in find("narva maantee", near=(24.5, 58.38)) if r["kind"] == "street"]
+    assert near_parnu[0]["detail"] == "Street, Pärnu"  # nearer first
+    assert find("zzzz") == [] and find("   ") == [] and find('"; DROP') == []
+
+
+def test_search_through_the_page(clean, roads_file, monkeypatch, planet):
+    from private import maps_search as ms
+    c = clean  # noqa: F811
+    assert "needs a country" in c.get("/api/maps/search", params={"q": "narva"}).json()["why"]
+    land = {**LAND, "pbf": "https://download.geofabrik.de/europe/testland-latest.osm.pbf"}
+    monkeypatch.setitem(maps.REGIONS, "testland", land)
+    monkeypatch.setattr(maps, "_latest", lambda: PLANET)
+    monkeypatch.setattr(maps, "_piece", fake_get(planet))
+    monkeypatch.setattr(maps, "_download", lambda url, p: p.write_bytes(b"x"))
+    monkeypatch.setattr(maps, "_build_search", lambda pbf, out: ms.build(roads_file, out))
+    monkeypatch.setattr(maps, "_has", lambda name: name == "osmium")
+    maps._apply(["testland"])
+    st = c.get("/api/maps/status").json()
+    assert st["regions"][0]["search"] and st["searching"] == ""
+    r = c.get("/api/maps/search", params={"q": "kohvik", "lon": 24.7, "lat": 59.4}).json()
+    assert r["why"] == "" and r["results"][0]["name"] == "Kohvik Päike"
+    maps._apply([])
+    assert not list((maps.DATA / "search").glob("*.db"))
