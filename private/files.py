@@ -73,6 +73,27 @@ def walk(top=""):
             continue
 
 
+def stats():
+    """How many folders and files there are, and how much room the files take. Hidden ones and the trash are left out."""
+    dirs = docs = used = 0
+    stack = [ROOT]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    if _skip(e):
+                        continue
+                    if e.is_dir(follow_symlinks=False):
+                        dirs += 1
+                        stack.append(Path(e.path))
+                    else:
+                        docs += 1
+                        used += e.stat(follow_symlinks=False).st_size
+        except OSError:
+            continue
+    return {"folders": dirs, "files": docs, "bytes": used}
+
+
 def folders():
     out, stack = [], [ROOT]
     while stack and len(out) < 3000:

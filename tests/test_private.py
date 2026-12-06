@@ -365,3 +365,14 @@ def test_note_with_text(c):
     assert (ROOT / "inbox/Transcript 2026-12-05 10.30.md").read_text(encoding="utf-8") == "Hello.\nSecond line."
     assert c.post("/api/note", json={"dir": "inbox", "name": "a/b"}).status_code == 400
     (ROOT / "inbox/Transcript 2026-12-05 10.30.md").unlink()
+
+
+def test_stats_count_folders_files_and_room(c):
+    before = c.get("/api/stats").json()
+    assert up(c, "inbox", "s1.txt", b"12345").status_code == 200
+    assert c.post("/api/folder", json={"dir": "notes", "name": "Stats test"}).status_code == 200
+    (ROOT / "notes" / ".hidden.json").write_text("{}")  # hidden files are not counted
+    after = c.get("/api/stats").json()
+    assert after["files"] == before["files"] + 1 and after["bytes"] == before["bytes"] + 5
+    assert after["folders"] == before["folders"] + 1
+    (ROOT / "notes" / ".hidden.json").unlink()

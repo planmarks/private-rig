@@ -52,6 +52,11 @@ Open http://localhost:8081 on the same computer, or click My Space. It has its o
 
 My Space shows the same files.
 
+The menu at the top of My Space: **Ask**; **Browser** for your files (All, Inbox, Personal, Business, Trash); **Tools** for
+Contacts, Calendar, To-do, Reminders, Markets, Fitness, Incognito and Invoices; **Chat**; the cog for Settings; and the lock.
+**All** also shows how many folders and documents you have and how much room they take (hidden files and the trash are not
+counted).
+
 ## Ask about your files
 
 Open My Space and click **Ask**. Choose **Personal**, **Business** or **Both**, then write a question.
@@ -64,7 +69,7 @@ Open My Space and click **Ask**. Choose **Personal**, **Business** or **Both**, 
 
 ## Settings, companies and invoices
 
-In My Space, **Settings** holds your personal details and your companies. Each company has its own folder in
+In My Space, **Settings** (the round cog at the top) holds your personal details and your companies. Each company has its own folder in
 `knowledge/business` with its documents, portfolio, clients, sent invoices and received invoices.
 
 - **Export CV** makes a PDF from your education, experience and skills. It is saved in `knowledge/me/CV`.

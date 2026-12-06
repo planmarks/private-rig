@@ -101,10 +101,64 @@ function question({ title, text = "", label = "", value = "", ok, options, dange
   });
 }
 
-for (const [k, name] of Object.entries(TABS)) {
-  const b = btn(name, () => { if (k === "trash" || PAGES.includes(k) || !$("q").value.trim()) $("q").value = ""; go(k); });
-  b.dataset.tab = k;
-  if (k !== "settings") $("tabs").append(b);  // it has its own button at the top
+// the top menu: Ask, Browser (the files), Tools (the pages), Chat, the cog (Settings) and the lock
+const MENUS = { "browser-menu": ["all", "inbox", "personal", "business", "trash"],
+  "tools-menu": ["contacts", "calendar", "todo", "reminders", "market", "health", "incognito", "invoices"] };
+function pick(k) { if (k === "trash" || PAGES.includes(k) || !$("q").value.trim()) $("q").value = ""; go(k); }
+for (const [id, keys] of Object.entries(MENUS))
+  for (const k of keys) {
+    const b = btn(TABS[k], () => pick(k));
+    b.dataset.tab = k; b.setAttribute("role", "menuitem");
+    $(id).append(b);
+  }
+$("to-ask").onclick = () => pick("ask");
+function closeMenus(except) {
+  for (const b of document.querySelectorAll("nav [aria-haspopup=menu]")) {
+    if (b === except) continue;
+    b.setAttribute("aria-expanded", "false");
+    $(b.getAttribute("aria-controls")).hidden = true;
+  }
+}
+for (const b of document.querySelectorAll("nav [aria-haspopup=menu]")) {
+  const m = $(b.getAttribute("aria-controls"));
+  b.addEventListener("click", () => {
+    const open = m.hidden;
+    closeMenus(b);
+    m.hidden = !open; b.setAttribute("aria-expanded", open);
+  });
+  b.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    closeMenus(b); m.hidden = false; b.setAttribute("aria-expanded", "true");
+    const items = [...m.querySelectorAll("button")];
+    (e.key === "ArrowDown" ? items[0] : items.at(-1))?.focus();
+  });
+  m.addEventListener("keydown", (e) => {
+    const items = [...m.querySelectorAll("button")], i = items.indexOf(document.activeElement);
+    if (e.key === "Escape") { closeMenus(); b.focus(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus(); }
+  });
+  m.addEventListener("click", (e) => { if (e.target.closest("button")) closeMenus(); });
+}
+document.addEventListener("click", (e) => { if (!e.target.closest(".drop")) closeMenus(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
+function markMenu() {  // show where you are: the item, and the button it is under
+  const at = (b, on) => (on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  for (const b of document.querySelectorAll("nav [data-tab]")) at(b, b.dataset.tab === tab);
+  for (const [id, keys] of Object.entries(MENUS)) at($(id.replace("menu", "go")), keys.includes(tab));
+  at($("to-settings"), tab === "settings");
+}
+async function showStats(no) {
+  const s = await get("/api/stats"), box = $("stats");
+  if (no !== turn) return;  // you went elsewhere meanwhile
+  box.textContent = "";
+  for (const [n, what] of [[s.folders.toLocaleString(), s.folders === 1 ? "folder" : "folders"],
+    [s.files.toLocaleString(), s.files === 1 ? "document" : "documents"], [s.bytes ? size(s.bytes) : "0 KB", "used"]]) {
+    const d = el("div");
+    d.append(el("strong", n), el("span", what));
+    box.append(d);
+  }
+  box.hidden = false;
 }
 function go(k) { tab = k; dir = START[k] || ""; say(""); return load(); }
 
@@ -138,7 +192,8 @@ function crumbs() {
 const load = act(async () => {
   const no = ++turn, q = $("q").value.trim();
   if (PAGES.includes(tab) && q) tab = "all";
-  for (const b of $("tabs").children) b.setAttribute("aria-pressed", b.dataset.tab === tab);
+  markMenu();
+  $("stats").hidden = true;
   for (const [id, t] of [["qa", "ask"], ["settings", "settings"], ["invoices", "invoices"], ["incognito", "incognito"], ["contacts", "contacts"], ["calendar", "calendar"], ["todo", "todo"], ["reminders", "reminders"], ["market", "market"], ["health", "health"]]) $(id).hidden = tab !== t;
   $("box").hidden = PAGES.includes(tab);
   if (tab === "ask") { await loadScopes(); await loadModels(); return; }
@@ -158,6 +213,7 @@ const load = act(async () => {
   $("tools").hidden = !place && !work;
   for (const id of ["up", "note", "dir"]) $(id).hidden = !place;
   $("pf-add").hidden = !work;
+  if (tab === "all" && !dir && !q) showStats(no).catch(() => {});
   let rows;
   if (tab === "trash") rows = await get("/api/trash");
   else if (q) rows = await get("/api/search", { q, space: tab === "all" ? "" : tab });

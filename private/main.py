@@ -123,6 +123,11 @@ def list_(path: str = "", space: str = ""):
     return files.listing(path)
 
 
+@app.get("/api/stats")
+def stats():
+    return files.stats()
+
+
 @app.get("/api/folders")
 def folders():
     return files.folders()

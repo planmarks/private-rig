@@ -12,9 +12,18 @@
   <strong>My Space</strong>
   <nav id="nav" hidden>
     <span id="bell-root"></span>
-    <button id="to-settings" type="button">Settings</button>
+    <button id="to-ask" type="button" data-tab="ask">Ask</button>
+    <div class="drop">
+      <button id="browser-go" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="browser-menu">Browser <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg></button>
+      <div id="browser-menu" class="menu" role="menu" aria-label="Browser" hidden></div>
+    </div>
+    <div class="drop">
+      <button id="tools-go" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tools-menu">Tools <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg></button>
+      <div id="tools-menu" class="menu" role="menu" aria-label="Tools" hidden></div>
+    </div>
     <button id="to-chat" type="button">Chat</button>
-    <button id="lock" type="button">Lock</button>
+    <button id="to-settings" type="button" class="cog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.3a3.3 3.3 0 1 1 0-6.6 3.3 3.3 0 0 1 0 6.6z"/></svg></button>
+    <button id="lock" type="button" class="cog lock" aria-label="Lock My Space" title="Lock"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V7a3 3 0 0 0-6 0zm3 4a1.5 1.5 0 0 0-1 2.6V18h2v-1.4a1.5 1.5 0 0 0-1-2.6z"/></svg></button>
   </nav>
 </header>
 <main>
@@ -39,7 +48,6 @@
     <form id="find" role="search">
       <input id="q" type="search" placeholder="Search names and text inside files" aria-label="Search your files">
     </form>
-    <div id="tabs" role="group" aria-label="Part of My Space"></div>
     <div class="panel" id="qa" hidden>
       <form id="qa-form">
         <label for="qa-q">Ask about your files</label>
@@ -68,6 +76,7 @@
     <div id="health" hidden></div>
     <div class="panel" id="box">
       <div id="crumbs"></div>
+      <div id="stats" class="stats" hidden></div>
       <div id="tools" class="tools">
         <button id="up" class="main" type="button">Upload</button>
         <button id="note" type="button">New note</button>

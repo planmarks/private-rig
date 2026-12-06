@@ -1,6 +1,9 @@
 #find input { border-radius:999px; padding-left:22px; }
-#tabs { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
-#tabs button[aria-pressed=true] { background:var(--main); color:var(--on); border-color:transparent; }
+#space > #find { margin-bottom:14px; }
+nav button.lock svg { width:20px; height:20px; }
+.stats { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.stats > div { display:flex; align-items:baseline; gap:6px; padding:6px 14px; border-radius:14px; background:var(--grey, rgba(127,127,127,.14)); }
+.stats strong { font-size:1.05rem; } .stats span { color:var(--soft); font-size:.9rem; }
 .tools { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
 #crumbs { display:flex; flex-wrap:wrap; gap:4px; align-items:center; font-weight:600; font-size:1.15rem; }
 #crumbs button { min-height:40px; padding:4px 12px; }
@@ -26,7 +29,7 @@ button.cite { min-height:0; padding:0 9px; margin:0 2px; font-size:.85rem; borde
 .action { margin:12px 0; padding:12px 14px; border:1px solid var(--line); border-radius:10px; display:grid; gap:8px; }
 .action dl { display:grid; grid-template-columns:minmax(90px,max-content) 1fr; gap:4px 14px; margin:0; } .action dt { color:var(--soft); } .action dd { margin:0; }
 button.source { text-align:left; overflow-wrap:anywhere; font-weight:500; } .source small { display:block; color:var(--soft); font-weight:400; }
-body.embed { background:none; min-height:0; } body.embed::before, body.embed header, body.embed #find, body.embed #tabs, body.embed #qa-form, body.embed #qa-model, body.embed label[for=qa-model], body.embed .turn > strong:first-child { display:none; }
+body.embed { background:none; min-height:0; } body.embed::before, body.embed header, body.embed #find, body.embed #qa-form, body.embed #qa-model, body.embed label[for=qa-model], body.embed .turn > strong:first-child { display:none; }
 body.embed main { padding:4px; } body.embed .panel { margin:0; padding:10px 14px; box-shadow:none; } body.embed .turn { border:0; margin:0; padding:0; }
 #form { max-width:720px; width:calc(100% - 24px); }
 .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:0 16px; } .grid .wide { grid-column:1/-1; }
