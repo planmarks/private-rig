@@ -24,7 +24,9 @@ Tools:
 - space: asks about the user's own saved files, notes, documents, contracts, companies, clients, invoices, portfolio,
   personal details, or people the user knows: contacts, their phone numbers, emails, addresses and birthdays. Also the
   user's calendar: events, meetings, appointments and plans, the user's to-do lists and shopping lists, and reminders.
-  Also the user's own investments: what they own, on which platforms, and what it is worth or gained.
+  Also the user's own investments: what they own, on which platforms, and what it is worth or gained. Also the
+  user's own health: food diary and calories, lab test results, body measurements (weight, HRV, resting heart rate,
+  body fat, lean mass, VO2 max) and medical records, and logging a meal, a measurement or a lab result.
   Also asks to be reminded of something, to add to or tick off a to-do list, add a contact or an event, add a client, make or change an invoice, add a portfolio entry, or save
   a buy or a sale of the user's stocks, funds or crypto. Prices in general, without the user's own holdings, are web.
 - chat: greetings, writing help, ideas, anything else.
@@ -50,7 +52,12 @@ ACT = [(r"\b(invoices?|bill|arve\w*)\b", r"\b(make|create|new|generate|prepare|w
         r"\b(add|put|mark|tick|check off|cross off|done|bought|remove|delete|lisa\w*|pane|kustuta\w*|margi\w*)\b"),
        (r"\b(remind\w*|reminders?|meeldetulet\w*)\b", r"\b(me|set|add|new|create|make|lisa\w*|mulle)\b"),
        (r"\b(bought|buy|purchased|sold|sell|ostsin|ostsime|muusin|myysin)\b", r"\b(shares?|stocks?|crypto\w*|coins?|bitcoins?|btc|ethereum|eth|etfs?|index funds?|gold|silver|aktsia\w*|osak\w*|krupto\w*|kulda|hobedat)\b"),
+       (r"\b(ate|eaten|drank|for (breakfast|lunch|dinner|supper|a snack|snack)|(log|add|save) (a |my |this )?(meal|food|breakfast|lunch|dinner|snack)|soin|join|hommikusoogiks|lounaks|ohtusoogiks)\b", r"."),
+       (r"\b(i weigh|my weight|weight (is|was|today)|weighed|kaalun|hrv|heart rate variability|resting heart rate|rhr|body fat|lean (body )?mass|vo2 ?max|rasvaprotsent)\b", r"\d"),
+       (r"\b(vitamin d|vitamin b12|b12|ferritin|cholesterol|ldl|hdl|glucose|ha?emoglobin|tsh|hs-?crp|crp|alt|alat|alp|creatinine|creatine|egfr|platelets?|wbc|albumin|folate|ha?ematocrit|mcv|mchc|rdw|mpv|neutrophils|lymphocytes|monocytes|eosinophils|basophils|d-vitamiin|kolesterool|ferritiin|glukoos)\b", r"\d"),
        (r"\b(dashboard|home ?screen|home ?page|chat home|front page|start page|avaleh\w*)\b", r"\b(lists?|to-?dos?|todo\w*|nimekir\w*)\b")]
+
+TRADE = next(x for x in ACT if "bought" in x[0])  # buying and selling investments
 
 
 def changes_space(text):
@@ -60,9 +67,9 @@ def changes_space(text):
         return True
     if re.match(r"^\W*(how|what|which|when|who|where|why|list|show|did|does|is|are|was|should|kas|mitu|mis|millal|kes|kus)\b", t):
         return False
-    if re.search(r"\bnow (have|own|hold)\b", t) and re.search(ACT[-2][1], t):  # "I now have 12 shares of Apple"
+    if re.search(r"\bnow (have|own|hold)\b", t) and re.search(TRADE[1], t):  # "I now have 12 shares of Apple"
         return True
-    if re.search(ACT[-2][0], t) and re.search(r"\d", t) and re.search(r"(?<![\w.])[A-Z]{2,5}(?:[.-][A-Z]{1,4})?(?![\w.])", text):
+    if re.search(TRADE[0], t) and re.search(r"\d", t) and re.search(r"(?<![\w.])[A-Z]{2,5}(?:[.-][A-Z]{1,4})?(?![\w.])", text):
         return True  # "Sold 3 NVDA": a symbol in capitals
     return any(re.search(a, t) and re.search(b, t) for a, b in ACT)
 

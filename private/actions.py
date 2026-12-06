@@ -1,4 +1,4 @@
-"""Changes made from Ask: save a buy or a sale of an investment, set a reminder, change a to-do list, add a contact or a calendar event, add a client, make or change an invoice, add a portfolio entry.
+"""Changes made from Ask: log a meal, a body measurement or a lab result, save a buy or a sale of an investment, set a reminder, change a to-do list, add a contact or a calendar event, add a client, make or change an invoice, add a portfolio entry.
 
 The model only reads the owner's message and fills in fields. Code checks every field, and nothing is saved until
 the owner clicks the button on the card. The chat program cannot click inside My Space's frame, so it can never
@@ -16,6 +16,7 @@ from . import business as biz
 from . import contacts as people
 from . import events as cal
 from . import files, todo
+from . import health as hl
 from . import market as mk
 from . import reminders as rem
 
@@ -56,6 +57,9 @@ W = {
     "remind": r"\b(remind\w*|reminders?|meeldetulet\w*)\b",
     "trade": r"\b(bought|buy|purchased|sold|sell|ostsin|ostsime|muusin|myysin)\b",
     "asset": r"\b(shares?|stocks?|crypto\w*|coins?|bitcoins?|btc|ethereum|eth|etfs?|index funds?|gold|silver|aktsia\w*|osak\w*|krupto\w*|kulda|hobedat)\b",
+    "food": r"\b(ate|eaten|drank|for (breakfast|lunch|dinner|supper|a snack|snack)|(log|add|save) (a |my |this )?(meal|food|breakfast|lunch|dinner|snack)|soin|join|hommikusoogiks|lounaks|ohtusoogiks)\b",
+    "body": r"\b(i weigh|my weight|weight (is|was|today)|weighed|kaalun|hrv|heart rate variability|resting heart rate|rhr|body fat|lean (body )?mass|vo2 ?max|rasvaprotsent)\b",
+    "lab": r"\b(vitamin d|vitamin b12|b12|ferritin|cholesterol|ldl|hdl|glucose|ha?emoglobin|tsh|hs-?crp|crp|alt|alat|alp|creatinine|creatine|egfr|platelets?|wbc|albumin|folate|ha?ematocrit|mcv|mchc|rdw|mpv|neutrophils|lymphocytes|monocytes|eosinophils|basophils|d-vitamiin|kolesterool|ferritiin|glukoos)\b",
     "home": r"\b(dashboard|home ?screen|home ?page|chat home|front page|start page|avaleh\w*)\b",
     "todo": r"\b(to-?dos?|to do|todo\w*|checklist|shopping list|grocery list|tasks?|ulesan\w*|ostunimekir\w*)\b",
     "list": r"\b(lists?|nimekir\w*)\b",
@@ -84,6 +88,12 @@ def kind_of(question):
         return "todo"
     if has["contact"] and (has["add"] or has["change"]):
         return "contact"
+    if re.search(r"\d", t) and has["body"]:
+        return "metric"
+    if re.search(r"\d", t) and has["lab"]:
+        return "lab"
+    if has["food"]:
+        return "meal"
     if _trade(question, t, has):
         return "holding"
     if has["portfolio"] and (has["add"] or has["make"]):
@@ -129,6 +139,13 @@ def _schema(kind):
         props = {"list": s}
     elif kind == "holding":
         props = {k: s for k in HOLD}
+    elif kind == "meal":
+        item = {"type": "object", "properties": {"name": s, "amount": s, **{k: {"type": "number"} for k, _, _ in hl.NUTRIENTS}}}
+        props = {"meal": s, "date": s, "time": s, "items": {"type": "array", "items": item}}
+    elif kind == "metric":
+        props = {"entries": {"type": "array", "items": {"type": "object", "properties": {"metric": s, "value": s, "date": s}}}}
+    elif kind == "lab":
+        props = {"date": s, "results": {"type": "array", "items": {"type": "object", "properties": {"test": s, "value": s, "unit": s}}}}
     elif kind == "reminder":
         props = {k: s for k in REMIND}
     elif kind == "todo":
@@ -149,6 +166,17 @@ def _schema(kind):
 
 
 GUIDE = {
+    "meal": "The owner wants to log what they ate or drank. 'meal' is breakfast, lunch, dinner or snack. 'date' is the day as "
+            "YYYY-MM-DD, only if not today: work out yesterday and so on from the days listed. 'time' is HH:MM only if given. "
+            "'items' are the foods, one each, with a short name, the amount as the owner says it (such as '2 eggs' or '150 g'), "
+            "and estimated kcal and grams of protein, carbs, fat, fibre, sugar and salt for that amount, from typical nutrition "
+            "tables. Never add foods the owner did not name.",
+    "metric": "The owner gives body measurements. Each entry: 'metric' is one of weight, hrv, rhr, body_fat, lean_mass, vo2max "
+              "(hrv is heart rate variability in ms, rhr is resting heart rate in bpm, body_fat is a percent, lean_mass is lean "
+              "body mass). 'value' is the number in kg, ms, bpm, percent or mL/kg/min: turn pounds into kg. 'date' is "
+              "YYYY-MM-DD only if not today.",
+    "lab": "The owner gives lab test results. 'date' is the day of the test as YYYY-MM-DD, only if given. Each result: 'test' "
+           "is the test's name as the owner wrote it, 'value' the number, 'unit' only if given.",
     "holding": "The owner bought or sold an investment (a stock, fund, crypto or metal), or says how much of it they have now. "
                "'op' is buy, sell, or set (the owner says how much they have now). 'asset' is the investment as the owner wrote it, "
                "such as Apple, AAPL or ETH: use the symbol of a saved one if it is clearly that. 'amount' is how many units, a number "
@@ -203,10 +231,10 @@ async def _fill(model, d, question):
     if d["kind"] == "holding":
         shown = [f"{h['name']} ({h['symbol']})" + (f" on {h['platform']}" if h["platform"] else "") for h in mk.holdings()[:80]]
         ctx.append("The owner's saved investments: " + ("; ".join(shown) or "none yet"))
-    if d["kind"] in ("event", "todo", "reminder"):
+    if d["kind"] in ("event", "todo", "reminder", "meal", "metric", "lab"):
         days = [date.today() + timedelta(days=n) for n in range(15)]
         ctx.append("The next days: " + ", ".join(f"{x:%A} {x.isoformat()}" for x in days))
-    if d["kind"] not in ("contact", "event", "todo", "reminder", "pin", "holding"):  # the owner's own companies would only be mixed up with the person's
+    if d["kind"] not in ("contact", "event", "todo", "reminder", "pin", "holding", "meal", "metric", "lab"):  # the owner's own companies would only be mixed up with the person's
         ctx.append("The owner's companies: " + (", ".join(c["name"] for c in d["firms"]) or "none"))
     co = _firm(d)
     if co and d["kind"] in ("invoice", "change"):
@@ -234,7 +262,7 @@ def _num(v):
 
 def _merge(d, got, question):
     data = d["data"]
-    if d["kind"] in ("pin", "holding"):
+    if d["kind"] in ("pin", "holding", "meal"):
         d["q"] = question
         d["off"] = bool(re.search(r"\b(hide|remove|unpin|take|stop|off|peida|eemalda)\b", fold(question)))
     for k, v in got.items():
@@ -258,6 +286,10 @@ def _merge(d, got, question):
                     rows.append(r)
             if rows:
                 data["lines"] = rows
+        elif k in ("items", "entries", "results"):
+            rows = [x for x in (v if isinstance(v, list) else []) if isinstance(x, dict)][:60]
+            if rows:  # the newest list of foods or results replaces the one before
+                data[k] = rows
         elif k == "discount":
             data[k] = _num(v)
         elif isinstance(v, (str, int, float)) and str(v).strip():
@@ -352,6 +384,12 @@ def _missing(d):
         return _pin(d)
     if d["kind"] == "holding":
         return _holding(d)
+    if d["kind"] == "meal":
+        return _meal(d)
+    if d["kind"] == "metric":
+        return _metric(d)
+    if d["kind"] == "lab":
+        return _lab(d)
     ask = _company(d)
     if ask:
         return [ask]
@@ -445,6 +483,86 @@ def _pin(d):
     if not x:
         return ["Which list? Your lists: " + ", ".join(r["name"] for r in rows) + "."]
     d["pin"] = {"name": x["name"], "open": sum(1 for it in x["items"] if not it["done"])}
+    return []
+
+
+def _on(v):
+    """A day from the draft, or today."""
+    try:
+        return cal.day(v, "Date") if v else date.today().isoformat()
+    except files.Bad:
+        return date.today().isoformat()
+
+
+def _meal(d):
+    """Questions about a meal, or [] when it is ready."""
+    data, items = d["data"], []
+    for x in data.get("items", []):
+        x = {**x, **{k: max(0, x[k]) if isinstance(x.get(k), (int, float)) and not isinstance(x.get(k), bool) else "" for k, _, _ in hl.NUTRIENTS}}
+        try:
+            items.append(hl.clean_item(x))
+        except files.Bad:
+            continue
+    if not items:
+        return ["What did you eat or drink, and about how much?"]
+    meal = fold(data.get("meal"))
+    if meal not in hl.MEALS:
+        q = fold(d.get("q", ""))
+        meal = next((m for m in hl.MEALS if m in q), "")
+        if not meal:
+            h = datetime.now().hour
+            meal = "breakfast" if h < 10 else "lunch" if h < 15 else "dinner" if h < 21 else "snack"
+    try:
+        tm = cal.clock(data.get("time"), "Time") if data.get("time") else ""
+    except files.Bad:
+        tm = ""
+    d["meal"] = {"meal": meal, "date": _on(data.get("date")), "time": tm, "items": items, "estimated": True, "text": biz.line(d.get("q", ""), 500)}
+    return []
+
+
+def _metric(d):
+    """Questions about body measurements, or [] when they are ready."""
+    words = {"weight": "weight", "kaal": "weight", "hrv": "hrv", "heart rate variability": "hrv", "rhr": "rhr", "resting heart rate": "rhr",
+             "body fat": "body_fat", "body_fat": "body_fat", "fat": "body_fat", "lean mass": "lean_mass", "lean body mass": "lean_mass",
+             "lean_mass": "lean_mass", "vo2max": "vo2max", "vo2 max": "vo2max"}
+    rows = []
+    for x in d["data"].get("entries", []):
+        key = words.get(fold(x.get("metric")).strip()) or (fold(x.get("metric")) if fold(x.get("metric")) in hl.METRIC else "")
+        try:
+            v = mk.number(x.get("value"), "The value", None)
+        except files.Bad:
+            v = None
+        if key and v and v > 0:
+            rows.append({"key": key, "value": v, "date": _on(x.get("date"))})
+    if not rows:
+        return ["What did you measure, and how much? Such as: I weigh 81.5 kg, or my HRV baseline is 64."]
+    bad = next((r for r in rows if hl.METRIC[r["key"]]["unit"] == "%" and r["value"] > 100), None)
+    if bad:
+        d["data"]["entries"] = []
+        return [f"{hl.METRIC[bad['key']]['name']} cannot be over 100%. What is it?"]
+    d["metric"] = rows
+    return []
+
+
+def _lab(d):
+    """Questions about lab results, or [] when they are ready."""
+    data, rows, unknown = d["data"], [], []
+    for x in data.get("results", []):
+        m = hl.marker_by_name(x.get("test"))
+        try:
+            v = mk.number(x.get("value"), "The value", None)
+        except files.Bad:
+            v = None
+        if not m:
+            if x.get("test"):
+                unknown.append(biz.line(x.get("test"), 60))
+            continue
+        if v is not None:
+            rows.append({"marker": m["key"], "name": m["name"], "value": v, "unit": biz.line(x.get("unit"), 20) or m["unit"]})
+    if not rows:
+        return [(f"{', '.join(unknown)} is not among the tests tracked in Fitness. " if unknown else "")
+                + "Which test, and what was the value? Such as: my ferritin was 45."]
+    d["lab"] = {"date": _on(data.get("date")), "results": rows, "guessed": not data.get("date")}
     return []
 
 
@@ -624,6 +742,25 @@ def _card(d):
         return {"title": f"Take {p['name']} off Chat's home screen" if off else f"Show {p['name']} on Chat's home screen",
                 "rows": [("List", p["name"]), ("Open items", str(p["open"]))], "ok": "Take it off" if off else "Show it",
                 "note": "" if off else "It shows under Today, on this computer only, when My Space is unlocked."}
+    if kind == "meal":
+        m = d["meal"]
+        tot = hl.totals(m["items"])
+        rows = [(x["name"] + (f" ({x['amount']})" if x["amount"] else ""), " · ".join(
+            t for t in (f"{x['kcal']:.0f} kcal" if x["kcal"] != "" else "", *(f"{k[0].upper()} {x[k]:.0f} g" for k in ("protein", "carbs", "fat") if x[k] != "")) if t))
+            for x in m["items"]]
+        rows.append(("Together", f"{tot['kcal'] or 0:.0f} kcal, protein {tot['protein'] or 0:.0f} g, carbs {tot['carbs'] or 0:.0f} g, fat {tot['fat'] or 0:.0f} g"))
+        when = "today" if m["date"] == date.today().isoformat() else m["date"]
+        return {"title": f"Log {m['meal']}, {when}" + (f" at {m['time']}" if m["time"] else ""), "rows": rows, "ok": "Save",
+                "note": "The amounts are estimates by the model. To change one, tell me, or edit it later in Fitness."}
+    if kind == "metric":
+        rows = [(hl.METRIC[r["key"]]["name"], f"{r['value']:g} {hl.METRIC[r['key']]['unit']}" + ("" if r["date"] == date.today().isoformat() else f" on {r['date']}"))
+                for r in d["metric"]]
+        return {"title": "Save body measurements", "rows": rows, "ok": "Save"}
+    if kind == "lab":
+        x = d["lab"]
+        rows = [(r["name"], f"{r['value']:g} {r['unit']}") for r in x["results"]] + [("Day of the test", x["date"])]
+        return {"title": "Save lab results", "rows": rows, "ok": "Save",
+                "note": "No day was given, so it is today. Tell me the day of the test to change it." if x["guessed"] else ""}
     if kind == "holding":
         x, h = d["holding"], d["holding"]["h"]
         cur = h.get("currency", "")
@@ -786,7 +923,19 @@ def save(draft_id):
     if not d or not d.get("ready"):
         raise files.Bad("This draft is gone, or it was saved already. Ask again.")
     data = d["data"]
-    if d["kind"] == "holding":
+    if d["kind"] == "meal":
+        m = hl.save_meal(d["meal"])
+        out = {"text": f"Saved your {m['meal']}: about {hl.totals(m['items'])['kcal'] or 0:.0f} kcal.", "path": "me/" + hl.NOTES["meals"]}
+    elif d["kind"] == "metric":
+        for r in d["metric"]:
+            hl.save_metric(r)
+        out = {"text": "Saved: " + ", ".join(f"{hl.METRIC[r['key']]['name'].lower()} {r['value']:g} {hl.METRIC[r['key']]['unit']}" for r in d["metric"]) + ".",
+               "path": "me/" + hl.NOTES["metrics"]}
+    elif d["kind"] == "lab":
+        x = d["lab"]
+        n = hl.save_labs([{**r, "date": x["date"]} for r in x["results"]])
+        out = {"text": f"Saved {n} lab result{'s' if n != 1 else ''} for {x['date']}.", "path": "me/" + hl.NOTES["labs"]}
+    elif d["kind"] == "holding":
         x = d["holding"]
         h = mk.trade(x["op"], x["h"], x["amount"], x["price"])
         name = x["h"]["name"] + (f" on {x['h']['platform']}" if x["h"]["platform"] else "")

@@ -17,31 +17,51 @@ const signed = (v, cur) => (v === null || v === undefined ? "" : (v >= 0 ? "+" :
 const pct = (v) => (v === null || v === undefined ? "" : (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(2) + "%");
 const tone = (v) => (v > 0 ? "up" : v < 0 ? "down" : "");
 
-function mkChart(points, cur, label) {
-  const ns = "http://www.w3.org/2000/svg", w = 640, h = 200, pad = 6;
+// a line chart. o.fmt shows a value, o.band = [low, high] shades the normal range, o.byTime spaces points by their dates
+function mkChart(points, cur, label, o = {}) {
+  const ns = "http://www.w3.org/2000/svg", w = 640, h = o.height || 200, pad = 8, fmt = o.fmt || ((v) => money(v, cur));
   const box = el("div", undefined, "mk-chart");
-  if (points.length < 2) { box.append(el("p", "Not enough prices for a chart yet.", "hint")); return box; }
-  const vals = points.map((p) => p[1]), lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
-  const xy = points.map((p, i) => [pad + (i / (points.length - 1)) * (w - 2 * pad), pad + (1 - (p[1] - lo) / span) * (h - 2 * pad)]);
+  if (points.length < 2) { box.append(el("p", o.empty || "Not enough prices for a chart yet.", "hint")); return box; }
+  const vals = points.map((p) => p[1]), band = (o.band || []).filter((v) => v !== null && v !== undefined && v !== "");
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (band.length) {  // a range edge close to the values is shown; a far one would flatten the line
+    const near = (hi - lo) || Math.abs(hi) * 0.2 || 1;
+    for (const b of band) if (b >= lo - near && b <= hi + near) { lo = Math.min(lo, b); hi = Math.max(hi, b); }
+    const m = (hi - lo) * 0.1 || 1; lo -= m; hi += m;
+  }
+  const span = hi - lo || 1, t0 = Date.parse(points[0][0]), tn = Date.parse(points.at(-1)[0]) - t0 || 1;
+  const X = (p, i) => pad + (o.byTime ? (Date.parse(p[0]) - t0) / tn : i / (points.length - 1)) * (w - 2 * pad);
+  const Y = (v) => pad + (1 - (v - lo) / span) * (h - 2 * pad);
+  const xy = points.map((p, i) => [X(p, i), Y(p[1])]);
   const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", `0 0 ${w} ${h}`); svg.setAttribute("preserveAspectRatio", "none");
-  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${label}: from ${money(vals[0], cur)} to ${money(vals.at(-1), cur)}`);
-  svg.classList.add(vals.at(-1) >= vals[0] ? "up" : "down");
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`); svg.setAttribute("preserveAspectRatio", "none"); svg.style.height = h + "px";
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${label}: from ${fmt(vals[0])} to ${fmt(vals.at(-1))}`);
+  if (!o.neutral) svg.classList.add(vals.at(-1) >= vals[0] ? "up" : "down");
+  if (o.band) {
+    const [a, b] = o.band, r = document.createElementNS(ns, "rect");
+    const clamp = (v) => Math.max(0, Math.min(h, v));
+    const top = b !== null && b !== undefined && b !== "" ? clamp(Y(b)) : 0, bottom = a !== null && a !== undefined && a !== "" ? clamp(Y(a)) : h;
+    r.setAttribute("x", 0); r.setAttribute("width", w); r.setAttribute("y", top); r.setAttribute("height", Math.max(0, bottom - top)); r.setAttribute("class", "band");
+    svg.append(r);
+  }
   const line = xy.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join("");
   const area = document.createElementNS(ns, "path"), path = document.createElementNS(ns, "path");
   area.setAttribute("d", `${line}L${xy.at(-1)[0]},${h}L${xy[0][0]},${h}Z`); area.setAttribute("class", "area");
   path.setAttribute("d", line); path.setAttribute("class", "line");
   const mark = document.createElementNS(ns, "line");
   mark.setAttribute("y1", 0); mark.setAttribute("y2", h); mark.setAttribute("class", "mark"); mark.style.display = "none";
-  svg.append(area, path, mark);
+  svg.append(...(o.band ? [] : [area]), path, mark);
+  if (o.dots) for (const [x, y] of xy) { const c = document.createElementNS(ns, "circle"); c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 3.5); c.setAttribute("class", "dot"); svg.append(c); }
   const tip = el("div", "", "mk-tip"), ends = el("div", undefined, "mk-ends");
   const day = (s) => new Date(s + "T12:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-  ends.append(el("span", day(points[0][0])), el("span", `${money(lo, cur)} – ${money(hi, cur)}`), el("span", day(points.at(-1)[0])));
+  const vlo = Math.min(...vals), vhi = Math.max(...vals);
+  ends.append(el("span", day(points[0][0])), el("span", `${fmt(vlo)} – ${fmt(vhi)}`), el("span", day(points.at(-1)[0])));
   const show = (ev) => {
     const r = svg.getBoundingClientRect(), x = ((ev.clientX - r.left) / r.width) * w;
-    const i = Math.max(0, Math.min(points.length - 1, Math.round(((x - pad) / (w - 2 * pad)) * (points.length - 1))));
+    let i = 0;
+    for (let k = 1; k < xy.length; k++) if (Math.abs(xy[k][0] - x) < Math.abs(xy[i][0] - x)) i = k;
     mark.setAttribute("x1", xy[i][0]); mark.setAttribute("x2", xy[i][0]); mark.style.display = "";
-    tip.textContent = `${day(points[i][0])}: ${money(points[i][1], cur)}`;
+    tip.textContent = `${day(points[i][0])}: ${fmt(points[i][1])}`;
   };
   svg.addEventListener("pointermove", show);
   svg.addEventListener("pointerleave", () => { mark.style.display = "none"; tip.textContent = ""; });

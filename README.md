@@ -83,6 +83,7 @@ In Ask, in My Space in Chat, or in Auto, you can write for example:
 - "Add bread and butter to my shopping list and mark milk as done"
 - "Remind me to call grandma tomorrow at 10"
 - "I bought 2 ETH on Kraken at 3000"
+- "I had two eggs and toast for breakfast", "I weigh 81.5 kg today" or "My vitamin D was 62 nmol/L"
 - "Add client Mets OÜ to Firm OÜ, reg 12345678, email info@mets.ee"
 - "Make an invoice for Mets OÜ: 3 hours of design at 40 €"
 - "Change invoice 20261210001: the price is 45 €" or "Change the last invoice for Mets OÜ"
@@ -156,6 +157,30 @@ average buy price.
 Your amounts and totals never leave My Space. Prices come from Yahoo Finance through the online check helper, which
 gets only the symbols. With no internet, the last known prices are shown and marked as old. Investments.md in About me
 lists the holdings for search, without prices.
+
+## Fitness
+
+My Space has a **Fitness** tab in four parts. Everything stays on the computer: the AI model here reads photos and
+reports, and nothing is sent online.
+
+- **Food**: log each meal, with a photo if you like. **Estimate calories and nutrients** asks the model for each food's
+  calories, protein, carbs, fat, fibre, sugar and salt; check and correct them before saving. The day shows totals
+  against your **Daily goals**, and bars show the last 14 days. Reading photos needs a model that can see pictures
+  (qwen3.5 models and gemma3:4b can); without one, write what you ate instead.
+- **Lab tests**: 30 tests, from albumin and glucose to vitamin D, ferritin and the blood count. **Read a lab report**
+  takes a PDF or a photo of the report; the model copies the results, and you check them before they are saved. Or
+  **Add results** by hand. Each test shows its history as a chart, with the typical adult range shaded. A range
+  printed on your report is used instead. Values in other units (mg/dL, ng/mL) are converted for the chart.
+- **Body**: weight, HRV baseline, resting heart rate baseline, body fat %, lean body mass and VO2 max, each with a chart
+  and the change over the last 30 days.
+- **Records**: doctor visits, diagnoses, prescriptions, vaccinations and so on, with notes and attached files.
+
+Asking works too: "I had two eggs and toast for breakfast", "I weigh 81.5 kg today", "My ferritin was 45 on Monday".
+A card shows what will be saved. "Show my lab results", "List my body measurements" and "How many calories did I eat
+today?" are answered from the saved numbers. Photos and reports are kept in About me/Health; Food diary.md, Lab
+results.md, Body metrics.md and Medical records.md in About me list everything for search.
+
+The typical ranges are only a guide and this is not medical advice: ask your doctor about your results.
 
 ## Reminders and notifications
 

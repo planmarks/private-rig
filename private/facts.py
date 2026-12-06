@@ -13,6 +13,11 @@ KINDS = {"clients": ("client", "customer", "klien"), "invoices": ("invoic", "arv
          "companies": ("compan", "firm"), "education": ("educat", "school", "degree"), "experience": ("experienc", "job", "project"),
          "skills": ("skill",), "contacts": ("contact", "kontakt"), "birthdays": ("birthda", "sunnipaev"),
          "reminders": ("remind", "meeldetulet"),
+         "labs": ("lab", "blood", "vitamin", "cholesterol", "ferritin", "glucose", "hemoglobin", "haemoglobin", "creatin", "tsh", "crp",
+                  "folate", "albumin", "platelet", "egfr", "ldl", "hdl", "b12", "analu", "vereanal", "kolesterool"),
+         "metrics": ("weigh", "hrv", "rhr", "vo2", "lean", "kaal", "measur", "mootm"),
+         "meals": ("meal", "food", "calor", "kcal", "diet", "nutri", "breakfast", "lunch", "dinner", "snack", "toit", "kalor"),
+         "records": ("medical", "doctor", "diagnos", "prescri", "vaccin", "arst", "retsept"),
          "holdings": ("holding", "invest", "stock", "crypto", "investeering", "aktsia", "krupto"),
          "todo": ("todo", "task", "checklist", "shop", "grocer", "ulesan", "ostunimekir"),
          "events": ("event", "calendar", "meet", "appointment", "schedul", "kalend", "sundmus", "kohtumi", "upcom", "agenda", "tomorrow",
@@ -24,13 +29,19 @@ VAGUE = ("tomorrow", "busy", "plan", "upcom")  # bring the list, but are a quest
 
 
 def _size(n, kind):
-    one = {"holdings": "holding", "todo": "open item", "companies": "company", "education": "education entry", "experience": "job or project", "birthdays": "birthday saved"}.get(kind, kind[:-1])
-    many = {"todo": "open items", "education": "education entries", "experience": "jobs and projects", "birthdays": "birthdays saved"}.get(kind, kind)
+    one = {"labs": "test with results", "metrics": "body measurement", "meals": "day logged", "records": "medical record", "holdings": "holding", "todo": "open item", "companies": "company", "education": "education entry", "experience": "job or project", "birthdays": "birthday saved"}.get(kind, kind[:-1])
+    many = {"labs": "tests with results", "metrics": "body measurements", "meals": "days logged", "records": "medical records", "todo": "open items", "education": "education entries", "experience": "jobs and projects", "birthdays": "birthdays saved"}.get(kind, kind)
     return f"{n} {one if n == 1 else many}"
 
 
 def _rows(kind, scope):
     """[(owner, file, items, extra)]"""
+    if kind in ("labs", "metrics", "meals", "records"):
+        if scope not in ("personal", "both"):
+            return []
+        from . import health
+        items, extra = health.describe(kind)
+        return [("You", "me/" + health.NOTES[kind], items, extra)]
     if kind == "holdings":
         if scope not in ("personal", "both"):
             return []
@@ -125,6 +136,8 @@ def find(question, before, scope):
         words = [w for w in words if not w.startswith(("portfol", "portfel"))]
     if "todo" in kinds:  # "my to-do lists" asks for nothing more
         words = [w for w in words if w != "list"]
+    if kinds and set(kinds) & {"metrics", "labs", "records"}:  # "body measurements", "lab test results"
+        words = [w for w in words if w not in ("body", "test", "result", "health", "keha")]
     if not kinds and before and not [w for w in words if w not in SMALL]:  # such as "List them all"
         text += " " + ask.fold(before)
         words = words + ask.words(before)
