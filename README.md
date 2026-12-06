@@ -199,13 +199,16 @@ internet: the map and the road data are kept on the computer.
 - **Search:** type an address, street, town or a named place (a shop, café, school) in the box on the map, for example
   `Narva mnt 7 Tallinn` or `Pärnu`. Short forms (mnt, tn, pst) and letters without accents work. Coordinates such as
   `59.437, 24.753` work too, and so do the names of your own places. Pick a result to go there, then **Save as place**
-  or **Route from here**. While you draw, a result is added instead: as the next route stop, the place's spot, the
+  or **Route from here**. While you draw, a result is added instead: into the empty route stop, the place's spot, the
   circle's middle or the area's next corner. Search works without internet: it is made from the road data of your
   countries. If you added a country before search existed, open **Map settings** and click **Make address search**.
 - **Place:** click **📍 Place**, then the map. Give it a name, a note, a color and an icon. Drag the pin to move it.
-- **Route:** click **🛣️ Route**, then the map for each stop. Choose **Car**, **Bike** or **Walk** for a route along real
-  roads (with distance, time and directions), or **Straight line**. Drag stops to move them; rename, reorder or remove
-  them in the list. Routes between countries need the road data of each.
+- **Route:** click **🛣️ Route**, then type an address in **Start** and **Destination**, or click the map. **+ Add stop**
+  adds a stop on the way, before the destination; **↑** reorders, **×** removes, **⇅ Reverse** turns the route around.
+  Choose **Car**, **Bike** or **Walk** for a route along real roads (with distance, time and directions), or
+  **Straight line**. Between two stops up to three ways are offered: step through them with **‹ ›**, pick one in the
+  list, or click a grey line on the map. The chosen way is saved. Drag stops on the map to move them. Routes between
+  countries need the road data of each.
 - **Area:** **⬠ Area** draws a shape, a click for each corner. **◯ Circle** draws a circle: click the middle, then the
   edge, or type the radius. The size inside is shown.
 - Click anything on the map or in the list to see it, and **Edit** to change or delete it. Keep several maps (⋯ next

@@ -149,6 +149,34 @@ def test_road_route_from_valhalla(monkeypatch):
     assert got["km"] == 3.2 and got["minutes"] == 10 and got["steps"] == [{"text": "Go north.", "km": 3.2}] and len(got["line"]) == 2
 
 
+def test_other_route_options_between_two_stops(clean, monkeypatch):
+    c = clean  # noqa: F811
+    asked = []
+
+    def trip(km, minutes):
+        return {"trip": {"summary": {"length": km, "time": minutes * 60}, "legs": [{"shape": "_p~iF~ps|U_ulLnnqC", "maneuvers": []}]}}
+
+    class Actor:
+        def route(self, req):
+            asked.append(req.get("alternates"))
+            return {**trip(10, 12), "alternates": [trip(9, 15), trip(12, 13)]}
+    monkeypatch.setitem(maps._roads, "actor", Actor())
+    two = [{"lon": 24.75, "lat": 59.43}, {"lon": 24.76, "lat": 59.44}]
+    got = c.post("/api/maps/route", json={"stops": two, "mode": "auto"}).json()["options"]
+    assert [(o["km"], o["minutes"]) for o in got] == [(10, 12), (9, 15), (12, 13)] and asked == [2]
+    assert len(c.post("/api/maps/route", json={"stops": two + [{"lon": 24.77, "lat": 59.45}], "mode": "auto"}).json()["options"]) == 3
+    assert asked[-1] is None  # Valhalla gives other ways only between two stops
+    mid = c.get("/api/maps").json()["maps"][0]["id"]
+    saved = c.post("/api/maps/item", json={"map": mid, "item": {"kind": "route", "mode": "auto", "stops": two, "choice": 1}}).json()
+    assert saved["choice"] == 1 and saved["km"] == 9
+    n = len(asked)
+    again = c.post("/api/maps/item", json={"map": mid, "item": {**saved, "name": "Other way"}}).json()
+    assert again["km"] == 9 and len(asked) == n  # nothing changed in the route: not worked out again
+    assert c.post("/api/maps/item", json={"map": mid, "item": {**saved, "choice": 0}}).json()["km"] == 10
+    assert c.post("/api/maps/item", json={"map": mid, "item": {**saved, "choice": 7}}).json()["choice"] == 0
+    assert c.post("/api/maps/item", json={"map": mid, "item": {"kind": "route", "mode": "line", "stops": two, "choice": 2}}).json()["choice"] == 0
+
+
 def test_map_viewer_files(c):  # noqa: F811
     r = c.get("/maps/maplibre-gl.mjs")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/javascript")

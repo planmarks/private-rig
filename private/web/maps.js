@@ -29,7 +29,7 @@ async function mmLib() {
 const mmRound = (n) => Math.round(n * 1e6) / 1e6;
 const mmKm = (k) => (k >= 10 ? Math.round(k) : k >= 1 ? k.toFixed(1) : (k * 1000).toFixed(0) / 1000) + " km";
 const mmDist = (m) => (m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 1) + " km" : Math.round(m) + " m");
-const mmTime = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h ? `${h} h ${m} min` : `${m} min`; };
+const mmTime = (min) => { if (min < 1) return "under 1 min"; const h = Math.floor(min / 60), m = Math.round(min % 60); return h ? `${h} h ${m} min` : `${m} min`; };
 function mmBetween(a, b) {  // metres; a and b are [lon, lat]
   const r = Math.PI / 180, la1 = a[1] * r, la2 = b[1] * r, dl = (b[0] - a[0]) * r;
   const h = Math.sin((la2 - la1) / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dl / 2) ** 2;
@@ -111,6 +111,8 @@ async function mmEnsure() {
   mm.map.touchZoomRotate.disableRotation();
   mm.map.on("style.load", () => { mmLayers(); mmDraw(); });
   mm.map.on("click", mmClick);
+  mm.map.on("mouseenter", "draft-alt", () => { if (mm.edit) mm.map.getCanvas().style.cursor = "pointer"; });
+  mm.map.on("mouseleave", "draft-alt", () => { if (mm.edit) mm.map.getCanvas().style.cursor = "crosshair"; });
   for (const l of ["mine-fill", "mine-route"]) {
     mm.map.on("click", l, (e) => { if (!mm.edit && e.features.length) mmPopup(e.features[0].properties.id, e.lngLat); });
     mm.map.on("mouseenter", l, () => { if (!mm.edit) mm.map.getCanvas().style.cursor = "pointer"; });
@@ -133,7 +135,9 @@ function mmLayers() {
   add({ id: "mine-casing", type: "line", source: "mine", filter: line, layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#0b0d12", "line-width": 8, "line-opacity": 0.8 } });
   add({ id: "mine-route", type: "line", source: "mine", filter: line, layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ["get", "color"], "line-width": 5 } });
   add({ id: "draft-fill", type: "fill", source: "draft", filter: poly, paint: { "fill-color": ["get", "color"], "fill-opacity": 0.3 } });
-  add({ id: "draft-line", type: "line", source: "draft", layout: { "line-join": "round", "line-cap": "round" },
+  add({ id: "draft-alt", type: "line", source: "draft", filter: ["==", ["get", "alt"], true], layout: { "line-join": "round", "line-cap": "round" },
+    paint: { "line-color": ["get", "color"], "line-width": 6, "line-opacity": 0.55 } });
+  add({ id: "draft-line", type: "line", source: "draft", filter: ["!=", ["get", "alt"], true], layout: { "line-join": "round", "line-cap": "round" },
     paint: { "line-color": ["get", "color"], "line-width": ["case", ["==", ["get", "guess"], true], 3, 5], "line-dasharray": ["case", ["==", ["get", "guess"], true], ["literal", [2, 2]], ["literal", [1, 0]]] } });
 }
 
@@ -303,50 +307,64 @@ async function mmDeleteMap() {
 // ---------- search: addresses, streets, towns and named places from the countries on this computer, and your own things
 
 function mmFindBox() {
-  const box = el("div", undefined, "mm-find"), input = el("input"), list = el("div", undefined, "mm-found");
-  input.type = "search"; input.id = "mm-q"; input.placeholder = "Search an address or place"; input.autocomplete = "off";
-  input.setAttribute("aria-label", "Search an address or place"); input.setAttribute("role", "combobox");
-  input.setAttribute("aria-controls", "mm-found"); input.setAttribute("aria-expanded", "false");
-  list.id = "mm-found"; list.setAttribute("role", "listbox"); list.hidden = true;
-  let wait = 0;
-  input.oninput = () => { clearTimeout(wait); wait = setTimeout(() => mmFind(input.value), 250); };
-  input.onkeydown = (e) => {
-    const opts = [...list.querySelectorAll("[role=option]")], at = opts.findIndex((o) => o.classList.contains("on"));
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      if (!opts.length) return;
-      const n = (at + (e.key === "ArrowDown" ? 1 : -1) + opts.length) % opts.length;
-      opts.forEach((o, i) => o.classList.toggle("on", i === n));
-      opts[n].scrollIntoView({ block: "nearest" });
-    } else if (e.key === "Enter") { e.preventDefault(); clearTimeout(wait); if (opts.length) opts[Math.max(0, at)].click(); else mmFind(input.value, true); }
-    else if (e.key === "Escape") { list.hidden = true; input.setAttribute("aria-expanded", "false"); }
-  };
-  input.onfocus = () => { if (list.childElementCount) { list.hidden = false; input.setAttribute("aria-expanded", "true"); } };
-  document.addEventListener("click", (e) => { if (!box.contains(e.target)) { list.hidden = true; input.setAttribute("aria-expanded", "false"); } });
+  const box = el("div", undefined, "mm-find"), input = el("input"), list = el("div");
+  input.type = "search"; input.id = "mm-q"; input.placeholder = "Search an address or place";
+  input.setAttribute("aria-label", "Search an address or place");
+  list.id = "mm-found";
+  mmSearchBox(input, list, mmPick);
   box.append(input, list);
   return box;
 }
 
-async function mmFind(q, pickFirst = false) {
-  const list = $("mm-found"), input = $("mm-q"), no = ++mm.findNo;
-  q = q.trim();
+// a search box with its list of results; stop: for a route stop, so only things with one spot are offered
+function mmSearchBox(input, list, onPick, stop = false) {
+  input.autocomplete = "off"; input.setAttribute("role", "combobox");
+  input.setAttribute("aria-controls", list.id); input.setAttribute("aria-expanded", "false");
+  list.classList.add("mm-found"); list.setAttribute("role", "listbox"); list.hidden = true;
+  let wait = 0;
+  const pick = (r) => { list.hidden = true; input.setAttribute("aria-expanded", "false"); onPick(r); };
+  const find = (first) => mmFind(input, list, pick, first, stop);
+  input.addEventListener("input", () => { clearTimeout(wait); wait = setTimeout(() => find(false), 250); });
+  input.addEventListener("keydown", (e) => {
+    const opts = [...list.querySelectorAll("[role=option]")], at = opts.findIndex((o) => o.classList.contains("on"));
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!opts.length || list.hidden) return;
+      const n = (at + (e.key === "ArrowDown" ? 1 : -1) + opts.length) % opts.length;
+      opts.forEach((o, i) => o.classList.toggle("on", i === n));
+      opts[n].scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") { e.preventDefault(); clearTimeout(wait); if (opts.length && !list.hidden) opts[Math.max(0, at)].click(); else find(true); }
+    else if (e.key === "Escape") { list.hidden = true; input.setAttribute("aria-expanded", "false"); }
+  });
+  input.addEventListener("focus", () => { if (list.childElementCount && input.value.trim()) { list.hidden = false; input.setAttribute("aria-expanded", "true"); } });
+}
+document.addEventListener("click", (e) => {  // a click elsewhere closes the open result lists
+  for (const l of document.querySelectorAll(".mm-found")) if (!l.hidden && !l.parentElement.contains(e.target)) {
+    l.hidden = true;
+    const i = l.parentElement.querySelector("[role=combobox]");
+    if (i) i.setAttribute("aria-expanded", "false");
+  }
+});
+
+async function mmFind(input, list, pick, pickFirst = false, stop = false) {
+  const no = (list.no = (list.no || 0) + 1), q = input.value.trim();
   if (q.length < 2) { list.hidden = true; list.textContent = ""; return; }
   const got = [], c = /^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,; ]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(q);
   if (c && Math.abs(+c[1]) <= 85 && Math.abs(+c[2]) <= 180) got.push({ name: `${(+c[1]).toFixed(5)}, ${(+c[2]).toFixed(5)}`, detail: "Coordinates (latitude, longitude)", kind: "coords", lat: +c[1], lon: +c[2] });
   const low = q.toLowerCase(), names = Object.fromEntries(mmMap().groups.map((g) => [g.id, g.name]));
-  for (const x of mmItems()) if (x.name.toLowerCase().includes(low) && got.length < 6)
-    got.push({ name: x.name, detail: "On your map" + (x.group ? ", " + names[x.group] : ""), kind: "mine", item: x });
+  for (const x of mmItems()) if (x.name.toLowerCase().includes(low) && got.length < 6 && (!stop || x.lon !== undefined))
+    got.push({ name: x.name, detail: "On your map" + (x.group ? ", " + names[x.group] : ""), kind: "mine", item: x, lon: x.lon, lat: x.lat });
   let why = "";
   try {
     const at = mm.map ? mm.map.getCenter() : null;
     const r = await get("/api/maps/search", at ? { q, lon: at.lng, lat: at.lat } : { q });
     got.push(...r.results); why = r.why;
   } catch (e) { why = e.message; }
-  if (no !== mm.findNo) return;
+  if (no !== list.no || !list.isConnected) return;
   list.textContent = "";
   const icon = { place: "🏙️", street: "🛣️", address: "🏠", thing: "📌", coords: "🧭", mine: "⭐" };
   got.forEach((r, i) => {
-    const b = btn("", () => mmPick(r), "mm-opt" + (i === 0 ? " on" : ""));
+    const b = btn("", () => pick(r), "mm-opt" + (i === 0 ? " on" : ""));
     b.setAttribute("role", "option");
     const t = el("span");
     t.append(el("b", r.name), el("small", r.detail || ""));
@@ -356,7 +374,7 @@ async function mmFind(q, pickFirst = false) {
   if (!got.length) list.append(el("p", why || "Nothing found. Try fewer words, or the town's name.", "hint"));
   else if (why && !got.some((r) => !["mine", "coords"].includes(r.kind))) list.append(el("p", why, "hint"));
   list.hidden = false; input.setAttribute("aria-expanded", "true");
-  if (pickFirst && got.length) mmPick(got[0]);
+  if (pickFirst && got.length) pick(got[0]);
 }
 
 function mmFoundOff() {
@@ -365,7 +383,6 @@ function mmFoundOff() {
 }
 
 function mmPick(r) {
-  $("mm-found").hidden = true; $("mm-q").setAttribute("aria-expanded", "false");
   if (!mm.map || (r.item && mm.edit && r.item.lon === undefined)) return;
   if (r.item && mm.edit && r.item.lon !== undefined) r = { ...r, lon: r.item.lon, lat: r.item.lat, kind: "address" };  // your own place as a stop
   if (r.item && !mm.edit) { mmFit(r.item); if (r.item.kind === "place" && !mmHidden().has(r.item.group || "")) mmPopup(r.item.id, [r.item.lon, r.item.lat]); return; }
@@ -374,7 +391,7 @@ function mmPick(r) {
   if (mm.edit) {  // while drawing, what was found goes into the drawing
     const x = mm.edit.x, p = [mmRound(r.lon), mmRound(r.lat)];
     if (x.kind === "place") { x.lon = p[0]; x.lat = p[1]; if (!x.name) x.name = r.name; }
-    else if (x.kind === "route") { if (x.stops.length < 25) { x.stops.push({ lon: p[0], lat: p[1], name: r.name.slice(0, 80) }); mmRoute(); } }
+    else if (x.kind === "route") mmPutStop(p[0], p[1], r.name);
     else if (x.shape === "circle") { x.lon = p[0]; x.lat = p[1]; if (!x.radius) x.radius = 300; }
     else x.points.push(p);
     mmDraft(); mmSide();
@@ -438,10 +455,46 @@ function mmNew(x) {  // a new place, route or area, before it is on the map
 function mmEdit(x) {
   mmFoundOff();
   if (!mm.d.map) { mm.side = "countries"; mmSide("Download a map first."); return; }
-  mm.edit = { x: JSON.parse(JSON.stringify(x)), busy: 0, info: x.kind === "route" && x.id ? { km: x.km, minutes: x.minutes, steps: x.steps } : null };
-  if (x.kind === "route" && x.id) mm.edit.x.line = x.line;
+  mm.edit = { x: JSON.parse(JSON.stringify(x)), busy: 0, info: x.kind === "route" && x.id ? { km: x.km, minutes: x.minutes, steps: x.steps } : null, options: null, slot: -1 };
+  const y = mm.edit.x;
+  if (y.kind === "route") {
+    if (x.id) y.line = x.line;
+    y.choice = y.choice || 0;
+    while (y.stops.length < 2) y.stops.push({});  // the start and the destination, to search or click
+    mm.edit.slot = y.stops.findIndex((t) => t.lon === undefined);
+  }
   mmDraw(); mmSide();
   if (x.id) mmFit(x);
+  if (y.kind === "route" && x.id && y.mode !== "line") mmRoute(true);  // the other ways, to choose from
+  else if (y.kind === "route" && !x.id) { const f = $("mm-stop-" + Math.max(0, mm.edit.slot)); if (f) f.focus(); }
+}
+
+// ---------- route stops: each can be searched or clicked on the map; empty ones are not sent
+const mmLetter = (i) => String.fromCharCode(65 + Math.min(i, 25));
+const mmFull = (x) => x.stops.filter((t) => t.lon !== undefined);
+const mmStopText = (t) => (t.lon === undefined ? "" : t.name || `${t.lat.toFixed(5)}, ${t.lon.toFixed(5)}`);
+function mmPutStop(lon, lat, name = "") {  // into the chosen empty stop, the first empty one, or at the end
+  const st = mm.edit.x.stops;
+  let i = mm.edit.slot;
+  if (!(i >= 0 && i < st.length && st[i].lon === undefined)) i = st.findIndex((t) => t.lon === undefined);
+  if (i < 0) { if (st.length >= 25) return; st.push({}); i = st.length - 1; }
+  st[i] = { lon: mmRound(lon), lat: mmRound(lat), name: (name || "").slice(0, 80) };
+  mm.edit.slot = st.findIndex((t) => t.lon === undefined);
+  mmRoute();
+}
+function mmFitStops() {
+  const f = mmFull(mm.edit.x);
+  if (f.length === 1) mm.map.flyTo({ center: [f[0].lon, f[0].lat], zoom: Math.max(mm.map.getZoom(), 14) });
+  else if (f.length > 1) {
+    const xs = f.map((t) => t.lon), ys = f.map((t) => t.lat);
+    mm.map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 80, maxZoom: 16 });
+  }
+}
+function mmChoose(i) {  // one of the route options
+  const o = mm.edit && mm.edit.options && mm.edit.options[i];
+  if (!o) return;
+  mm.edit.x.choice = i; mm.edit.x.line = o.line; mm.edit.info = o;
+  mmDraft(); mmRouteInfo();
 }
 function mmStop() {
   mm.edit = null;
@@ -455,7 +508,8 @@ function mmStop() {
 function mmHint() {
   const x = mm.edit.x, h = $("mm-hint");
   h.textContent = x.kind === "place" ? (x.lon === undefined ? "Click the map where the place is." : "Drag the pin to move it.")
-    : x.kind === "route" ? (x.stops.length < 2 ? "Click the map for each stop, from the start to the end." : "Click to add more stops. Drag a stop to move it.")
+    : x.kind === "route" ? (mmFull(x).length < 2 ? "Search an address for each stop, or click the map." : "Click the map to add a stop. Drag a stop to move it."
+      + ((mm.edit.options || []).length > 1 ? " Click a grey line to take that way." : ""))
     : x.shape === "circle" ? (x.lon === undefined ? "Click the middle of the circle." : "Click or drag the edge handle to set the size.")
     : x.points.length < 3 ? "Click the map for each corner of the area." : "Click to add corners. Drag a corner to move it.";
   h.hidden = false;
@@ -466,7 +520,11 @@ function mmClick(e) {
   if (!mm.edit) return;
   const x = mm.edit.x, p = [mmRound(e.lngLat.lng), mmRound(e.lngLat.lat)];
   if (x.kind === "place") { x.lon = p[0]; x.lat = p[1]; }
-  else if (x.kind === "route") { if (x.stops.length >= 25) return; x.stops.push({ lon: p[0], lat: p[1], name: "" }); mmRoute(); }
+  else if (x.kind === "route") {
+    const pt = e.point, alt = mm.map.getLayer("draft-alt") ? mm.map.queryRenderedFeatures([[pt.x - 6, pt.y - 6], [pt.x + 6, pt.y + 6]], { layers: ["draft-alt"] }) : [];
+    if (alt.length) { mmChoose(alt[0].properties.choice); mmHint(); return; }
+    mmPutStop(p[0], p[1]);
+  }
   else if (x.shape === "circle") { if (x.lon === undefined) { x.lon = p[0]; x.lat = p[1]; x.radius = Math.round(200 * 2 ** (14 - mm.map.getZoom())); } else x.radius = Math.max(1, Math.round(mmBetween([x.lon, x.lat], p))); }
   else { if (x.points.length >= 500) return; x.points.push(p); }
   mmDraft(); mmSide();
@@ -491,8 +549,11 @@ function mmDraft() {
     h.on("dragend", () => { const l = h.getLngLat(); x.lon = mmRound(l.lng); x.lat = mmRound(l.lat); mmSide(); });
     mm.handles.push(h);
   } else if (x.kind === "route") {
-    x.stops.forEach((s, i) => mm.handles.push(mmHandle([s.lon, s.lat], i === 0 ? "A" : String.fromCharCode(65 + Math.min(i, 25)), (p) => { s.lon = p[0]; s.lat = p[1]; mmRoute(); })));
-    const f = mmFeature({ ...x, line: x.line && x.line.length > 1 ? x.line : x.stops.map((s) => [s.lon, s.lat]) }, { guess: !(x.line && x.line.length > 1) || mm.edit.busy > 0 });
+    x.stops.forEach((s, i) => { if (s.lon !== undefined) mm.handles.push(mmHandle([s.lon, s.lat], mmLetter(i), (p) => { s.lon = p[0]; s.lat = p[1]; s.name = ""; mmRoute(); })); });
+    (mm.edit.options || []).forEach((o, i) => {  // the other ways, grey, under the chosen one
+      if (i !== x.choice && o.line.length > 1) feats.push({ type: "Feature", properties: { alt: true, choice: i, color: "#8b93a3" }, geometry: { type: "LineString", coordinates: o.line } });
+    });
+    const f = mmFeature({ ...x, line: x.line && x.line.length > 1 ? x.line : mmFull(x).map((s) => [s.lon, s.lat]) }, { guess: !(x.line && x.line.length > 1) || mm.edit.busy > 0 });
     if (f) feats.push(f);
   } else if (x.kind === "zone" && x.shape === "circle" && x.lon !== undefined) {
     mm.handles.push(mmHandle([x.lon, x.lat], "", (p) => { x.lon = p[0]; x.lat = p[1]; }, "mid"));
@@ -508,18 +569,69 @@ function mmDraft() {
   mmHint();
 }
 
-async function mmRoute() {
-  const x = mm.edit.x, no = ++mm.turn;
-  x.line = null; mm.edit.info = null;
-  if (x.stops.length < 2) return;
+async function mmRoute(keep = false) {  // keep: the same stops, only the options are wanted
+  const x = mm.edit.x, no = ++mm.turn, full = mmFull(x);
+  if (!keep) { x.choice = 0; x.line = null; mm.edit.info = null; mm.edit.options = null; }
+  mm.edit.error = "";
+  if (full.length < 2) { mmRouteInfo(); return; }
   mm.edit.busy++;
+  mmRouteInfo();
   try {
-    const r = await post("/api/maps/route", { stops: x.stops, mode: x.mode });
+    const r = await post("/api/maps/route", { stops: full, mode: x.mode });
     if (no !== mm.turn || !mm.edit || mm.edit.x !== x) return;
-    x.line = r.line; mm.edit.info = r; mm.edit.error = "";
+    mm.edit.options = r.options;
+    x.choice = Math.max(0, Math.min(x.choice || 0, r.options.length - 1));
+    const o = r.options[x.choice];
+    if (o) { x.line = o.line; mm.edit.info = o; }
   } catch (e) { if (no === mm.turn && mm.edit) mm.edit.error = e.message; }
   finally { if (mm.edit) mm.edit.busy--; }
-  if (mm.edit && mm.edit.x === x) { mmDraft(); mmSide(); }
+  if (mm.edit && mm.edit.x === x) { mmDraft(); mmRouteInfo(); }
+}
+
+function mmReady() {
+  const x = mm.edit.x;
+  return x.kind === "place" ? x.lon !== undefined : x.kind === "route" ? mmFull(x).length >= 2 && !mm.edit.busy && (x.mode === "line" || !mm.edit.error)
+    : x.shape === "circle" ? x.lon !== undefined : x.points.length >= 3;
+}
+
+function mmRouteInfo() {  // the length, the time, the options and the directions; changes without redrawing the stops
+  const s = $("mm-route-info");
+  if (!s || !mm.edit) return;
+  const x = mm.edit.x, info = mm.edit.info, opts = mm.edit.options || [], at = x.choice || 0;
+  s.textContent = "";
+  if (mm.edit.busy) s.append(el("p", "Working out the route…", "hint"));
+  else if (mm.edit.error) s.append(el("p", mm.edit.error, "error"));
+  else if (info && info.km) {
+    if (opts.length > 1) {
+      const best = Math.min(...opts.map((o) => o.minutes));
+      const nav = el("div", undefined, "mm-optnav");
+      const prev = btn("‹", () => mmChoose((at - 1 + opts.length) % opts.length), "mm-icon"), next = btn("›", () => mmChoose((at + 1) % opts.length), "mm-icon");
+      prev.setAttribute("aria-label", "Previous route option"); next.setAttribute("aria-label", "Next route option");
+      const now = el("span", undefined, "mm-optnow");
+      now.setAttribute("aria-live", "polite");
+      now.append(el("b", `Route ${at + 1} of ${opts.length}`), el("small", mmKm(info.km) + (info.minutes ? `, about ${mmTime(info.minutes)}` : "")));
+      nav.append(prev, now, next);
+      const list = el("div", undefined, "mm-optlist");
+      list.setAttribute("role", "group"); list.setAttribute("aria-label", "Route options");
+      opts.forEach((o, i) => {
+        const b = btn("", () => mmChoose(i), "mm-optbtn"), more = o.minutes - best;
+        b.setAttribute("aria-pressed", i === at);
+        b.append(el("b", mmTime(o.minutes)), el("small", mmKm(o.km) + (more < 1 ? (i === opts.findIndex((y) => y.minutes === best) ? ", fastest" : ", about the same") : `, ${mmTime(more)} slower`)));
+        list.append(b);
+      });
+      s.append(nav, list);
+    } else s.append(el("p", mmKm(info.km) + (info.minutes ? `, about ${mmTime(info.minutes)}` : ""), "mm-sum"));
+    if (info.steps && info.steps.length) {
+      const d = el("details"), ol = el("ol", undefined, "mm-steps");
+      d.append(el("summary", `Directions (${info.steps.length} steps)`));
+      for (const st of info.steps) { const li = el("li", st.text); if (st.km) li.append(el("small", " " + mmKm(st.km))); ol.append(li); }
+      d.append(ol); s.append(d);
+    }
+  }
+  if (mmFull(x).length > 2 && x.mode !== "line" && !mm.edit.busy && !mm.edit.error) s.append(el("p", "Other ways to go are offered only between two stops.", "hint"));
+  const save = $("mm-save");
+  if (save) save.disabled = !mmReady();
+  if (mm.map) mmHint();
 }
 
 function mmEditor(s, msg) {
@@ -574,31 +686,44 @@ function mmEditor(s, msg) {
     mode.onchange = () => { x.mode = mode.value; mmRoute(); mmSide(); };
     s.append(el("label", "How you travel"), mode);
     if (mm.d.routing && x.mode !== "line") s.append(el("p", mm.d.routing + " Straight lines work without it.", "hint"));
-    const stops = el("ol", undefined, "mm-stops");
+    const stops = el("div", undefined, "mm-stops"), last = x.stops.length - 1;
+    stops.setAttribute("role", "group"); stops.setAttribute("aria-label", "Stops");
     x.stops.forEach((st, i) => {
-      const li = el("li"), n = el("input");
-      n.value = st.name; n.placeholder = `Stop ${String.fromCharCode(65 + Math.min(i, 25))}`; n.maxLength = 80; n.setAttribute("aria-label", `Name of stop ${i + 1}`);
-      n.oninput = () => { st.name = n.value; };
+      const row = el("div", undefined, "mm-stoprow"), find = el("div", undefined, "mm-stopfind"), n = el("input"), list = el("div");
+      const what = i === 0 ? "Start" : i === last ? "Destination" : `Stop ${mmLetter(i)}`;
+      n.type = "search"; n.id = `mm-stop-${i}`; list.id = `mm-stop-${i}-found`; n.maxLength = 200;
+      n.value = mmStopText(st); n.placeholder = `${what}: search or click the map`; n.setAttribute("aria-label", what);
+      n.addEventListener("focus", () => { mm.edit.slot = i; n.select(); });
+      mmSearchBox(n, list, (r) => {
+        x.stops[i] = { lon: mmRound(r.lon), lat: mmRound(r.lat), name: r.name.slice(0, 80) };
+        mm.edit.slot = x.stops.findIndex((t) => t.lon === undefined);
+        mmRoute(); mmDraft(); mmSide(); mmFitStops();
+        const nx = mm.edit.slot >= 0 && $("mm-stop-" + mm.edit.slot);
+        if (nx) nx.focus();
+      }, true);
+      find.append(n, list);
+      const mark = el("span", mmLetter(i), "mm-letter" + (st.lon === undefined ? " empty" : ""));
+      mark.style.setProperty("--c", x.color); mark.setAttribute("aria-hidden", "true");
       const up = btn("↑", () => { [x.stops[i - 1], x.stops[i]] = [x.stops[i], x.stops[i - 1]]; mmRoute(); mmDraft(); mmSide(); }, "mm-icon");
-      up.disabled = i === 0; up.setAttribute("aria-label", "Move up");
-      const rm = btn("×", () => { x.stops.splice(i, 1); mmRoute(); mmDraft(); mmSide(); }, "mm-icon");
-      rm.setAttribute("aria-label", "Remove stop");
-      li.append(n, up, rm);
-      stops.append(li);
+      up.disabled = i === 0; up.setAttribute("aria-label", `Move ${what} up`); up.title = "Move up";
+      const rm = btn("×", () => { if (x.stops.length > 2) x.stops.splice(i, 1); else x.stops[i] = {}; mm.edit.slot = x.stops.findIndex((t) => t.lon === undefined); mmRoute(); mmDraft(); mmSide(); }, "mm-icon");
+      rm.setAttribute("aria-label", x.stops.length > 2 ? `Remove ${what}` : `Clear ${what}`); rm.title = x.stops.length > 2 ? "Remove" : "Clear";
+      row.append(mark, find, up, rm);
+      stops.append(row);
     });
-    if (x.stops.length) s.append(stops);
-    const info = mm.edit.info;
-    if (mm.edit.busy) s.append(el("p", "Working out the route…", "hint"));
-    else if (mm.edit.error) s.append(el("p", mm.edit.error, "error"));
-    else if (info && info.km) {
-      s.append(el("p", mmKm(info.km) + (info.minutes ? `, about ${mmTime(info.minutes)}` : ""), "mm-sum"));
-      if (info.steps && info.steps.length) {
-        const d = el("details"), ol = el("ol", undefined, "mm-steps");
-        d.append(el("summary", `Directions (${info.steps.length} steps)`));
-        for (const st of info.steps) { const li = el("li", st.text); if (st.km) li.append(el("small", " " + mmKm(st.km))); ol.append(li); }
-        d.append(ol); s.append(d);
-      }
-    }
+    const more = el("div", undefined, "tools mm-stoptools");
+    const add = btn("+ Add stop", () => {
+      x.stops.splice(last, 0, {});  // between the others and the destination
+      mm.edit.slot = last; mmSide();
+      const f = $("mm-stop-" + last); if (f) f.focus();
+    });
+    add.disabled = x.stops.length >= 25;
+    const turn = btn("⇅ Reverse", () => { x.stops.reverse(); mm.edit.slot = x.stops.findIndex((t) => t.lon === undefined); mmRoute(); mmDraft(); mmSide(); });
+    turn.disabled = mmFull(x).length < 2;
+    more.append(add, turn);
+    s.append(el("label", "Stops"), stops, more);
+    const info = el("div"); info.id = "mm-route-info";
+    s.append(info);
   } else if (x.shape === "circle") {
     if (x.lon !== undefined) {
       const r = el("input"); r.type = "number"; r.min = 1; r.max = 2000000; r.step = "any"; r.value = x.radius; r.id = "mm-radius";
@@ -610,13 +735,12 @@ function mmEditor(s, msg) {
     if (x.points.length >= 3) s.append(el("p", `${x.points.length} corners, ${mmAreaText(mmArea(x.points))}`, "mm-sum"));
     if (x.points.length) s.append(btn("Remove last corner", () => { x.points.pop(); mmDraft(); mmSide(); }));
   }
-  const ready = x.kind === "place" ? x.lon !== undefined : x.kind === "route" ? x.stops.length >= 2 && !mm.edit.busy && (x.mode === "line" || !mm.edit.error)
-    : x.shape === "circle" ? x.lon !== undefined : x.points.length >= 3;
   const t = el("div", undefined, "tools"), save = btn("Save", act(mmSave), "main");
-  save.disabled = !ready;
+  save.id = "mm-save"; save.disabled = !mmReady();
   t.append(save, btn("Cancel", mmStop));
   if (x.id) t.append(btn("Delete", act(mmDelete), "danger"));
   s.append(t, msg);
+  if (x.kind === "route") mmRouteInfo();
 }
 
 async function mmSave() {
@@ -625,6 +749,7 @@ async function mmSave() {
   try {
     const body = { ...x };
     delete body.line;
+    if (x.kind === "route") body.stops = mmFull(x);
     const got = await post("/api/maps/item", { map: mm.cur, item: body });
     const items = mmItems(), at = items.findIndex((y) => y.id === got.id);
     if (at >= 0) items[at] = got; else items.push(got);

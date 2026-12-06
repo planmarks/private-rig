@@ -43,6 +43,7 @@ DATA = config.STATE / "maps"  # public map files only
 ZOOM = 15  # the most detail Protomaps has
 MOST_TILES = 3_000_000  # a bigger country gets less detail, so the list of tiles fits in memory
 MOST_MAPS, MOST_ITEMS, MOST_STOPS, MOST_CORNERS, MOST_GROUPS = 50, 2000, 25, 500, 50
+ROUTES = 3  # the best route and up to two other ways
 ICONS = ("📍", "🏠", "💼", "⭐", "❤️", "🍽️", "☕", "🍺", "🛒", "⛽", "🅿️", "🏥", "💊", "🏫", "🏨", "⛺", "✈️", "🚉", "🚗",
          "🚲", "🚶", "⛰️", "🌲", "🏖️", "🎣", "🏋️", "⛪", "🏛️", "🎭", "📷", "🐾", "🛠️", "⚠️", "🚩")
 COLORS = ("#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899", "#e5e7eb")
@@ -189,8 +190,15 @@ def clean(x, old=None, groups=()):
             raise files.Bad(f"A route needs 2 to {MOST_STOPS} stops.")
         out["stops"] = [dict(zip(("lon", "lat"), _point(s, "A stop")), name=_text(s.get("name") if isinstance(s, dict) else "", 80)) for s in stops]
         out["mode"] = x.get("mode") if x.get("mode") in MODES else "auto"
-        same = old and old.get("mode") == out["mode"] and [(s["lon"], s["lat"]) for s in old["stops"]] == [(s["lon"], s["lat"]) for s in out["stops"]]
-        out.update({k: old[k] for k in ("line", "km", "minutes", "steps")} if same else route(out["stops"], out["mode"]))
+        choice = x.get("choice")
+        out["choice"] = choice if isinstance(choice, int) and not isinstance(choice, bool) and 0 <= choice < ROUTES else 0
+        same = old and old.get("mode") == out["mode"] and old.get("choice", 0) == out["choice"]             and [(s["lon"], s["lat"]) for s in old["stops"]] == [(s["lon"], s["lat"]) for s in out["stops"]]
+        if same:
+            out.update({k: old[k] for k in ("line", "km", "minutes", "steps")})
+        else:
+            options = routes(out["stops"], out["mode"])
+            out["choice"] = min(out["choice"], len(options) - 1)
+            out.update(options[out["choice"]])
     else:
         out["shape"] = "circle" if x.get("shape") == "circle" else "polygon"
         if out["shape"] == "circle":
@@ -405,12 +413,19 @@ def decode(s, precision=1e6):
 
 
 def route(stops, mode):
-    """{line, km, minutes, steps} for stops [{lon, lat}, ...]."""
+    """{line, km, minutes, steps} for stops [{lon, lat}, ...]: the best route."""
+    return routes(stops, mode)[0]
+
+
+def routes(stops, mode):
+    """The best route and, between two stops, up to two other ways: [{line, km, minutes, steps}, ...]."""
     pts = [[s["lon"], s["lat"]] for s in stops]
     if mode == "line":
-        return {"line": pts, "km": round(sum(km_between(a, b) for a, b in zip(pts, pts[1:])), 2), "minutes": None, "steps": []}
+        return [{"line": pts, "km": round(sum(km_between(a, b) for a, b in zip(pts, pts[1:])), 2), "minutes": None, "steps": []}]
     req = {"locations": [{"lon": s["lon"], "lat": s["lat"], "type": "break"} for s in stops], "costing": mode,
            "units": "kilometers", "directions_options": {"units": "kilometers", "language": "en-US"}}
+    if len(stops) == 2:  # Valhalla gives other ways only between two stops
+        req["alternates"] = ROUTES - 1
     with _roads["lock"]:
         try:
             got = _actor().route(req)
@@ -425,7 +440,11 @@ def route(stops, mode):
             if "154" in t or "exceeds" in t.lower():
                 raise files.Bad("The route is too long for this way of travel.")
             raise files.Bad("Valhalla could not work out the route.")
-    trip = got["trip"]
+    trips = [got["trip"]] + [a["trip"] for a in got.get("alternates") or [] if isinstance(a, dict) and a.get("trip")]
+    return [_trip(t) for t in trips[:ROUTES]]
+
+
+def _trip(trip):
     line, steps = [], []
     for leg in trip["legs"]:
         part = decode(leg["shape"])

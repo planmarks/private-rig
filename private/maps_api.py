@@ -122,8 +122,8 @@ def move_group(b: Step):
 def route(b: Route):
     pts = [dict(zip(("lon", "lat"), maps._point(s, "A stop"))) for s in b.stops]
     if len(pts) < 2:
-        return {"line": [], "km": 0, "minutes": None, "steps": []}
-    return maps.route(pts, b.mode if b.mode in maps.MODES else "auto")
+        return {"options": []}
+    return {"options": maps.routes(pts, b.mode if b.mode in maps.MODES else "auto")}
 
 
 @api.post("/view")
