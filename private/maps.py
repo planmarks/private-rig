@@ -699,8 +699,12 @@ def join(paths, out):
 
 def _download(url, path):
     """A whole public file in pieces; a part that is already there is kept, so a stopped download continues."""
-    tmp = path.with_suffix(".download")
+    tmp, size = path.with_suffix(".download"), path.with_suffix(".size")
     have = tmp.stat().st_size if tmp.exists() else 0
+    try:
+        was = int(size.read_text())
+    except (OSError, ValueError):
+        was, have = None, 0  # a part without its size cannot be trusted
     total = None
     with open(tmp, "ab") as f:
         while total is None or have < total:
@@ -710,11 +714,20 @@ def _download(url, path):
                 if have and "past the end" in str(e):
                     break
                 raise
+            if total != was:  # a newer file is out (Geofabrik makes one a day): start it from the beginning
+                f.seek(0)
+                f.truncate()
+                size.write_text(str(total))
+                was = total
+                if have:
+                    have = 0
+                    continue
             f.write(blob)
             have += len(blob)
             _say(_job["step"], have, total)
             _room()
     tmp.replace(path)
+    size.unlink(missing_ok=True)
 
 
 def _build_roads(pbfs):

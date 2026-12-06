@@ -138,7 +138,7 @@ def _download_once(url, path, progress, room):
         with _pool.stream("GET", _clean(u), headers=h, extensions={"timeout": t}) as r:
             rh = {k.decode().lower(): v.decode("latin1") for k, v in r.headers}
             if r.status in (301, 302, 303, 307, 308) and "location" in rh:
-                url = urljoin(url, rh["location"])
+                url = _moved(url, rh["location"])
                 continue
             if r.status == 416 and rh.get("content-range", "") == f"bytes */{have}":
                 return True  # already complete
@@ -167,6 +167,16 @@ def _download_once(url, path, progress, room):
     raise FetchError("Too many redirects")
 
 
+def _moved(url, location):
+    """Where a redirect goes. A big file host may send an https address on to http on the same site (Geofabrik does):
+    stay on https there; anything else that leaves https is refused by the caller."""
+    nxt = urljoin(url, location)
+    a, b = urlsplit(url), urlsplit(nxt)
+    if a.scheme == "https" and b.scheme == "http" and b.hostname == a.hostname and b.port in (None, 80) and not b.username:
+        nxt = "https://" + b.hostname + nxt.split(b.netloc, 1)[1]
+    return nxt
+
+
 def part(url, start, length, seconds=120):
     """One piece of a big public file: (bytes, size of the whole file). Over HTTPS only."""
     end = time.monotonic() + seconds
@@ -180,7 +190,7 @@ def part(url, start, length, seconds=120):
             with _pool.stream("GET", _clean(u), headers=h, extensions={"timeout": t}) as r:
                 rh = {k.decode().lower(): v.decode("latin1") for k, v in r.headers}
                 if r.status in (301, 302, 303, 307, 308) and "location" in rh:
-                    url = urljoin(url, rh["location"])
+                    url = _moved(url, rh["location"])
                     continue
                 if r.status == 416:
                     raise FetchError("That part is past the end of the file", 416)

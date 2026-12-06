@@ -264,3 +264,33 @@ def test_search_through_the_page(clean, roads_file, monkeypatch, planet):
     assert r["why"] == "" and r["results"][0]["name"] == "Kohvik Päike"
     maps._apply([])
     assert not list((maps.DATA / "search").glob("*.db"))
+
+
+def test_geofabrik_redirect_to_http_stays_on_https():
+    from app import netguard
+    u = "https://download.geofabrik.de/europe/estonia/estonia-latest.osm.pbf"
+    assert netguard._moved(u, "http://download.geofabrik.de/europe/estonia/estonia-261205.osm.pbf") == \
+        "https://download.geofabrik.de/europe/estonia/estonia-261205.osm.pbf"
+    assert netguard._moved(u, "estonia-261205.osm.pbf").startswith("https://download.geofabrik.de/europe/estonia/")
+    assert netguard._moved(u, "http://evil.example/x").startswith("http://")  # another site: still refused later
+    assert netguard._moved(u, "http://download.geofabrik.de:8080/x").startswith("http://")
+
+
+def test_road_data_download_starts_again_when_a_newer_file_is_out(tmp_path, monkeypatch):
+    old, new = b"A" * 25, b"B" * 30
+    served = {"file": old}
+
+    def piece(url, start, length):
+        f = served["file"]
+        if start >= 10 and f is old:
+            served["file"] = f = new  # the next day's file comes out in the middle of the download
+        return f[start:start + 10], len(f)
+    monkeypatch.setattr(maps, "_piece", piece)
+    monkeypatch.setattr(maps, "_room", lambda: None)
+    p = tmp_path / "x.osm.pbf"
+    maps._download("https://download.geofabrik.de/x-latest.osm.pbf", p)
+    assert p.read_bytes() == new and not (tmp_path / "x.osm.size").exists()
+    # a part left from before, without its size, is not trusted
+    (tmp_path / "y.osm.download").write_bytes(b"old")
+    maps._download("https://download.geofabrik.de/y-latest.osm.pbf", tmp_path / "y.osm.pbf")
+    assert (tmp_path / "y.osm.pbf").read_bytes() == new
