@@ -316,3 +316,4 @@ body.wide main { max-width:1500px; }
 @media (max-width:900px) { #geo-wrap { grid-template-columns:1fr; height:auto; } #geo-map { height:60vh; } #geo-side { max-height:60vh; } .geo-who { grid-template-columns:1fr; } }
 #bell-slot { position:relative; display:inline-block; width:44px; height:40px; }
 #bell-slot iframe.bell { position:absolute; top:0; right:0; z-index:30; width:44px; height:44px; border:0; background:transparent; overflow:hidden; }
+#today iframe.today { display:block; width:100%; height:60px; border:0; background:transparent; }

@@ -180,10 +180,11 @@ def occurrences(a, b):
             if not r["repeat"]:
                 break
             d += timedelta(days=1)
-    for name, it in todo.due_items():
-        if a.isoformat() <= it["due"] <= b.isoformat():
-            out.append({"id": it["id"], "title": it["text"], "on": it["due"], "start": "", "end": "", "place": "", "notes": it["note"],
-                        "repeat": "", "kind": "todo", "list": name, "day_of": [1, 1]})
+    for lst in todo.lists():
+        for it in lst["items"]:
+            if it["due"] and not it["done"] and a.isoformat() <= it["due"] <= b.isoformat():
+                out.append({"id": it["id"], "title": it["text"], "on": it["due"], "start": "", "end": "", "place": "", "notes": it["note"],
+                            "repeat": "", "kind": "todo", "list": lst["name"], "list_id": lst["id"], "day_of": [1, 1]})
     for c in people.contacts():
         if not c["birthday"]:
             continue

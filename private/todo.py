@@ -64,11 +64,25 @@ def save_list(d):
         if d.get("id"):
             x = _list(rows, d["id"])
             x["name"] = name
+            if "home" in d:
+                x["home"] = bool(d["home"])
         else:
             if len(rows) >= LISTS:
                 raise files.Bad(f"You can keep up to {LISTS} lists.")
-            x = {"id": secrets.token_hex(6), "name": name, "items": []}
+            x = {"id": secrets.token_hex(6), "name": name, "items": [], "home": bool(d.get("home"))}
             rows.append(x)
+        _store(rows)
+    return x
+
+
+def pin(name, on):
+    """Shows a list on Chat's home screen, or stops. Returns the list."""
+    with files._lock:
+        rows = lists()
+        x = by_name(rows, name)
+        if not x:
+            raise files.Bad(f"You have no list called {name}.")
+        x["home"] = bool(on)
         _store(rows)
     return x
 

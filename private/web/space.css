@@ -128,3 +128,15 @@ body.bellframe #bell-root { position:absolute; top:0; right:0; padding:2px; }
 body.bellframe .bell-panel { position:static; margin-top:6px; width:330px; max-height:460px; }
 html:has(body.bellframe) { background:transparent; }
 body.bellframe::before { display:none; }
+body.todayframe { background:transparent; min-height:0; margin:0; padding:0; overflow:hidden; }
+body.todayframe::before { display:none; } html:has(body.todayframe) { background:transparent; }
+#today-root { padding:2px 4px 6px; }
+.t-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; } .t-head h2 { margin:0; font-size:1.05rem; }
+#today-root h3 { margin:12px 0 4px; font-size:.92rem; color:var(--soft); font-weight:600; }
+.t-line { display:flex; align-items:center; gap:10px; padding:5px 0; border-top:1px solid var(--line); }
+.t-line .t-mark { flex:0 0 22px; text-align:center; } .t-line .t-text { flex:1; min-width:0; overflow-wrap:anywhere; }
+.t-line small { display:block; color:var(--soft); font-size:.8rem; }
+.t-list { margin-top:4px; } .t-check { display:flex; align-items:center; gap:8px; padding:2px 0; margin:0; min-height:0; font-weight:400; font-size:.95rem; cursor:pointer; }
+.t-check input { width:20px; height:20px; accent-color:var(--main); flex:0 0 20px; }
+.t-add input { min-height:34px; padding:4px 12px; font-size:.9rem; margin-top:4px; }
+.t-locked { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; color:var(--soft); font-size:.95rem; }

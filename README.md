@@ -158,6 +158,16 @@ every half minute while a page is open. Nothing comes when no page is open.
 a My Space tab is open in the background. In Chat, Options, Notifications, you can get a pop-up when an answer, a
 download or Geonews is finished while the Chat tab is in the background.
 
+## Today on Chat's home screen
+
+On this computer, Chat's home screen shows **your day** from My Space: today's events, reminders and to-dos (with
+**Done** buttons), overdue to-dos, and what is coming up in the next days. Like the bell, it is a My Space frame that
+Chat cannot read, and it needs My Space unlocked in that tab (click **Unlock My Space**). It updates every minute.
+
+A to-do list can sit there too, with tick boxes and an add box. In the To-do tab choose **Show on Chat home**, or ask:
+"Show my shopping list on the home screen" (or "take it off the dashboard"). A card asks before it changes.
+To hide the whole box, use Chat's Options.
+
 ## My Space in Chat
 
 Choose **My Space** below the message box, or let Auto choose it. The answer appears in a frame that belongs to My Space.

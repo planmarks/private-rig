@@ -1206,6 +1206,32 @@ if (LOCAL) {
   $("bell-slot").hidden = false;  // shown before it loads: a hidden frame cannot measure itself
 }
 
+// ---------- your day from My Space on the home screen, in My Space's own frame. This page only sizes it.
+let todayOn = true;
+try { todayOn = localStorage.getItem("today") !== "0"; } catch { /* on */ }
+function todayFrame() {
+  $("today").textContent = "";
+  $("today").hidden = !(LOCAL && todayOn);
+  if ($("today").hidden) return;
+  const origin = `http://${location.hostname}:8081`, f = el("iframe", undefined, "today");
+  f.title = "Your day, from My Space"; f.src = origin + "/today";
+  $("today").append(f);
+}
+window.addEventListener("message", (ev) => {
+  const f = $("today").querySelector("iframe");
+  if (!f || ev.source !== f.contentWindow || ev.origin !== `http://${location.hostname}:8081` || typeof ev.data?.today !== "object") return;
+  const h = Number(ev.data.today.h);
+  if (h > 0) f.style.height = Math.min(h, 1600) + "px";
+});
+$("today-on").checked = todayOn;
+$("today-on").disabled = !LOCAL;
+$("today-on").onchange = () => {
+  todayOn = $("today-on").checked;
+  try { localStorage.setItem("today", todayOn ? "1" : "0"); } catch { /* not remembered */ }
+  todayFrame();
+};
+todayFrame();
+
 // ---------- a desktop pop-up when a job is done while this tab is in the background
 const JOB_NAMES = { ask: "Your answer is ready.", download: "A download is finished.", library: "A library download is finished.", geonews: "Geonews is updated." };
 let jobAlert = false;

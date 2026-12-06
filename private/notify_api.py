@@ -55,6 +55,25 @@ def reminder_done(b: Id):
     return r or {}
 
 
+@api.get("/today")
+def today():
+    """What Chat's home screen shows, inside My Space's own frame."""
+    from datetime import date, timedelta
+
+    from . import events, todo
+    now = date.today()
+    got = events.occurrences(now, now + timedelta(days=6))
+    late = [{"list": x["name"], "list_id": x["id"], **it} for x in todo.lists() for it in x["items"]
+            if it["due"] and not it["done"] and it["due"] < now.isoformat()]
+    homes = [{"id": x["id"], "name": x["name"], "open": sum(1 for it in x["items"] if not it["done"]),
+              "items": [it for it in x["items"] if not it["done"]][:8]} for x in todo.lists() if x.get("home")]
+    return {"date": now.isoformat(), "today": [x for x in got if x["on"] == now.isoformat()],
+            # an event of several days is listed once, on the day it starts
+            "next": [x for x in got if x["on"] != now.isoformat() and x["kind"] != "todo" and x["day_of"][0] == 1][:8], "late": late[:10],
+            "lists": homes,
+            "any_lists": bool(todo.lists())}
+
+
 @api.get("/notifications")
 def notifications():
     return {"items": notify.refresh()}

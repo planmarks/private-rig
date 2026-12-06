@@ -52,6 +52,7 @@ W = {
     "portfolio": r"\b(portfol\w*|portfoolio\w*)\b",
     "contact": r"\b(contacts?|kontakt\w*)\b",
     "remind": r"\b(remind\w*|reminders?|meeldetulet\w*)\b",
+    "home": r"\b(dashboard|home ?screen|home ?page|chat home|front page|start page|avaleh\w*)\b",
     "todo": r"\b(to-?dos?|to do|todo\w*|checklist|shopping list|grocery list|tasks?|ulesan\w*|ostunimekir\w*)\b",
     "list": r"\b(lists?|nimekir\w*)\b",
     "tick": r"\b(mark|tick|check off|cross off|done|finished|completed|bought|remove|delete|take off|take .{1,60}? off|kustuta\w*|tehtud|margi\w*)\b",
@@ -69,6 +70,8 @@ LAST = re.compile(r"\b(last|latest|previous|recent|newest|viimane|viimase|eelmin
 def kind_of(question):
     t = fold(question)
     has = {k: bool(re.search(p, t)) for k, p in W.items()}
+    if has["home"] and (has["todo"] or has["list"]):
+        return "pin"  # "show my list on the home screen" starts like a question
     if QUESTION.search(t) and not re.search(r"\b(can|could|would|will) you\b|\bplease\b", t):
         return None
     if has["remind"] and (re.search(r"\bremind me\b|\bremind\b.{0,40}\b(at|on|in|tomorrow|today|every)\b", t) or has["add"] or has["make"]):
@@ -96,7 +99,9 @@ def kind_of(question):
 
 def _schema(kind):
     s = {"type": "string"}
-    if kind == "reminder":
+    if kind == "pin":
+        props = {"list": s}
+    elif kind == "reminder":
         props = {k: s for k in REMIND}
     elif kind == "todo":
         props = {"list": s, "due": s, **{k: {"type": "array", "items": s} for k in TODO}}
@@ -116,6 +121,8 @@ def _schema(kind):
 
 
 GUIDE = {
+    "pin": "The owner wants one of their to-do lists shown on Chat's home screen, or taken off it. 'list' is the list's name, "
+           "as it is among the owner's lists.",
     "reminder": "The owner wants to be reminded of something at a set time. 'text' is what to do, short, without 'remind me to', "
                 "such as 'Call grandma'. 'date' is the day as YYYY-MM-DD: work out words such as tomorrow or next Friday from the days "
                 "listed, and 'in 2 hours' from the time now. 'time' is HH:MM, 24-hour, empty if not given. 'repeat' is daily, weekly, "
@@ -154,7 +161,7 @@ RULES = """Return the whole draft as JSON with the owner's message added to it.
 async def _fill(model, d, question):
     from .ask import _chat
     ctx = [f"Today is {date.today():%A %Y-%m-%d}."]
-    if d["kind"] == "todo":
+    if d["kind"] in ("todo", "pin"):
         shown = [f"{x['name']}: " + (", ".join([it["text"] for it in x["items"] if not it["done"]][:40]) or "empty") for x in todo.lists()]
         ctx.append("The owner's lists and their open items: " + ("; ".join(shown) or "none yet"))
     if d["kind"] == "reminder":
@@ -162,7 +169,7 @@ async def _fill(model, d, question):
     if d["kind"] in ("event", "todo", "reminder"):
         days = [date.today() + timedelta(days=n) for n in range(15)]
         ctx.append("The next days: " + ", ".join(f"{x:%A} {x.isoformat()}" for x in days))
-    if d["kind"] not in ("contact", "event", "todo", "reminder"):  # the owner's own companies would only be mixed up with the person's
+    if d["kind"] not in ("contact", "event", "todo", "reminder", "pin"):  # the owner's own companies would only be mixed up with the person's
         ctx.append("The owner's companies: " + (", ".join(c["name"] for c in d["firms"]) or "none"))
     co = _firm(d)
     if co and d["kind"] in ("invoice", "change"):
@@ -190,6 +197,9 @@ def _num(v):
 
 def _merge(d, got, question):
     data = d["data"]
+    if d["kind"] == "pin":
+        d["q"] = question
+        d["off"] = bool(re.search(r"\b(hide|remove|unpin|take|stop|off|peida|eemalda)\b", fold(question)))
     for k, v in got.items():
         if k == "skip":
             continue
@@ -301,6 +311,8 @@ def _missing(d):
         return _todo(d)
     if d["kind"] == "reminder":
         return _reminder(d)
+    if d["kind"] == "pin":
+        return _pin(d)
     ask = _company(d)
     if ask:
         return [ask]
@@ -378,6 +390,22 @@ def _person(d):
         d["asked"] = True
         return ["Do you also know their " + ", ".join(NAMES[k] for k in left) + "? Tell me what you know, or say that's all."]
     d["person"] = people.clean({**{k: data.get(k, "") for k in PERSON}, **{k: data.get(k, []) for k in PEOPLE}})
+    return []
+
+
+def _pin(d):
+    """Which list goes on Chat's home screen, or off it."""
+    rows = todo.lists()
+    if not rows:
+        return ["You have no to-do lists yet. Make one first, such as: add milk to my shopping list."]
+    x = todo.by_name(rows, d["data"].get("list", "")) if d["data"].get("list") else None
+    if not x:  # the model missed it: a list named in the message
+        q = re.sub(W["home"], " ", fold(d.get("q", "")))  # "home screen" does not name a list called Home
+        hits = [r for r in rows if re.search(r"(?<!\w)" + re.escape(fold(re.sub(r"\s*list$", "", r["name"], flags=re.I))) + r"(?!\w)", q)]
+        x = hits[0] if len(hits) == 1 else (rows[0] if len(rows) == 1 else None)
+    if not x:
+        return ["Which list? Your lists: " + ", ".join(r["name"] for r in rows) + "."]
+    d["pin"] = {"name": x["name"], "open": sum(1 for it in x["items"] if not it["done"])}
     return []
 
 
@@ -465,6 +493,11 @@ def _card(d):
     """What the owner sees before saving."""
     data, kind = d["data"], d["kind"]
     co = _firm(d)
+    if kind == "pin":
+        p, off = d["pin"], d.get("off")
+        return {"title": f"Take {p['name']} off Chat's home screen" if off else f"Show {p['name']} on Chat's home screen",
+                "rows": [("List", p["name"]), ("Open items", str(p["open"]))], "ok": "Take it off" if off else "Show it",
+                "note": "" if off else "It shows under Today, on this computer only, when My Space is unlocked."}
     if kind == "reminder":
         r = d["reminder"]
         rows = [("Remind me to", r["text"]), ("When", rem.when_text(r))] + ([("Note", r["note"])] if r["note"] else [])
@@ -616,7 +649,10 @@ def save(draft_id):
     if not d or not d.get("ready"):
         raise files.Bad("This draft is gone, or it was saved already. Ask again.")
     data = d["data"]
-    if d["kind"] == "reminder":
+    if d["kind"] == "pin":
+        x = todo.pin(d["pin"]["name"], not d.get("off"))
+        out = {"text": f"{x['name']} is {'on' if x['home'] else 'no longer on'} Chat's home screen.", "path": "me/" + todo.NOTE}
+    elif d["kind"] == "reminder":
         r = rem.save({**d["reminder"], "id": ""})
         out = {"text": f"I will remind you: {r['text']}, {rem.when_text(r)}. It shows under the bell then.", "path": "me/" + rem.NOTE}
     elif d["kind"] == "todo":

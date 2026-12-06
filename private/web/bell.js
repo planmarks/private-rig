@@ -101,6 +101,7 @@
     }
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+  window.addEventListener("storage", (ev) => { if (ev.key === "space") poll(); });  // unlocked in another My Space frame of this tab
   document.addEventListener("click", (ev) => { if (open && !ev.composedPath().includes(root)) { open = false; draw(); } });
   document.addEventListener("keydown", (ev) => { if (open && ev.key === "Escape") { open = false; draw(); root.querySelector("button")?.focus(); } });
   if (FRAME) {

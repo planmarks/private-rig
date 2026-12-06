@@ -432,6 +432,7 @@ def events_add(b: Events):
 class TodoList(BaseModel):
     id: str = Field("", max_length=40)
     name: str = S
+    home: bool = None
 
 
 class TodoItem(BaseModel):
@@ -455,7 +456,7 @@ def todo_lists():
 
 @api.post("/todo/list")
 def todo_list_save(b: TodoList):
-    x = todo.save_list(b.model_dump())
+    x = todo.save_list(b.model_dump(exclude_none=True))
     store.wake()
     return x
 

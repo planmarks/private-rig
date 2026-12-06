@@ -46,11 +46,15 @@ ACT = [(r"\b(invoices?|bill|arve\w*)\b", r"\b(make|create|new|generate|prepare|w
         r"\b(add|new|save|create|put|schedule|book|make|lisa\w*|salvesta\w*|pane|uus|uue)\b"),
        (r"\b(to-?dos?|to do|todo\w*|checklist|shopping list|grocery list|ulesan\w*|ostunimekir\w*)\b",
         r"\b(add|put|mark|tick|check off|cross off|done|bought|remove|delete|lisa\w*|pane|kustuta\w*|margi\w*)\b"),
-       (r"\b(remind\w*|reminders?|meeldetulet\w*)\b", r"\b(me|set|add|new|create|make|lisa\w*|mulle)\b")]
+       (r"\b(remind\w*|reminders?|meeldetulet\w*)\b", r"\b(me|set|add|new|create|make|lisa\w*|mulle)\b"),
+       (r"\b(dashboard|home ?screen|home ?page|chat home|front page|start page|avaleh\w*)\b", r"\b(lists?|to-?dos?|todo\w*|nimekir\w*)\b")]
 
 
 def changes_space(text):
     t = "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+    a, b = ACT[-1]  # "show my list on the home screen" starts like a question
+    if re.search(a, t) and re.search(b, t):
+        return True
     if re.match(r"^\W*(how|what|which|when|who|where|why|list|show|did|does|is|are|was|kas|mitu|mis|millal|kes|kus)\b", t):
         return False
     return any(re.search(a, t) and re.search(b, t) for a, b in ACT)

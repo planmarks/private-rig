@@ -68,6 +68,11 @@ async function showTodo(note = "") {
   if (!list.items.length) items.append(el("p", "Nothing on this list.", "hint"));
 
   const done = list.items.filter((it) => it.done).length, tools = el("div", undefined, "tools");
+  const pin = btn(list.home ? "Shown on Chat home ✓" : "Show on Chat home", async () => {
+    await post("/api/todo/list", { id: list.id, name: list.name, home: !list.home }); showTodo(list.home ? "No longer on Chat home." : "It shows on Chat's home screen now.");
+  });
+  pin.setAttribute("aria-pressed", !!list.home);
+  tools.append(pin);
   tools.append(btn("Rename", async () => { try { if (await nameList(list)) showTodo(); } catch (e) { msg.textContent = e.message; msg.className = "error"; } }),
     btn("Remove list", async () => {
       if (!(await question({ title: `Remove ${list.name}?`, text: `The list and its ${list.items.length} items go. An earlier version of To-do lists.md stays in About me.`, ok: "Remove", danger: true }))) return;
