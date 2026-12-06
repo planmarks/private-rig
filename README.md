@@ -82,6 +82,7 @@ In Ask, in My Space in Chat, or in Auto, you can write for example:
 - "Add dentist next Tuesday at 9:30 to my calendar"
 - "Add bread and butter to my shopping list and mark milk as done"
 - "Remind me to call grandma tomorrow at 10"
+- "I bought 2 ETH on Kraken at 3000"
 - "Add client Mets OÜ to Firm OÜ, reg 12345678, email info@mets.ee"
 - "Make an invoice for Mets OÜ: 3 hours of design at 40 €"
 - "Change invoice 20261210001: the price is 45 €" or "Change the last invoice for Mets OÜ"
@@ -90,7 +91,7 @@ In Ask, in My Space in Chat, or in Auto, you can write for example:
 The model only fills in the fields. If something needed is missing, it asks. For a portfolio entry, say you don't have
 the rest and the blanks become "not provided". Say "cancel" to stop.
 
-Nothing is saved until you click the button on the card (**Save contact**, **Add to calendar**, **Save** for a list, **Set reminder**, **Add client**, **Make invoice**, **Save changes** or **Save entry**).
+Nothing is saved until you click the button on the card (**Save contact**, **Add to calendar**, **Save** for a list, **Set reminder**, **Save** for a buy or a sale, **Add client**, **Make invoice**, **Save changes** or **Save entry**).
 Invoices also have **Preview**. In Chat only a click saves: a typed "yes" works only on the My Space page, so the chat
 program can never change your files. A changed invoice keeps its number and its month; the old PDF is kept in
 `Invoices sent/<year>/Replaced`.
@@ -133,6 +134,28 @@ Items with a due day show in the Calendar with a dashed outline, and overdue one
 Ask and Chat answer "What's on my shopping list?" or "Show my to-do lists" with the exact open items. By asking you can
 add items, tick them off and take them off a list, several at once. Naming a list you don't have makes it. Nothing
 changes until you click **Save** on the card.
+
+## Markets (your investments)
+
+My Space has a **Markets** tab for what you own: stocks, funds, crypto, metals, cash on a platform, and things with your
+own value (a flat, a private fund). For each one: the amount, the platform (Revolut, Kraken, LHV…) and, if you like, the
+average buy price.
+
+- **Totals** in one main currency (EUR to start; change it at the top right), today's change, and gain or loss since
+  bought. Click a platform's tile to see only its holdings, and the bar shows the split between stocks, crypto, cash and so on.
+- **Charts**: 1 month to 5 years of what today's holdings would have been worth, and **Recorded**: your real total, saved
+  once a day while Markets is open. Click a holding for its own price chart, and for **Bought more**, **Sold** or **Edit**.
+- **Import from a platform** mirrors a broker or an exchange: export its list of holdings as CSV or Excel, choose the
+  file and name the platform. It reads columns such as Symbol, Name, Quantity, Average price and Currency (ISIN works
+  too). Importing again replaces what that platform had, so My Space matches it. Crypto such as BTC becomes BTC-USD,
+  and money such as EUR becomes cash.
+- **Asking**: "I bought 2 ETH on Kraken at 3000", "I sold 5 Apple shares", "I now have 12 NVDA on Revolut". A card
+  shows what will change, and only its button saves. "How is my portfolio doing?" and "List my investments" are
+  answered from the exact numbers.
+
+Your amounts and totals never leave My Space. Prices come from Yahoo Finance through the online check helper, which
+gets only the symbols. With no internet, the last known prices are shown and marked as old. Investments.md in About me
+lists the holdings for search, without prices.
 
 ## Reminders and notifications
 
@@ -260,6 +283,7 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
   second, and are remembered so each is asked once. **Check markets** asks Yahoo Finance for prices around the event.
   Map borders are part of the program (Natural Earth, public domain).
 - Markets: the symbols you add or search for go to Yahoo Finance. It is free but unofficial, so it may stop working.
+  My Space's Markets tab sends only symbols too, through the online check helper: never amounts, platforms or totals.
   Metals (gold, silver, platinum, palladium, copper) can be added with one click under Edit, or found by name, also in
   Estonian (kuld, hõbe). They show the nearest futures price in US dollars per troy ounce (copper: per pound).
 - News pictures: the computer downloads them from the news sites and keeps them for 7 days.

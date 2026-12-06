@@ -96,3 +96,32 @@ def find(text):
             out.append({"symbol": s, "name": str(x.get("shortname") or x.get("longname") or s)[:60],
                         "kind": KINDS[x["quoteType"]], "where": str(x.get("exchDisp") or "")[:30]})
     return out[:8]
+
+
+SPANS = {"1mo": "1d", "6mo": "1d", "1y": "1d", "5y": "1wk"}
+_past = {}
+
+
+def history(symbol, span="1y"):
+    """Closing prices: {"currency", "points": [[YYYY-MM-DD, close], ...]}. Kept for an hour."""
+    from datetime import datetime, timezone
+    key = (symbol, span)
+    with _lock:
+        old = _past.get(key)
+    if old and time.monotonic() - old[0] < 3600:
+        return old[1]
+    try:
+        r = _get("/v8/finance/chart/" + quote(symbol, safe=""), range=span, interval=SPANS[span])["chart"]["result"][0]
+        closes = r["indicators"]["quote"][0]["close"]
+        pts = {}
+        for t, v in zip(r.get("timestamp") or [], closes):
+            if _num(t) is not None and _num(v) is not None:
+                pts[datetime.fromtimestamp(t, timezone.utc).date().isoformat()] = v  # the last one of a day counts
+        out = {"currency": str(r["meta"].get("currency") or "")[:8], "points": sorted(pts.items())}
+    except (FetchError, KeyError, IndexError, TypeError, AttributeError):
+        return old[1] if old else {"currency": "", "points": []}
+    with _lock:
+        if len(_past) > 300:
+            _past.clear()
+        _past[key] = (time.monotonic(), out)
+    return out

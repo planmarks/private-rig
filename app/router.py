@@ -24,7 +24,9 @@ Tools:
 - space: asks about the user's own saved files, notes, documents, contracts, companies, clients, invoices, portfolio,
   personal details, or people the user knows: contacts, their phone numbers, emails, addresses and birthdays. Also the
   user's calendar: events, meetings, appointments and plans, the user's to-do lists and shopping lists, and reminders.
-  Also asks to be reminded of something, to add to or tick off a to-do list, add a contact or an event, add a client, make or change an invoice, or add a portfolio entry.
+  Also the user's own investments: what they own, on which platforms, and what it is worth or gained.
+  Also asks to be reminded of something, to add to or tick off a to-do list, add a contact or an event, add a client, make or change an invoice, add a portfolio entry, or save
+  a buy or a sale of the user's stocks, funds or crypto. Prices in general, without the user's own holdings, are web.
 - chat: greetings, writing help, ideas, anything else.
 """
 SCHEMA = {"type": "object", "required": ["requests", "ask"], "properties": {
@@ -47,6 +49,7 @@ ACT = [(r"\b(invoices?|bill|arve\w*)\b", r"\b(make|create|new|generate|prepare|w
        (r"\b(to-?dos?|to do|todo\w*|checklist|shopping list|grocery list|ulesan\w*|ostunimekir\w*)\b",
         r"\b(add|put|mark|tick|check off|cross off|done|bought|remove|delete|lisa\w*|pane|kustuta\w*|margi\w*)\b"),
        (r"\b(remind\w*|reminders?|meeldetulet\w*)\b", r"\b(me|set|add|new|create|make|lisa\w*|mulle)\b"),
+       (r"\b(bought|buy|purchased|sold|sell|ostsin|ostsime|muusin|myysin)\b", r"\b(shares?|stocks?|crypto\w*|coins?|bitcoins?|btc|ethereum|eth|etfs?|index funds?|gold|silver|aktsia\w*|osak\w*|krupto\w*|kulda|hobedat)\b"),
        (r"\b(dashboard|home ?screen|home ?page|chat home|front page|start page|avaleh\w*)\b", r"\b(lists?|to-?dos?|todo\w*|nimekir\w*)\b")]
 
 
@@ -55,8 +58,12 @@ def changes_space(text):
     a, b = ACT[-1]  # "show my list on the home screen" starts like a question
     if re.search(a, t) and re.search(b, t):
         return True
-    if re.match(r"^\W*(how|what|which|when|who|where|why|list|show|did|does|is|are|was|kas|mitu|mis|millal|kes|kus)\b", t):
+    if re.match(r"^\W*(how|what|which|when|who|where|why|list|show|did|does|is|are|was|should|kas|mitu|mis|millal|kes|kus)\b", t):
         return False
+    if re.search(r"\bnow (have|own|hold)\b", t) and re.search(ACT[-2][1], t):  # "I now have 12 shares of Apple"
+        return True
+    if re.search(ACT[-2][0], t) and re.search(r"\d", t) and re.search(r"(?<![\w.])[A-Z]{2,5}(?:[.-][A-Z]{1,4})?(?![\w.])", text):
+        return True  # "Sold 3 NVDA": a symbol in capitals
     return any(re.search(a, t) and re.search(b, t) for a, b in ACT)
 
 

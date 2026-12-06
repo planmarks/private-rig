@@ -140,3 +140,35 @@ body.todayframe::before { display:none; } html:has(body.todayframe) { background
 .t-check input { width:20px; height:20px; accent-color:var(--main); flex:0 0 20px; }
 .t-add input { min-height:34px; padding:4px 12px; font-size:.9rem; margin-top:4px; }
 .t-locked { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; color:var(--soft); font-size:.95rem; }
+
+/* ---------- Markets */
+.mk-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+.mk-sum h2 { margin:0 0 2px; } .mk-big { font-size:2rem; font-weight:700; letter-spacing:-.01em; font-variant-numeric:tabular-nums; }
+.mk-sub { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:.92rem; }
+.mk-cur { display:grid; gap:2px; font-size:.85rem; } .mk-cur select { min-width:6em; }
+.mk-chartbox { margin:12px 0; } .mk-chartbox .tools { margin-bottom:6px; }
+.mk-chart { position:relative; } .mk-chart svg { width:100%; height:200px; display:block; touch-action:none; }
+.mk-chart .line { fill:none; stroke:var(--main); stroke-width:2; vector-effect:non-scaling-stroke; }
+.mk-chart .area { fill:color-mix(in srgb, var(--main) 14%, transparent); stroke:none; }
+.mk-chart svg.down .line { stroke:var(--bad); } .mk-chart svg.down .area { fill:color-mix(in srgb, var(--bad) 12%, transparent); }
+.mk-chart .mark { stroke:var(--soft); stroke-width:1; vector-effect:non-scaling-stroke; stroke-dasharray:3 3; }
+.mk-tip { min-height:1.3em; font-size:.85rem; color:var(--soft); font-variant-numeric:tabular-nums; }
+.mk-ends { display:flex; justify-content:space-between; gap:8px; font-size:.78rem; color:var(--soft); margin-top:4px; }
+.mk-tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; margin:12px 0; }
+button.mk-tile { display:grid; gap:2px; justify-items:start; text-align:left; padding:10px 12px; border-radius:14px; font-weight:400; }
+.mk-tile b { font-size:1.05rem; font-variant-numeric:tabular-nums; } .mk-tile small { min-height:1.2em; }
+.mk-tile[aria-pressed=true] { outline:2px solid var(--main); outline-offset:-2px; }
+.mk-alloc { display:flex; height:12px; border-radius:999px; overflow:hidden; gap:2px; margin-top:10px; }
+.mk-legend { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:.82rem; color:var(--soft); margin:6px 0 10px; }
+.mk-legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+.k-stock { background:#3b82f6; } .k-fund { background:#14b8a6; } .k-crypto { background:#f59e0b; } .k-metal { background:#a8a29e; }
+.k-cash { background:#22c55e; } .k-currency { background:#8b5cf6; } .k-other { background:#ec4899; } .k-index, .k-future { background:#64748b; }
+.mk-row button.open { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; text-align:left; }
+.mk-row small { display:block; } .mk-num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.mk-row.old .mk-num b { opacity:.6; }
+.mk-search { display:flex; gap:8px; margin-bottom:6px; } .mk-search input { flex:1; }
+.mk-hits { display:grid; gap:4px; margin-bottom:10px; max-height:220px; overflow:auto; }
+button.mk-hit { display:block; text-align:left; font-weight:400; padding:6px 10px; border-radius:10px; }
+button.mk-hit small { display:block; color:var(--soft); }
+.mk-facts { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px; margin:10px 0; }
+.mk-facts div { display:grid; gap:2px; border:1px solid var(--line); border-radius:14px; padding:8px 12px; } .mk-facts small { color:var(--soft); }

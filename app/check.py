@@ -20,6 +20,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from . import tickers
 from .netguard import FetchError, fetch
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -386,3 +387,46 @@ def ghunt(b: GEmail):
             "maps_reviews": len(maps.get("reviews") or []), "maps_photos": len(maps.get("photos") or []),
             "calendar": bool(p.get("calendar")), "games": bool(p.get("play_games")),
             "maps": f"https://www.google.com/maps/contrib/{quote(str(prof.get('personId', '')))}" if prof.get("personId") else ""}
+
+
+# ---------- prices for My Space's Markets tab: only symbols come here, never amounts
+
+class Symbols(BaseModel):
+    symbols: list[str] = Field(max_length=80)
+
+
+def _symbols(got):
+    out = list(dict.fromkeys(got))
+    if not all(tickers.SYMBOL.fullmatch(s) for s in out):
+        raise HTTPException(400, "Bad symbol")
+    return out
+
+
+@app.post("/prices")
+def prices(b: Symbols):
+    syms = _symbols(b.symbols)
+    with ThreadPoolExecutor(5) as ex:
+        return dict(zip(syms, ex.map(tickers.price, syms)))
+
+
+class Past(Symbols):
+    span: str = Field("1y", pattern="^(1mo|6mo|1y|5y)$")
+
+
+@app.post("/history")
+def history(b: Past):
+    syms = _symbols(b.symbols)
+    with ThreadPoolExecutor(5) as ex:
+        return dict(zip(syms, ex.map(lambda s: tickers.history(s, b.span), syms)))
+
+
+class Find(BaseModel):
+    q: str = Field(min_length=1, max_length=60)
+
+
+@app.post("/find")
+def find(b: Find):
+    try:
+        return tickers.find(b.q)
+    except FetchError:
+        raise HTTPException(502, "Yahoo Finance did not answer. Try again later.")

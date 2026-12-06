@@ -17,16 +17,17 @@ from app import auth, config
 from . import ask, files, store
 from .business_api import api
 from .incognito_api import api as incognito_api
+from .market_api import api as market_api
 from .notify_api import api as notify_api
 
 auth.AGE = 12 * 3600
 HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "space.js": HERE / "web/space.js", "space.css": HERE / "web/space.css",
-         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "incognito.js": HERE / "web/incognito.js", "embed": HERE / "web/index.html",
+         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "incognito.js": HERE / "web/incognito.js", "embed": HERE / "web/index.html",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
 # files that arrive as they are; the rest must be JSON
-RAW = re.compile(r"/api/upload|/api/contacts/read|/api/events/read|/api/company/[0-9a-f]{12}/(logo|clients/read)")
+RAW = re.compile(r"/api/upload|/api/contacts/read|/api/events/read|/api/market/read|/api/company/[0-9a-f]{12}/(logo|clients/read)")
 
 
 @asynccontextmanager
@@ -420,6 +421,7 @@ async def model(b: Model):
 app.include_router(api)
 app.include_router(incognito_api)
 app.include_router(notify_api)
+app.include_router(market_api)
 
 
 @app.get("/{name:path}")

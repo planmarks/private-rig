@@ -13,6 +13,7 @@ KINDS = {"clients": ("client", "customer", "klien"), "invoices": ("invoic", "arv
          "companies": ("compan", "firm"), "education": ("educat", "school", "degree"), "experience": ("experienc", "job", "project"),
          "skills": ("skill",), "contacts": ("contact", "kontakt"), "birthdays": ("birthda", "sunnipaev"),
          "reminders": ("remind", "meeldetulet"),
+         "holdings": ("holding", "invest", "stock", "crypto", "investeering", "aktsia", "krupto"),
          "todo": ("todo", "task", "checklist", "shop", "grocer", "ulesan", "ostunimekir"),
          "events": ("event", "calendar", "meet", "appointment", "schedul", "kalend", "sundmus", "kohtumi", "upcom", "agenda", "tomorrow",
                     "busy", "plan")}
@@ -23,13 +24,21 @@ VAGUE = ("tomorrow", "busy", "plan", "upcom")  # bring the list, but are a quest
 
 
 def _size(n, kind):
-    one = {"todo": "open item", "companies": "company", "education": "education entry", "experience": "job or project", "birthdays": "birthday saved"}.get(kind, kind[:-1])
+    one = {"holdings": "holding", "todo": "open item", "companies": "company", "education": "education entry", "experience": "job or project", "birthdays": "birthday saved"}.get(kind, kind[:-1])
     many = {"todo": "open items", "education": "education entries", "experience": "jobs and projects", "birthdays": "birthdays saved"}.get(kind, kind)
     return f"{n} {one if n == 1 else many}"
 
 
 def _rows(kind, scope):
     """[(owner, file, items, extra)]"""
+    if kind == "holdings":
+        if scope not in ("personal", "both"):
+            return []
+        from . import market
+        if not market.holdings():
+            return []
+        items, extra = market.describe()
+        return [("You", "me/" + market.NOTE, items, extra)]
     if kind == "reminders":
         if scope not in ("personal", "both"):
             return []
@@ -110,6 +119,10 @@ def find(question, before, scope):
     if re.search(r"\bto[- ]?do\b", text) and "todo" not in kinds:
         kinds.append("todo")
         words = [w for w in words if w not in ("to", "do")]
+    if "holdings" not in kinds and any(w.startswith(("portfol", "portfel")) for w in words) and \
+            re.search(r"\b(worth|value|doing|gain\w*|loss\w*|profit\w*|perform\w*|up|down|return\w*|total|vaartus|kasum|kahjum)\b", text):
+        kinds.append("holdings")  # "how is my portfolio doing": not the portfolio of work
+        words = [w for w in words if not w.startswith(("portfol", "portfel"))]
     if "todo" in kinds:  # "my to-do lists" asks for nothing more
         words = [w for w in words if w != "list"]
     if not kinds and before and not [w for w in words if w not in SMALL]:  # such as "List them all"

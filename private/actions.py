@@ -1,4 +1,4 @@
-"""Changes made from Ask: set a reminder, change a to-do list, add a contact or a calendar event, add a client, make or change an invoice, add a portfolio entry.
+"""Changes made from Ask: save a buy or a sale of an investment, set a reminder, change a to-do list, add a contact or a calendar event, add a client, make or change an invoice, add a portfolio entry.
 
 The model only reads the owner's message and fills in fields. Code checks every field, and nothing is saved until
 the owner clicks the button on the card. The chat program cannot click inside My Space's frame, so it can never
@@ -16,6 +16,7 @@ from . import business as biz
 from . import contacts as people
 from . import events as cal
 from . import files, todo
+from . import market as mk
 from . import reminders as rem
 
 CLIENT = ("name", "contact", "address", "reg", "vat", "email", "phone")
@@ -24,6 +25,7 @@ PEOPLE = ("companies", "personal_emails", "business_emails", "phones", "social")
 TODO = ("add", "done", "remove")
 REMIND = ("text", "date", "time", "repeat", "note")
 EVENT = ("title", "date", "end_date", "start", "end", "place", "notes", "repeat")
+HOLD = ("op", "asset", "amount", "price", "currency", "platform")
 PORT = ("title", "client", "date", "role", "skills", "link", "problem", "did", "result")
 NAMES = {"name": "name", "contact": "contact person", "address": "address", "reg": "registration number", "vat": "VAT number",
          "email": "email", "phone": "phone", "title": "title", "client": "client", "date": "date", "role": "your role",
@@ -52,13 +54,15 @@ W = {
     "portfolio": r"\b(portfol\w*|portfoolio\w*)\b",
     "contact": r"\b(contacts?|kontakt\w*)\b",
     "remind": r"\b(remind\w*|reminders?|meeldetulet\w*)\b",
+    "trade": r"\b(bought|buy|purchased|sold|sell|ostsin|ostsime|muusin|myysin)\b",
+    "asset": r"\b(shares?|stocks?|crypto\w*|coins?|bitcoins?|btc|ethereum|eth|etfs?|index funds?|gold|silver|aktsia\w*|osak\w*|krupto\w*|kulda|hobedat)\b",
     "home": r"\b(dashboard|home ?screen|home ?page|chat home|front page|start page|avaleh\w*)\b",
     "todo": r"\b(to-?dos?|to do|todo\w*|checklist|shopping list|grocery list|tasks?|ulesan\w*|ostunimekir\w*)\b",
     "list": r"\b(lists?|nimekir\w*)\b",
     "tick": r"\b(mark|tick|check off|cross off|done|finished|completed|bought|remove|delete|take off|take .{1,60}? off|kustuta\w*|tehtud|margi\w*)\b",
     "event": r"\b(events?|meetings?|appointments?|calendar|kalend\w*|sundmus\w*|kohtumi\w*)\b",
 }
-QUESTION = re.compile(r"^\W*(how|what|which|when|who|where|why|list|show|count|did|have|has|does|is|are|was|were|kas|mitu|mis|millal|kes|kus|naita)\b")
+QUESTION = re.compile(r"^\W*(how|what|which|when|who|where|why|list|show|count|did|have|has|does|is|are|was|were|should|kas|mitu|mis|millal|kes|kus|naita)\b")
 YES = re.compile(r"^\W*(yes|yep|ok|okay|sure|go ahead|do it|save( it)?|make it|confirm\w*|jah|jaa|sobib|tee ara|salvesta)\W*$")
 STOP = re.compile(r"\b(cancel|stop|forget it|never ?mind|discard|tuhista|katkesta|unusta)\b")
 SKIP = re.compile(r"\b(don'?t have|do not have|dont know|don'?t know|no more|skip|not provided|that'?s all|thats it|that is all|nothing else|"
@@ -80,6 +84,8 @@ def kind_of(question):
         return "todo"
     if has["contact"] and (has["add"] or has["change"]):
         return "contact"
+    if _trade(question, t, has):
+        return "holding"
     if has["portfolio"] and (has["add"] or has["make"]):
         return "portfolio"
     if has["invoice"] and has["change"]:
@@ -95,12 +101,34 @@ def kind_of(question):
     return None
 
 
+def _trade(question, t, has):
+    """A buy, a sale, or how much of an investment the owner has now."""
+    trade = has["trade"] or re.search(r"\bnow (have|own|hold)\b", t)
+    if has["asset"] and (trade or (has["add"] or has["change"]) and re.search(r"\d", t)):
+        return True
+    if not trade:  # "add 3 hours for ACME to the invoice" is not a buy
+        return False
+    if re.search(r"\d", t) and re.search(r"(?<![\w.])[A-Z]{2,5}(?:[.-][A-Z]{1,4})?(?![\w.])", question):  # a symbol, such as NVDA
+        return True
+    try:
+        rows = mk.holdings()
+    except (files.Bad, OSError):
+        return False
+    for h in rows:  # an investment that is already saved
+        names = [fold(h["name"])] + ([fold(h["symbol"].split("-")[0])] if len(h["symbol"]) > 1 else [])
+        if any(n and re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", t) for n in names):
+            return True
+    return False
+
+
 # ---------- the model fills in fields
 
 def _schema(kind):
     s = {"type": "string"}
     if kind == "pin":
         props = {"list": s}
+    elif kind == "holding":
+        props = {k: s for k in HOLD}
     elif kind == "reminder":
         props = {k: s for k in REMIND}
     elif kind == "todo":
@@ -121,6 +149,12 @@ def _schema(kind):
 
 
 GUIDE = {
+    "holding": "The owner bought or sold an investment (a stock, fund, crypto or metal), or says how much of it they have now. "
+               "'op' is buy, sell, or set (the owner says how much they have now). 'asset' is the investment as the owner wrote it, "
+               "such as Apple, AAPL or ETH: use the symbol of a saved one if it is clearly that. 'amount' is how many units, a number "
+               "only. 'price' is the price of one unit, only if given; if only the total is given, divide it by the amount. "
+               "'currency' is the currency of that price, three letters, only if given. 'platform' is where it is held, such as "
+               "Revolut or Kraken, only if given.",
     "pin": "The owner wants one of their to-do lists shown on Chat's home screen, or taken off it. 'list' is the list's name, "
            "as it is among the owner's lists.",
     "reminder": "The owner wants to be reminded of something at a set time. 'text' is what to do, short, without 'remind me to', "
@@ -166,10 +200,13 @@ async def _fill(model, d, question):
         ctx.append("The owner's lists and their open items: " + ("; ".join(shown) or "none yet"))
     if d["kind"] == "reminder":
         ctx.append(f"The time now is {datetime.now():%H:%M}.")
+    if d["kind"] == "holding":
+        shown = [f"{h['name']} ({h['symbol']})" + (f" on {h['platform']}" if h["platform"] else "") for h in mk.holdings()[:80]]
+        ctx.append("The owner's saved investments: " + ("; ".join(shown) or "none yet"))
     if d["kind"] in ("event", "todo", "reminder"):
         days = [date.today() + timedelta(days=n) for n in range(15)]
         ctx.append("The next days: " + ", ".join(f"{x:%A} {x.isoformat()}" for x in days))
-    if d["kind"] not in ("contact", "event", "todo", "reminder", "pin"):  # the owner's own companies would only be mixed up with the person's
+    if d["kind"] not in ("contact", "event", "todo", "reminder", "pin", "holding"):  # the owner's own companies would only be mixed up with the person's
         ctx.append("The owner's companies: " + (", ".join(c["name"] for c in d["firms"]) or "none"))
     co = _firm(d)
     if co and d["kind"] in ("invoice", "change"):
@@ -197,7 +234,7 @@ def _num(v):
 
 def _merge(d, got, question):
     data = d["data"]
-    if d["kind"] == "pin":
+    if d["kind"] in ("pin", "holding"):
         d["q"] = question
         d["off"] = bool(re.search(r"\b(hide|remove|unpin|take|stop|off|peida|eemalda)\b", fold(question)))
     for k, v in got.items():
@@ -313,6 +350,8 @@ def _missing(d):
         return _reminder(d)
     if d["kind"] == "pin":
         return _pin(d)
+    if d["kind"] == "holding":
+        return _holding(d)
     ask = _company(d)
     if ask:
         return [ask]
@@ -409,6 +448,93 @@ def _pin(d):
     return []
 
 
+def _asset(d, name):
+    """A new investment by its name: a symbol, a name, the kind and its currency. Searched once, through the helper."""
+    found = d.setdefault("found", {})
+    if name in found:
+        return found[name]
+    up = name.upper().replace(" ", "")
+    hit = None
+    if up in mk.CRYPTO or re.fullmatch(r"[A-Z0-9]{2,10}-(USD|EUR)", up):
+        sym = up if "-" in up else up + "-USD"
+        hit = {"symbol": sym, "name": name if name != up else sym.split("-")[0], "kind": "crypto"}
+    else:
+        try:
+            got = mk.search(name)
+        except Exception:  # noqa: BLE001 - no helper: a symbol written in capitals is taken as it is
+            got = []
+            if mk.SYMBOL.fullmatch(up) and name == name.upper():
+                hit = {"symbol": up, "name": up, "kind": "stock"}
+        if got:
+            hit = {"symbol": got[0]["symbol"], "name": got[0]["name"], "kind": got[0]["kind"] if got[0]["kind"] in mk.KINDS else "stock"}
+    if hit:
+        p = (mk._call("/prices", {"symbols": [hit["symbol"]]}, 30) or {}).get(hit["symbol"]) or {}
+        hit["currency"] = mk._unit(p).get("currency", "") if p.get("price") is not None else ("USD" if hit["symbol"].endswith("-USD") else "")
+    found[name] = hit
+    return hit
+
+
+def _holding(d):
+    """Questions about a buy or a sale, or [] when it is ready."""
+    data = d["data"]
+    op = fold(data.get("op"))
+    op = "sell" if op.startswith(("sel", "sol")) else "set" if op.startswith(("set", "have", "own")) else "buy" if op else ""
+    if not op:
+        t = fold(d.get("q", ""))
+        op = "sell" if re.search(r"\b(sold|sell|muusin|myysin)\b", t) else "set" if re.search(r"\bnow (have|own|hold)\b", t) else "buy"
+    asset = biz.line(data.get("asset"), 60)
+    if not asset:
+        return ["Which investment? Give its name or symbol, such as Apple, AAPL or BTC."]
+    try:
+        amount = mk.number(data.get("amount"), "The amount", None)
+        price = mk.number(data.get("price"), "The price", "")
+    except files.Bad as e:
+        data["amount"] = data["price"] = ""
+        return [str(e) + " How many, and at what price?"]
+    if not amount or amount <= 0:
+        return [f"How many {asset} did you {'sell' if op == 'sell' else 'buy' if op == 'buy' else 'have'}?"]
+    platform = biz.line(data.get("platform"), 60)
+    every = mk.find_holding(asset)
+    same = [h for h in every if not platform or fold(h["platform"]) == fold(platform)]
+    if len(same) > 1:
+        return [f"You have {asset} on " + ", ".join(h["platform"] or "no platform" for h in same) + ". Which platform?"]
+    if same:
+        h = same[0]
+    else:
+        if op == "sell":
+            return [f"You have no {asset}" + (f" on {platform}" if platform else "") + " saved in Markets, so I cannot take it off. "
+                    "Which one did you sell?" + (" You have it on " + ", ".join(x["platform"] or "no platform" for x in every) + "." if every else "")]
+        hit = ({k: every[0][k] for k in ("symbol", "name", "kind", "currency")} if every else _asset(d, asset))
+        if not hit:
+            data["asset"] = ""
+            return [f"I could not find {asset} on Yahoo Finance. What is its symbol, such as AAPL or BTC-USD? (Search in My Space, Markets.)"]
+        plats = mk.platforms()
+        if not platform and plats and not d.get("skip") and not d.get("asked"):
+            d["asked"] = True
+            return ["Which platform is it on? Yours: " + ", ".join(plats) + ". Or say it has none."]
+        h = {**hit, "platform": platform, "amount": 0.0, "cost": ""}
+    cur = fold(data.get("currency")).upper()
+    if price != "" and cur and h.get("currency") and cur != h["currency"]:
+        v = mk.data()
+        a, b = mk._rate(v, cur), mk._rate(v, h["currency"])
+        if not a or not b:
+            data["price"] = data["currency"] = ""
+            return [f"{h['name']} trades in {h['currency']}. What was the price of one in {h['currency']}?"]
+        price = price * a / b
+    have = h["amount"]
+    if op == "sell" and amount > have + 1e-12:
+        data["amount"] = ""
+        return [f"You have only {mk.qty(have)} {h['name']}" + (f" on {h['platform']}" if h["platform"] else "") + ". How many did you sell?"]
+    new = have + amount if op == "buy" else have - amount if op == "sell" else amount
+    cost = h["cost"]
+    if op == "buy" and price != "" and (cost != "" or not have):
+        cost = (have * (cost or 0) + amount * price) / new
+    elif op == "set" and price != "":
+        cost = price
+    d["holding"] = {"op": op, "h": h, "amount": amount, "price": price, "new": new, "cost": cost}
+    return []
+
+
 def _reminder(d):
     """Questions about a reminder, or [] when it is ready."""
     data = d["data"]
@@ -498,6 +624,17 @@ def _card(d):
         return {"title": f"Take {p['name']} off Chat's home screen" if off else f"Show {p['name']} on Chat's home screen",
                 "rows": [("List", p["name"]), ("Open items", str(p["open"]))], "ok": "Take it off" if off else "Show it",
                 "note": "" if off else "It shows under Today, on this computer only, when My Space is unlocked."}
+    if kind == "holding":
+        x, h = d["holding"], d["holding"]["h"]
+        cur = h.get("currency", "")
+        what = f"{h['name']}" + (f" ({h['symbol']})" if h["symbol"] and h["symbol"] != h["name"] else "")
+        did = mk.qty(x["amount"]) + (f" at {mk.fmt(x['price'])} {cur}".rstrip() + " each" if x["price"] != "" else "")
+        rows = [("Investment", what), ("Platform", h["platform"] or "none"),
+                ({"buy": "Bought", "sell": "Sold", "set": "You have"}[x["op"]], did),
+                ("You will have", mk.qty(x["new"]) + (f", bought at {mk.fmt(x['cost'])} {cur} on average".rstrip() if x["cost"] != "" and x["new"] else ""))]
+        title = {"buy": "Save a buy", "sell": "Save a sale", "set": "Set the amount"}[x["op"]]
+        return {"title": title, "rows": rows, "ok": "Save",
+                "note": ("It is new in Markets. " if not h.get("id") else "") + ("Sold out: it leaves Markets." if not x["new"] else "")}
     if kind == "reminder":
         r = d["reminder"]
         rows = [("Remind me to", r["text"]), ("When", rem.when_text(r))] + ([("Note", r["note"])] if r["note"] else [])
@@ -649,7 +786,13 @@ def save(draft_id):
     if not d or not d.get("ready"):
         raise files.Bad("This draft is gone, or it was saved already. Ask again.")
     data = d["data"]
-    if d["kind"] == "pin":
+    if d["kind"] == "holding":
+        x = d["holding"]
+        h = mk.trade(x["op"], x["h"], x["amount"], x["price"])
+        name = x["h"]["name"] + (f" on {x['h']['platform']}" if x["h"]["platform"] else "")
+        out = {"text": f"Saved. You have {mk.qty(h['amount'])} {name} now." if h else f"Saved. {name} is sold out and left Markets.",
+               "path": "me/" + mk.NOTE}
+    elif d["kind"] == "pin":
         x = todo.pin(d["pin"]["name"], not d.get("off"))
         out = {"text": f"{x['name']} is {'on' if x['home'] else 'no longer on'} Chat's home screen.", "path": "me/" + todo.NOTE}
     elif d["kind"] == "reminder":
