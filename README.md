@@ -315,6 +315,12 @@ Both start as the same model as before, so nothing changes until you choose. The
 time, but each job does all its choosing first and then all its summaries, so a split costs one model swap of a few
 seconds, not one per story.
 
+**Options → Model for each part of My Space** does the same for My Space: Ask answers, Ask saving what you write
+(clients, invoices, events, meals and more), Fitness food estimates and Fitness lab reports. Each starts as *Same as
+Ask*. This panel is My Space's own page in a frame, so Chat never sees My Space's settings; unlock My Space to use it,
+and it shows only on the computer itself. Food and lab report photos need a model that can read pictures: if the
+chosen one cannot, another downloaded one that can is used.
+
 ## Saved chats
 
 A chat is saved when you send a second message. Click the arrow on the left edge of the chat page to open **History**, to continue or delete it.

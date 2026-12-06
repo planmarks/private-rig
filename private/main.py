@@ -25,7 +25,7 @@ from .notify_api import api as notify_api
 auth.AGE = 12 * 3600
 HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "space.js": HERE / "web/space.js", "space.css": HERE / "web/space.css",
-         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "health.js": HERE / "web/health.js", "maps.js": HERE / "web/maps.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "incognito.js": HERE / "web/incognito.js", "embed": HERE / "web/index.html",
+         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "health.js": HERE / "web/health.js", "maps.js": HERE / "web/maps.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "models": HERE / "web/models.html", "models.js": HERE / "web/models.js", "incognito.js": HERE / "web/incognito.js", "embed": HERE / "web/index.html",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
 # files that arrive as they are; the rest must be JSON
@@ -67,7 +67,7 @@ async def guard(req: Request, call_next):
                 return JSONResponse({"detail": "JSON only"}, 415)
     r = await call_next(req)
     # the chat page may show the Ask window in a frame. The browser keeps the chat page from reading inside it.
-    frame = "http://localhost:8080 http://127.0.0.1:8080" if path in ("/embed", "/bell", "/today") else "'none'"
+    frame = "http://localhost:8080 http://127.0.0.1:8080" if path in ("/embed", "/bell", "/today", "/models") else "'none'"
     r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; "
                                             f"img-src blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors {frame}")
     r.headers["X-Content-Type-Options"] = "nosniff"
@@ -407,21 +407,25 @@ async def models():
         names = await ask.models()
     except ask.Trouble as e:
         raise HTTPException(503, str(e))
-    return {"models": names, "chosen": ask.choose(names)}
+    # per tool: its own choice, or "" when it follows Ask
+    return {"models": names, "chosen": ask.choose(names), "tools": ask.TOOLS, "per": ask.chosen_per_tool(names)}
 
 
 class Model(BaseModel):
     name: str = Field(max_length=200)
+    tool: str = Field("ask", max_length=40)
 
 
 @app.post("/api/model")
 async def model(b: Model):
+    if b.tool not in ask.TOOLS:
+        raise HTTPException(400, "Unknown tool")
     try:
-        if b.name not in await ask.models():
+        if (b.name or b.tool == "ask") and b.name not in await ask.models():
             raise files.Bad("That model is not on this computer.")
     except ask.Trouble as e:
         raise HTTPException(503, str(e))
-    ask.save_model(b.name)
+    ask.save_model(b.name, b.tool)
     return {"ok": True}
 
 

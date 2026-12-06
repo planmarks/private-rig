@@ -98,19 +98,52 @@ async def models():
         raise Trouble(OFF)
 
 
-def choose(names):
-    """The model the user picked, or the one that suits this computer."""
-    want = []
-    for f, key in ((config.STATE / "ask.json", "model"), (Path(__file__).resolve().parent.parent / "hardware.json", "model")):
-        try:
-            want.append(json.loads(f.read_text(encoding="utf-8")).get(key))
-        except (OSError, ValueError, AttributeError):
-            pass
-    return next((n for n in [*want, config.DEFAULT_MODEL, *names] if n in names), "")
+# the parts of My Space that use a model. Each follows Ask until a model is chosen for it.
+TOOLS = {
+    "ask": "Ask: answers",
+    "actions": "Ask: saving what you write (clients, invoices, events, meals and more)",
+    "food": "Fitness: food estimates",
+    "labs": "Fitness: reading lab reports",
+}
 
 
-def save_model(name):
-    config.atomic_write(config.STATE / "ask.json", json.dumps({"model": name}))
+def _saved():
+    try:
+        d = json.loads((config.STATE / "ask.json").read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def choose(names, tool="ask"):
+    """The model the user picked for this tool, else the one for Ask, else the one that suits this computer."""
+    saved = _saved()
+    per = saved.get("tools") if isinstance(saved.get("tools"), dict) else {}
+    want = [per.get(tool) if tool != "ask" else None, saved.get("model")]
+    try:
+        want.append(json.loads((Path(__file__).resolve().parent.parent / "hardware.json").read_text(encoding="utf-8")).get("model"))
+    except (OSError, ValueError, AttributeError):
+        pass
+    return next((n for n in [*want, config.DEFAULT_MODEL, *names] if isinstance(n, str) and n in names), "")
+
+
+def chosen_per_tool(names):
+    """Each tool's own choice, or "" when it follows Ask."""
+    per = _saved().get("tools")
+    per = per if isinstance(per, dict) else {}
+    return {t: choose(names) if t == "ask" else (per.get(t) if per.get(t) in names else "") for t in TOOLS}
+
+
+def save_model(name, tool="ask"):
+    """name "" lets the tool follow Ask again."""
+    d = _saved()
+    if tool == "ask":
+        d["model"] = name
+    else:
+        per = d.get("tools") if isinstance(d.get("tools"), dict) else {}
+        per = {k: v for k, v in per.items() if k in TOOLS and k != tool}
+        d["tools"] = {**per, tool: name} if name else per
+    config.atomic_write(config.STATE / "ask.json", json.dumps(d))
 
 
 async def _chat(model, messages, limit, schema=None):
@@ -256,8 +289,8 @@ async def _phrases(model, question, history):
         return []
 
 
-async def _model():
-    model = choose(await models())
+async def _model(tool="ask"):
+    model = choose(await models(), tool)
     if not model:
         raise Trouble("No AI model is downloaded on this computer. Open Chat, then Options, to download one.")
     return model
@@ -268,7 +301,7 @@ async def answer(question, scope, turns, draft="", embed=False):
     try:
         from . import actions
         if actions.wants(question, draft):  # add a client, make or change an invoice, add to the portfolio
-            async for e in actions.handle(question, draft, embed, _model):
+            async for e in actions.handle(question, draft, embed, lambda: _model("actions")):
                 yield e
             return
         from . import facts

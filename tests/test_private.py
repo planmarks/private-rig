@@ -318,6 +318,29 @@ def test_cloud_models_are_refused(c, monkeypatch):
     assert c.get("/api/models").json()["chosen"] == "big:8b"
 
 
+def test_each_part_of_my_space_has_its_own_model(c, monkeypatch):
+    import fake_ollama
+    from private import ask
+    monkeypatch.setitem(fake_ollama.MODELS, "big:8b", 4_800_000_000)
+    monkeypatch.setitem(fake_ollama.MODELS, "eyes:4b", 3_300_000_000)
+    assert c.post("/api/model", json={"name": "big:8b"}).status_code == 200  # Ask, as before
+    d = c.get("/api/models").json()
+    assert set(d["tools"]) == {"ask", "actions", "food", "labs"}
+    assert d["per"] == {"ask": "big:8b", "actions": "", "food": "", "labs": ""}  # the others follow Ask
+    assert c.post("/api/model", json={"tool": "food", "name": "eyes:4b"}).status_code == 200
+    names = [*fake_ollama.MODELS]
+    assert ask.choose(names, "food") == "eyes:4b" and ask.choose(names, "labs") == ask.choose(names) == "big:8b"
+    assert c.post("/api/model", json={"name": "qwen3.5:4b"}).status_code == 200  # changing Ask keeps food's own
+    assert c.get("/api/models").json()["per"]["food"] == "eyes:4b" and ask.choose(names, "actions") == "qwen3.5:4b"
+    assert c.post("/api/model", json={"tool": "food", "name": ""}).status_code == 200  # back to following Ask
+    assert ask.choose(names, "food") == "qwen3.5:4b"
+    assert c.post("/api/model", json={"tool": "food", "name": "qwen3.5:cloud"}).status_code == 400
+    assert c.post("/api/model", json={"tool": "nope", "name": "big:8b"}).status_code == 400
+    assert c.post("/api/model", json={"tool": "ask", "name": ""}).status_code == 400
+    assert "frame-ancestors http://localhost:8080" in c.get("/models").headers["content-security-policy"]
+    assert c.get("/models.js").status_code == 200
+
+
 def test_ask_when_ollama_is_off_or_replaced(c, monkeypatch):
     from private import ask
     monkeypatch.setattr(config, "OLLAMA", "http://127.0.0.1:9")

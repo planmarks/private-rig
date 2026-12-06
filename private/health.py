@@ -514,12 +514,12 @@ async def _ask(model, guide, text, schema, image=None, limit=1500):
     return got if isinstance(got, dict) else {}
 
 
-async def seeing_model(instead="write what you ate instead"):
-    """A model on this computer that can read pictures: the one chosen for Ask if it can, otherwise another."""
+async def seeing_model(instead="write what you ate instead", tool="food"):
+    """A model on this computer that can read pictures: the one chosen for this tool if it can, otherwise another."""
     import httpx
 
     from .ask import _client, _model, models
-    first, names = await _model(), await models()
+    first, names = await _model(tool), await models()
     async with _client(15) as c:
         for n in dict.fromkeys([first, *names]):
             try:
@@ -539,7 +539,7 @@ async def estimate(text, photo=""):
     image = picture(photo) if photo else None
     if not text and not image:
         raise files.Bad("Write what you ate, or add a photo.")
-    model = await (seeing_model() if image else _model())
+    model = await (seeing_model() if image else _model("food"))
     got = await _ask(model, FOOD_GUIDE, ("The owner's words: " + text) if text else "What is in this meal?", FOOD, image)
     items = []
     for x in (got.get("items") or [])[:40]:
@@ -572,7 +572,7 @@ async def read_report(path):
         text = r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else ""
         if not text:
             raise files.Bad("No text was found in this PDF. It may be a scan: take a photo of the page and choose that instead.")
-    model = await (seeing_model("add the results by hand, or choose the report as a PDF") if image else _model())
+    model = await (seeing_model("add the results by hand, or choose the report as a PDF", "labs") if image else _model("labs"))
     got = await _ask(model, LAB_GUIDE, "THE REPORT\n" + text[:9000] if text else "Copy the results from this lab report.", LAB, image, 2500)
     on = str(got.get("date") or "")
     try:

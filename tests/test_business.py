@@ -307,7 +307,7 @@ def model(monkeypatch):
     async def fill(m, d, q):
         return fills.pop(0) if fills else {}
 
-    async def name():
+    async def name(tool="ask"):
         return "test"
     monkeypatch.setattr(actions, "_fill", fill)
     monkeypatch.setattr(ask, "_model", name)

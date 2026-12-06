@@ -32,10 +32,10 @@ def brain(monkeypatch):
         seen.append({"text": text, "image": image, "schema": schema})
         return seen_answers.pop(0)
 
-    async def eyes(instead=""):
+    async def eyes(instead="", tool="food"):
         return "eyes:4b"
 
-    async def name():
+    async def name(tool="ask"):
         return "test"
     seen_answers = []
     monkeypatch.setattr(hl, "_ask", ask)
@@ -67,6 +67,20 @@ def test_food_day_and_goals(c, empty):  # noqa: F811
     assert c.post("/api/health/meal", json={"items": [{"name": "Bad", "kcal": -5}]}).status_code == 400
     note = (files.ROOT / "me" / "Food diary.md").read_text(encoding="utf-8")
     assert "220 kcal" in note and "Eggs (2) 140 kcal" in note
+
+
+def test_food_estimate_uses_its_own_model(c, empty, brain, monkeypatch):  # noqa: F811
+    import private.ask
+    seen, answers = brain
+    asked = []
+
+    async def name(tool="ask"):
+        asked.append(tool)
+        return "test"
+    monkeypatch.setattr(private.ask, "_model", name)
+    answers.append({"items": [{"name": "Rice", "kcal": 260}]})
+    assert c.post("/api/health/meal/estimate", json={"text": "rice"}).status_code == 200
+    assert asked == ["food"]
 
 
 def test_meal_photo_is_read_by_a_seeing_model(c, empty, brain):  # noqa: F811

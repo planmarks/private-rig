@@ -1056,6 +1056,7 @@ const loadOptions = act(async () => {
     sel.onchange = act(async () => { await api("/api/options/model", { tool: k, model: sel.value }); note("Saved."); });
     row.append(sel); $("tools").append(row);
   }
+  spaceModels();
   optSpeech();
   if (typeof voOptions === "function") voOptions();
   const hw = o.hardware;
@@ -1205,6 +1206,23 @@ if (LOCAL) {
   $("bell-slot").append(f);
   $("bell-slot").hidden = false;  // shown before it loads: a hidden frame cannot measure itself
 }
+
+// ---------- My Space's models in Options, in My Space's own frame: this page never sees My Space's settings. It only sizes it.
+function spaceModels() {
+  const box = $("space-models"), old = box.querySelector("iframe");
+  if (!LOCAL) { box.textContent = "Choose these on the computer itself: My Space only opens there."; return; }
+  const f = el("iframe", undefined, "space-models");
+  f.title = "Models for My Space"; f.src = `http://${location.hostname}:8081/models`;
+  if (old) f.style.height = old.style.height;  // no jump while it loads again
+  box.textContent = "";
+  box.append(f);
+}
+window.addEventListener("message", (ev) => {
+  const f = $("space-models").querySelector("iframe");
+  if (!f || ev.source !== f.contentWindow || ev.origin !== `http://${location.hostname}:8081` || typeof ev.data?.models !== "object") return;
+  const h = Number(ev.data.models.h);
+  if (h > 0) f.style.height = Math.min(h, 1200) + "px";
+});
 
 // ---------- your day from My Space on the home screen, in My Space's own frame. This page only sizes it.
 let todayOn = true;
