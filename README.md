@@ -215,7 +215,7 @@ internet: the map and the road data are kept on the computer.
   to the map name): for example Trips and Favourite places.
 - **Groups:** click **+ New group** (or choose **New group…** in the Group list while editing) and put places, routes,
   areas and circles into groups, for example Shops, Friends and Trips. Tick or untick a group to show or hide it on the
-  map; that is remembered. Click a group's name to fold it, and its ⋯ to rename it, move it up or down, or delete it
+  map; that is remembered. Click a group's name to fold it (**Collapse groups** folds them all), and its ⋯ to rename it, move it up or down, or delete it
   (what was in it stays, in no group). Things in no group are under **Not in a group**, which can be hidden too.
 
 Your places, routes and areas are kept in About me, with a readable note, `My maps.md`, so Ask can use them. The map

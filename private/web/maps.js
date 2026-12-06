@@ -69,13 +69,16 @@ function mmHidden() {  // the groups not shown on the map; "" is everything in n
 async function showMaps(note = "") {
   const box = $("maps");
   if (!box.firstChild) {
-    const wrap = el("div", undefined, "mm"), side = el("aside", undefined, "panel mm-side"), stage = el("div", undefined, "mm-stage");
-    side.id = "mm-side";
+    const wrap = el("div", undefined, "mm"), left = el("div", undefined, "mm-left"), stage = el("div", undefined, "mm-stage");
+    const top = el("aside", undefined, "panel mm-top"), side = el("aside", undefined, "panel mm-side");
+    top.id = "mm-top"; side.id = "mm-side";
+    top.setAttribute("aria-label", "Maps, adding and finding"); side.setAttribute("aria-label", "Groups and what is on the map");
+    left.append(top, side);
     const m = el("div"); m.id = "mm-map";
     const hint = el("p", "", "mm-hint"); hint.id = "mm-hint"; hint.hidden = true;
     const empty = el("div", undefined, "mm-empty"); empty.id = "mm-empty"; empty.hidden = true;
     stage.append(m, mmFindBox(), hint, empty);
-    wrap.append(side, stage);
+    wrap.append(left, stage);
     box.append(wrap);
   }
   mm.d = await get("/api/maps");
@@ -167,7 +170,7 @@ function mmDraw() {
 function mmPinEl(x) {
   const e = el("button", undefined, "mm-pin");
   e.type = "button"; e.style.setProperty("--c", x.color);
-  e.append(el("span", x.icon));
+  e.append(el("span", "", "mm-pin-shape"), el("span", x.icon, "mm-pin-icon"));
   e.setAttribute("aria-label", x.name); e.title = x.name;
   return e;
 }
@@ -198,10 +201,13 @@ function mmFit(x) {
 // ---------- the side panel: your maps and what is on them, the editor, or the countries
 
 function mmSide(note = "") {
-  const s = $("mm-side");
-  s.textContent = "";
+  // upper part: which map, adding, finding and the settings; lower part: the groups and what is in them.
+  // While adding, editing or in Map settings, the lower part holds that and the upper part is hidden.
+  const s = $("mm-side"), top = $("mm-top");
+  s.textContent = ""; top.textContent = "";
   const msg = el("p", note);
   msg.id = "mm-msg"; msg.setAttribute("role", "status");
+  top.hidden = mm.side === "countries" || !!mm.edit;
   if (mm.side === "countries") { mmCountries(s, msg); return; }
   if (mm.edit) { mmEditor(s, msg); return; }
   const head = el("div", undefined, "mm-row");
@@ -209,7 +215,7 @@ function mmSide(note = "") {
   pick.setAttribute("aria-label", "Map");
   for (const m of mm.d.maps) { const o = el("option", `${m.name} (${m.items.length})`); o.value = m.id; pick.append(o); }
   pick.value = mm.cur;
-  pick.onchange = () => { mm.cur = pick.value; mmDraw(); mmSide(); };
+  pick.onchange = () => { mm.cur = pick.value; mm.filter = ""; mmDraw(); mmSide(); };
   const more = btn("⋯", () => { menu.hidden = !menu.hidden; }, "mm-icon");
   more.setAttribute("aria-label", "Map choices"); more.title = "New, rename or delete a map";
   head.append(pick, more);
@@ -219,17 +225,25 @@ function mmSide(note = "") {
   add.setAttribute("role", "group"); add.setAttribute("aria-label", "Add to the map");
   for (const [label, x] of [["📍 Place", { kind: "place" }], ["🛣️ Route", { kind: "route", mode: "auto", stops: [] }], ["⬠ Area", { kind: "zone", shape: "polygon", points: [] }], ["◯ Circle", { kind: "zone", shape: "circle" }]])
     add.append(btn(label, () => mmEdit(mmNew(x))));
-  s.append(head, menu, add, msg);
+  const f = el("input");
+  f.type = "search"; f.placeholder = "Find on this map"; f.setAttribute("aria-label", "Find on this map"); f.value = mm.filter;
+  f.oninput = () => { mm.filter = f.value; fill(); };
+  const foot = el("div", undefined, "mm-foot");
+  foot.append(btn("⚙ Map settings", () => { mm.side = "countries"; mmSide(); }));
+  if (mm.d.routing) foot.append(el("small", "Road routes are off: " + mm.d.routing, "hint"));
+  top.append(head, menu, add, f, foot, msg);
   if (!mm.d.map) msg.textContent = "Download a map first, in Map settings.";
   const m = mmMap(), items = mmItems(), list = el("div", undefined, "mm-list");
-  const gh = el("div", undefined, "mm-ghead");
-  gh.append(el("h3", "Groups"), btn("+ New group", act(async () => { if (await mmNewGroup()) mmSide(); }), "small"));
-  if (items.length > 6) {
-    const f = el("input");
-    f.type = "search"; f.placeholder = "Find on this map"; f.setAttribute("aria-label", "Find on this map"); f.value = mm.filter;
-    f.oninput = () => { mm.filter = f.value; fill(); };
-    s.append(f);
-  }
+  const gh = el("div", undefined, "mm-ghead"), gt = el("div", undefined, "mm-gtools");
+  const keys = () => [...m.groups.map((g) => g.id), ...(items.some((x) => !x.group) ? ["-"] : [])];
+  const fold = btn("", () => {
+    const all = keys().every((k) => mm.closed.has(k));
+    for (const k of keys()) if (all) mm.closed.delete(k); else mm.closed.add(k);
+    fill();
+  }, "small");
+  fold.id = "mm-fold";
+  gt.append(fold, btn("+ New group", act(async () => { if (await mmNewGroup()) mmSide(); }), "small"));
+  gh.append(el("h3", "Groups"), gt);
   s.append(gh, list);
   const row = (x, off) => {
     const r = el("div", undefined, "mm-item" + (off ? " off" : "")), open = btn("", () => { mmFit(x); if (x.kind === "place" && !off) mmPopup(x.id, [x.lon, x.lat]); }, "mm-open");
@@ -243,6 +257,9 @@ function mmSide(note = "") {
   };
   const fill = () => {
     list.textContent = "";
+    const all = keys().length > 0 && keys().every((k) => mm.closed.has(k));
+    fold.textContent = all ? "Expand groups" : "Collapse groups";
+    fold.hidden = !keys().length;
     const q = mm.filter.trim().toLowerCase(), hit = (x) => !q || (x.name + " " + x.note).toLowerCase().includes(q);
     if (!items.length && !m.groups.length) { list.append(el("p", "Nothing here yet. Add a place, a route or an area above, then click the map. Groups keep them in order, and each group can be shown or hidden.", "hint")); return; }
     if (q && !items.some(hit)) { list.append(el("p", "Nothing found.", "hint")); return; }
@@ -280,10 +297,6 @@ function mmSide(note = "") {
     }
   };
   fill();
-  const foot = el("div", undefined, "mm-foot");
-  foot.append(btn("Map settings", () => { mm.side = "countries"; mmSide(); }));
-  if (mm.d.routing) foot.append(el("small", "Road routes are off: " + mm.d.routing, "hint"));
-  s.append(foot);
 }
 
 async function mmNewMap() {

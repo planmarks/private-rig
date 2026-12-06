@@ -219,10 +219,14 @@ details summary { cursor:pointer; margin:8px 0; color:var(--soft); }
 /* My Maps */
 #maps { margin-top:14px; }
 .mm { display:grid; grid-template-columns:330px 1fr; gap:12px; align-items:start; }
-.mm-side { margin:0; padding:14px; max-height:calc(100vh - 170px); min-height:440px; overflow:auto; display:flex; flex-direction:column; gap:8px; }
-.mm-side h2 { margin:0 0 4px; font-size:1.2rem; } .mm-side h3 { margin:10px 0 0; font-size:1rem; }
-.mm-side label { font-weight:600; font-size:.9rem; margin-top:4px; }
-.mm-side .tools { margin-top:6px; }
+.mm-left { display:flex; flex-direction:column; gap:12px; height:calc(100vh - 170px); min-height:440px; }
+.mm-top, .mm-side { margin:0; padding:14px; display:flex; flex-direction:column; gap:8px; }
+.mm-top { flex:none; }
+.mm-side { flex:1; min-height:0; overflow:auto; }
+.mm-left :is(.mm-top, .mm-side) h2 { margin:0 0 4px; font-size:1.2rem; } .mm-left :is(.mm-top, .mm-side) h3 { margin:10px 0 0; font-size:1rem; }
+.mm-left :is(.mm-top, .mm-side) label { font-weight:600; font-size:.9rem; margin-top:4px; }
+.mm-left :is(.mm-top, .mm-side) .tools { margin-top:6px; }
+.mm-top #mm-msg:empty { display:none; }
 .mm-stage { position:relative; height:calc(100vh - 170px); min-height:440px; border-radius:22px; overflow:hidden; border:1px solid var(--line); background:#0f1115; }
 #mm-map { position:absolute; inset:0; }
 .mm-empty { position:absolute; inset:0; display:grid; place-content:center; text-align:center; padding:30px; }
@@ -239,7 +243,7 @@ button.mm-icon { min-width:40px; min-height:40px; padding:0 10px; }
 .mm-mark { flex:none; display:grid; place-items:center; width:30px; height:30px; border-radius:50%; background:var(--c); font-size:1rem; }
 .mm-mark.route { height:6px; border-radius:3px; } .mm-mark.zone { border-radius:8px; background:color-mix(in srgb, var(--c) 35%, transparent); border:2px solid var(--c); }
 .mm-mark.zone.circle { border-radius:50%; }
-.mm-foot { margin-top:auto; padding-top:10px; display:flex; flex-direction:column; gap:6px; }
+.mm-foot { display:flex; flex-direction:column; gap:6px; }
 .mm-colors, .mm-icons { display:flex; flex-wrap:wrap; gap:6px; }
 button.mm-swatch { width:30px; height:30px; min-height:30px; padding:0; border-radius:50%; background:var(--c); border:2px solid transparent; }
 button.mm-swatch[aria-pressed=true] { border-color:var(--ink); box-shadow:0 0 0 2px var(--solid); }
@@ -265,14 +269,18 @@ button.mm-optbtn[aria-pressed=true] { border-color:var(--main); box-shadow:inset
 .mm-steps { padding-left:20px; font-size:.9rem; } .mm-steps small { color:var(--soft); }
 .mm-job { display:flex; flex-direction:column; gap:4px; padding:10px; border-radius:14px; background:var(--grey, rgba(127,127,127,.14)); }
 .mm-job progress { width:100%; }
-.mm-pin { display:grid; place-items:center; width:34px; height:34px; min-height:34px; padding:0; border-radius:50% 50% 50% 0; transform:rotate(-45deg); background:var(--c); border:2px solid #fff; box-shadow:0 2px 8px rgba(0,0,0,.5); cursor:pointer; }
-.mm-pin > span { transform:rotate(45deg); font-size:16px; line-height:1; }
+/* the map moves a pin with its own transform, so the turned teardrop is a part inside it and the icon stays upright */
+.mm-pin { position:relative; width:34px; height:42px; min-height:42px; padding:0; border:0; background:none; box-shadow:none; cursor:pointer; }
+.mm-pin-shape { position:absolute; left:0; top:0; width:34px; height:34px; box-sizing:border-box; border-radius:50% 50% 50% 0; transform:rotate(-45deg);
+  background:var(--c); border:2px solid #fff; box-shadow:0 2px 8px rgba(0,0,0,.5); }
+.mm-pin-icon { position:absolute; left:0; top:0; width:34px; height:34px; display:grid; place-items:center; font-size:16px; line-height:1; }
 .mm-handle { display:grid; place-items:center; width:24px; height:24px; border-radius:50%; background:#fff; color:#111; border:2px solid #111; font:700 12px/1 system-ui, sans-serif; cursor:grab; box-shadow:0 1px 6px rgba(0,0,0,.6); }
 .mm-handle.corner, .mm-handle.mid { width:14px; height:14px; } .mm-handle.edge { width:16px; height:16px; background:#ffd60a; }
 .mm-pop { display:flex; flex-direction:column; gap:4px; color:#111; } .mm-pop small { color:#555; } .mm-pop p { margin:4px 0; white-space:pre-wrap; }
 .mm-pop .tools { margin-top:4px; } .mm-pop button { min-height:34px; padding:4px 14px; }
-@media (max-width:820px) { .mm { grid-template-columns:1fr; } .mm-stage { order:-1; height:60vh; min-height:320px; } .mm-side { max-height:none; min-height:0; } }
-.mm-ghead { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px; } .mm-ghead h3 { margin:0; }
+@media (max-width:820px) { .mm { grid-template-columns:1fr; } .mm-stage { order:-1; height:60vh; min-height:320px; } .mm-left { height:auto; min-height:0; } .mm-side { flex:none; overflow:visible; } }
+.mm-ghead { display:flex; align-items:center; justify-content:space-between; gap:8px; } .mm-ghead h3 { margin:0; }
+.mm-gtools { display:flex; gap:6px; justify-content:flex-end; } .mm-gtools button { white-space:nowrap; }
 .mm-group { border-top:1px solid var(--line); padding:4px 0; }
 .mm-ghrow { display:flex; align-items:center; gap:6px; }
 .mm-ghrow input[type=checkbox] { width:20px; height:20px; min-height:0; margin:0 2px 0 4px; accent-color:var(--main); flex:none; }
