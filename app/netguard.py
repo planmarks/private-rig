@@ -165,3 +165,40 @@ def _download_once(url, path, progress, room):
                             raise FetchError("The disk is almost full")
             return have == total
     raise FetchError("Too many redirects")
+
+
+def part(url, start, length, seconds=120):
+    """One piece of a big public file: (bytes, size of the whole file). Over HTTPS only."""
+    end = time.monotonic() + seconds
+    for _ in range(4):
+        u = urlsplit(url)
+        if u.scheme != "https" or not u.hostname or u.username or u.password or u.port not in (None, 443):
+            raise FetchError("Unsafe download address")
+        h = {"User-Agent": AGENT, "Accept-Encoding": "identity", "Range": f"bytes={start}-{start + length - 1}"}
+        t = {"connect": 15, "read": 60, "write": 15, "pool": 30}
+        try:
+            with _pool.stream("GET", _clean(u), headers=h, extensions={"timeout": t}) as r:
+                rh = {k.decode().lower(): v.decode("latin1") for k, v in r.headers}
+                if r.status in (301, 302, 303, 307, 308) and "location" in rh:
+                    url = urljoin(url, rh["location"])
+                    continue
+                if r.status == 416:
+                    raise FetchError("That part is past the end of the file", 416)
+                if r.status != 206:
+                    raise FetchError(f"{u.hostname} answered {r.status}", r.status)
+                got = rh.get("content-range", "")
+                if not got.startswith(f"bytes {start}-") or "/" not in got or not got.rsplit("/", 1)[1].isdigit():
+                    raise FetchError("The server sent the wrong part of the file")
+                body = bytearray()
+                for chunk in r.iter_stream():
+                    body += chunk
+                    if len(body) > length:
+                        raise FetchError("The server sent too much")
+                    if time.monotonic() > end:
+                        raise FetchError("The download is too slow")
+                return bytes(body), int(got.rsplit("/", 1)[1])
+        except FetchError:
+            raise
+        except Exception as e:
+            raise FetchError(f"Could not download from {u.hostname} ({type(e).__name__})")
+    raise FetchError("Too many redirects")

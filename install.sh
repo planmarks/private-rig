@@ -91,6 +91,8 @@ cp -r app private web assets requirements.txt "$D/"
 # reading answers aloud (Kokoro). Its package asks for Python up to 3.13, but it is plain Python and the parts it uses
 # have newer builds, so a newer Python is allowed. If it still fails, everything else works without it.
 "$D/venv/bin/pip" install -q --disable-pip-version-check --ignore-requires-python kokoro-onnx==0.6.1   || echo "Note: reading answers aloud could not be installed. Everything else works."
+# road routes for My Maps (Valhalla). It needs Python 3.12 or newer; without it the maps work, only road routes do not.
+"$D/venv/bin/pip" install -q --disable-pip-version-check pyvalhalla==3.9.3 || echo "Note: road routes for My Maps could not be installed (Python 3.12 or newer is needed). Maps, places and areas work."
 # free OSINT programs for Incognito, each in its own folder so their parts do not clash
 osint() {  # folder, then what pip installs
   local t=$1; shift

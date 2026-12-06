@@ -1,0 +1,540 @@
+"use strict";
+// My Maps: your places, routes and areas on a dark offline map. The map viewer (MapLibre) loads the first time.
+const mm = { lib: null, map: null, d: null, cur: "", edit: null, pins: [], handles: [], turn: 0, poll: 0, token: "", version: -1, filter: "", side: "list" };
+const MM_KIND = { place: "Place", route: "Route", zone: "Area" };
+
+function mmScript(src) {
+  return new Promise((ok, no) => {
+    if (document.querySelector(`script[src="${src}"]`)) return ok();
+    const s = document.createElement("script");
+    s.src = src; s.onload = ok; s.onerror = () => no(new Error("The map viewer did not load. Reload the page."));
+    document.head.append(s);
+  });
+}
+async function mmLib() {
+  if (mm.lib) return mm.lib;
+  const css = document.createElement("link");
+  css.rel = "stylesheet"; css.href = "/maps/maplibre-gl.css";
+  document.head.append(css);
+  await mmScript("/maps/pmtiles.js");
+  await mmScript("/maps/basemaps.js");
+  const lib = await import("/maps/maplibre-gl.mjs");
+  lib.setWorkerUrl(location.origin + "/maps/maplibre-gl-worker.mjs");
+  mm.protocol = new pmtiles.Protocol();
+  lib.addProtocol("pmtiles", mm.protocol.tile);
+  mm.lib = lib;
+  return lib;
+}
+
+const mmRound = (n) => Math.round(n * 1e6) / 1e6;
+const mmKm = (k) => (k >= 10 ? Math.round(k) : k >= 1 ? k.toFixed(1) : (k * 1000).toFixed(0) / 1000) + " km";
+const mmDist = (m) => (m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 1) + " km" : Math.round(m) + " m");
+const mmTime = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h ? `${h} h ${m} min` : `${m} min`; };
+function mmBetween(a, b) {  // metres; a and b are [lon, lat]
+  const r = Math.PI / 180, la1 = a[1] * r, la2 = b[1] * r, dl = (b[0] - a[0]) * r;
+  const h = Math.sin((la2 - la1) / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dl / 2) ** 2;
+  return 6371008.8 * 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+function mmArea(pts) {  // square metres, roughly
+  const r = Math.PI / 180, lat0 = pts.reduce((s, p) => s + p[1], 0) / pts.length * r;
+  const xy = pts.map((p) => [p[0] * r * 6371008.8 * Math.cos(lat0), p[1] * r * 6371008.8]);
+  let s = 0;
+  for (let i = 0; i < xy.length; i++) { const [x1, y1] = xy[i], [x2, y2] = xy[(i + 1) % xy.length]; s += x1 * y2 - x2 * y1; }
+  return Math.abs(s) / 2;
+}
+const mmAreaText = (a) => (a >= 1e6 ? (a / 1e6).toLocaleString("en-GB", { maximumFractionDigits: 2 }) + " km²" : a >= 1e4 ? (a / 1e4).toLocaleString("en-GB", { maximumFractionDigits: 2 }) + " ha" : Math.round(a).toLocaleString("en-GB") + " m²");
+function mmCircle(lon, lat, radius, n = 72) {  // a circle on the earth as corners
+  const r = Math.PI / 180, d = radius / 6371008.8, la = lat * r, lo = lon * r, out = [];
+  for (let i = 0; i <= n; i++) {
+    const b = (i / n) * 2 * Math.PI;
+    const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(b));
+    const lo2 = lo + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+    out.push([lo2 / r, Math.max(-85, Math.min(85, la2 / r))]);
+  }
+  return out;
+}
+function mmDetail(x) {
+  if (x.kind === "place") return `${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}`;
+  if (x.kind === "route") return `${mm.d.modes[x.mode]}, ${mmKm(x.km)}` + (x.minutes ? `, ${mmTime(x.minutes)}` : "");
+  if (x.shape === "circle") return `Circle, ${mmDist(x.radius)} radius, ${mmAreaText(Math.PI * x.radius ** 2)}`;
+  return `${x.points.length} corners, ${mmAreaText(mmArea(x.points))}`;
+}
+const mmItems = () => (mm.d.maps.find((m) => m.id === mm.cur) || mm.d.maps[0]).items;
+
+async function showMaps(note = "") {
+  const box = $("maps");
+  if (!box.firstChild) {
+    const wrap = el("div", undefined, "mm"), side = el("aside", undefined, "panel mm-side"), stage = el("div", undefined, "mm-stage");
+    side.id = "mm-side";
+    const m = el("div"); m.id = "mm-map";
+    const hint = el("p", "", "mm-hint"); hint.id = "mm-hint"; hint.hidden = true;
+    const empty = el("div", undefined, "mm-empty"); empty.id = "mm-empty"; empty.hidden = true;
+    stage.append(m, hint, empty);
+    wrap.append(side, stage);
+    box.append(wrap);
+  }
+  mm.d = await get("/api/maps");
+  if (!mm.d.maps.some((m) => m.id === mm.cur)) mm.cur = mm.d.maps[0].id;
+  $("mm-empty").hidden = mm.d.map;
+  if (!mm.d.map) {
+    $("mm-empty").textContent = "";
+    $("mm-empty").append(el("h2", "No map yet"), el("p", "My Maps keeps the map on this computer, so it works without internet. Choose a country in Map settings to download its map.", "hint"));
+    mm.side = "countries";
+  }
+  if (mm.d.map) await mmEnsure();
+  mmSide(note);
+  if (mm.d.job.running) mmWatch();
+}
+
+async function mmEnsure() {
+  const lib = await mmLib();
+  if (mm.map && mm.version === mm.d.version && mm.token === token) { mm.map.resize(); mmDraw(); return; }
+  mm.version = mm.d.version; mm.token = token;
+  const url = `${location.origin}/api/maps/tiles?v=${mm.d.version}`;
+  mm.protocol.add(new pmtiles.PMTiles(new pmtiles.FetchSource(url, new Headers({ Authorization: "Bearer " + token }))));
+  const style = {
+    version: 8, glyphs: location.origin + "/maps/fonts/{fontstack}/{range}.pbf", sprite: location.origin + "/maps/sprites/dark",
+    sources: { protomaps: { type: "vector", url: "pmtiles://" + url, attribution: "© OpenStreetMap contributors, Protomaps" } },
+    layers: basemaps.layers("protomaps", basemaps.namedFlavor("dark"), { lang: "en" }),
+  };
+  if (mm.map) { mm.map.setStyle(style); return; }
+  const v = mm.d.view, b = mm.d.bounds;
+  mm.map = new lib.Map({ container: "mm-map", style, attributionControl: { compact: true }, center: v ? [v.lon, v.lat] : [24.75, 59.44], zoom: v ? v.zoom : 6, maxPitch: 0, dragRotate: false });
+  if (!v && b) mm.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 20, animate: false });
+  mm.map.addControl(new lib.NavigationControl({ showCompass: false }), "top-right");
+  mm.map.addControl(new lib.ScaleControl({ unit: "metric" }), "bottom-left");
+  mm.map.touchZoomRotate.disableRotation();
+  mm.map.on("style.load", () => { mmLayers(); mmDraw(); });
+  mm.map.on("click", mmClick);
+  for (const l of ["mine-fill", "mine-route"]) {
+    mm.map.on("click", l, (e) => { if (!mm.edit && e.features.length) mmPopup(e.features[0].properties.id, e.lngLat); });
+    mm.map.on("mouseenter", l, () => { if (!mm.edit) mm.map.getCanvas().style.cursor = "pointer"; });
+    mm.map.on("mouseleave", l, () => { mm.map.getCanvas().style.cursor = ""; });
+  }
+  let wait = 0;
+  mm.map.on("moveend", () => {
+    clearTimeout(wait);
+    wait = setTimeout(() => { const c = mm.map.getCenter(); post("/api/maps/view", { lon: c.lng, lat: c.lat, zoom: mm.map.getZoom() }).catch(() => {}); }, 1500);
+  });
+}
+
+function mmLayers() {
+  const m = mm.map, empty = { type: "FeatureCollection", features: [] };
+  for (const s of ["mine", "draft"]) if (!m.getSource(s)) m.addSource(s, { type: "geojson", data: empty });
+  const poly = ["==", ["geometry-type"], "Polygon"], line = ["==", ["geometry-type"], "LineString"];
+  const add = (l) => { if (!m.getLayer(l.id)) m.addLayer(l); };
+  add({ id: "mine-fill", type: "fill", source: "mine", filter: poly, paint: { "fill-color": ["get", "color"], "fill-opacity": 0.22 } });
+  add({ id: "mine-edge", type: "line", source: "mine", filter: poly, paint: { "line-color": ["get", "color"], "line-width": 2 } });
+  add({ id: "mine-casing", type: "line", source: "mine", filter: line, layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#0b0d12", "line-width": 8, "line-opacity": 0.8 } });
+  add({ id: "mine-route", type: "line", source: "mine", filter: line, layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": ["get", "color"], "line-width": 5 } });
+  add({ id: "draft-fill", type: "fill", source: "draft", filter: poly, paint: { "fill-color": ["get", "color"], "fill-opacity": 0.3 } });
+  add({ id: "draft-line", type: "line", source: "draft", layout: { "line-join": "round", "line-cap": "round" },
+    paint: { "line-color": ["get", "color"], "line-width": ["case", ["==", ["get", "guess"], true], 3, 5], "line-dasharray": ["case", ["==", ["get", "guess"], true], ["literal", [2, 2]], ["literal", [1, 0]]] } });
+}
+
+function mmFeature(x, extra = {}) {
+  const props = { id: x.id, color: x.color, ...extra };
+  if (x.kind === "route") return x.line && x.line.length > 1 ? { type: "Feature", properties: props, geometry: { type: "LineString", coordinates: x.line } } : null;
+  if (x.kind === "zone") {
+    if (x.shape === "circle") return x.radius ? { type: "Feature", properties: props, geometry: { type: "Polygon", coordinates: [mmCircle(x.lon, x.lat, x.radius)] } } : null;
+    if (x.points.length >= 3) return { type: "Feature", properties: props, geometry: { type: "Polygon", coordinates: [[...x.points, x.points[0]]] } };
+    if (x.points.length === 2) return { type: "Feature", properties: { ...props, guess: true }, geometry: { type: "LineString", coordinates: x.points } };
+  }
+  return null;
+}
+
+function mmDraw() {
+  if (!mm.map || !mm.map.getSource("mine")) return;
+  const skip = mm.edit && mm.edit.x.id, items = mmItems().filter((x) => x.id !== skip);
+  mm.map.getSource("mine").setData({ type: "FeatureCollection", features: items.map((x) => mmFeature(x)).filter(Boolean) });
+  for (const p of mm.pins) p.remove();
+  mm.pins = items.filter((x) => x.kind === "place").map((x) => {
+    const e = mmPinEl(x);
+    e.onclick = (ev) => { ev.stopPropagation(); if (!mm.edit) mmPopup(x.id, [x.lon, x.lat]); };
+    return new mm.lib.Marker({ element: e, anchor: "bottom" }).setLngLat([x.lon, x.lat]).addTo(mm.map);
+  });
+  mmDraft();
+}
+function mmPinEl(x) {
+  const e = el("button", undefined, "mm-pin");
+  e.type = "button"; e.style.setProperty("--c", x.color);
+  e.append(el("span", x.icon));
+  e.setAttribute("aria-label", x.name); e.title = x.name;
+  return e;
+}
+
+function mmPopup(id, at) {
+  const x = mmItems().find((y) => y.id === id);
+  if (!x) return;
+  const d = el("div", undefined, "mm-pop");
+  d.append(el("strong", x.name), el("small", mmDetail(x)));
+  if (x.note) d.append(el("p", x.note));
+  const t = el("div", undefined, "tools");
+  const pop = new mm.lib.Popup({ offset: x.kind === "place" ? 30 : 8, maxWidth: "280px" });
+  t.append(btn("Edit", () => { pop.remove(); mmEdit(x); }, "main"));
+  d.append(t);
+  pop.setLngLat(at).setDOMContent(d).addTo(mm.map);
+}
+
+function mmFit(x) {
+  if (!mm.map) return;
+  if (x.kind === "place") { mm.map.flyTo({ center: [x.lon, x.lat], zoom: Math.max(mm.map.getZoom(), 14) }); return; }
+  const f = mmFeature(x);
+  if (!f) return;
+  const pts = f.geometry.type === "Polygon" ? f.geometry.coordinates[0] : f.geometry.coordinates;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  mm.map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 60, maxZoom: 16 });
+}
+
+// ---------- the side panel: your maps and what is on them, the editor, or the countries
+
+function mmSide(note = "") {
+  const s = $("mm-side");
+  s.textContent = "";
+  const msg = el("p", note);
+  msg.id = "mm-msg"; msg.setAttribute("role", "status");
+  if (mm.side === "countries") { mmCountries(s, msg); return; }
+  if (mm.edit) { mmEditor(s, msg); return; }
+  const head = el("div", undefined, "mm-row");
+  const pick = el("select");
+  pick.setAttribute("aria-label", "Map");
+  for (const m of mm.d.maps) { const o = el("option", `${m.name} (${m.items.length})`); o.value = m.id; pick.append(o); }
+  pick.value = mm.cur;
+  pick.onchange = () => { mm.cur = pick.value; mmDraw(); mmSide(); };
+  const more = btn("⋯", () => { menu.hidden = !menu.hidden; }, "mm-icon");
+  more.setAttribute("aria-label", "Map choices"); more.title = "New, rename or delete a map";
+  head.append(pick, more);
+  const menu = el("div", undefined, "tools"); menu.hidden = true;
+  menu.append(btn("New map", act(mmNewMap)), btn("Rename", act(mmRename)), btn("Delete map", act(mmDeleteMap), "danger"));
+  const add = el("div", undefined, "mm-add");
+  add.setAttribute("role", "group"); add.setAttribute("aria-label", "Add to the map");
+  for (const [label, x] of [["📍 Place", { kind: "place" }], ["🛣️ Route", { kind: "route", mode: "auto", stops: [] }], ["⬠ Area", { kind: "zone", shape: "polygon", points: [] }], ["◯ Circle", { kind: "zone", shape: "circle" }]])
+    add.append(btn(label, () => mmEdit({ ...x, id: "", name: "", note: "", color: x.kind === "route" ? "#3b82f6" : x.kind === "zone" ? "#22c55e" : "#ef4444", icon: "📍" })));
+  s.append(head, menu, add, msg);
+  if (!mm.d.map) msg.textContent = "Download a map first, in Map settings.";
+  const items = mmItems(), list = el("div", undefined, "mm-list");
+  if (items.length > 6) {
+    const f = el("input");
+    f.type = "search"; f.placeholder = "Find on this map"; f.setAttribute("aria-label", "Find on this map"); f.value = mm.filter;
+    f.oninput = () => { mm.filter = f.value; fill(); };
+    s.append(f);
+  }
+  s.append(list);
+  const fill = () => {
+    list.textContent = "";
+    const q = mm.filter.trim().toLowerCase(), got = items.filter((x) => !q || (x.name + " " + x.note).toLowerCase().includes(q));
+    if (!items.length) list.append(el("p", "Nothing here yet. Add a place, a route or an area above, then click the map.", "hint"));
+    else if (!got.length) list.append(el("p", "Nothing found.", "hint"));
+    for (const x of got) {
+      const r = el("div", undefined, "mm-item"), open = btn("", () => { mmFit(x); if (x.kind === "place") mmPopup(x.id, [x.lon, x.lat]); }, "mm-open");
+      const mark = el("span", x.kind === "place" ? x.icon : x.kind === "route" ? "" : "", "mm-mark " + x.kind + (x.shape === "circle" ? " circle" : ""));
+      mark.style.setProperty("--c", x.color);
+      const t = el("span");
+      t.append(el("b", x.name), el("small", mmDetail(x)));
+      open.append(mark, t);
+      r.append(open, btn("Edit", () => mmEdit(x)));
+      list.append(r);
+    }
+  };
+  fill();
+  const foot = el("div", undefined, "mm-foot");
+  foot.append(btn("Map settings", () => { mm.side = "countries"; mmSide(); }));
+  if (mm.d.routing) foot.append(el("small", "Road routes are off: " + mm.d.routing, "hint"));
+  s.append(foot);
+}
+
+async function mmNewMap() {
+  const n = await question({ title: "New map", label: "Name", value: "", ok: "Create" });
+  if (!n) return;
+  const m = await post("/api/maps/map", { name: n });
+  mm.cur = m.id; await showMaps("Map created.");
+}
+async function mmRename() {
+  const m = mm.d.maps.find((x) => x.id === mm.cur);
+  const n = await question({ title: "Rename map", label: "Name", value: m.name, ok: "Rename" });
+  if (!n || n === m.name) return;
+  await post("/api/maps/map", { id: m.id, name: n }); await showMaps("Renamed.");
+}
+async function mmDeleteMap() {
+  const m = mm.d.maps.find((x) => x.id === mm.cur);
+  if (await question({ title: "Delete map", text: `Delete "${m.name}" and the ${m.items.length} things on it? This cannot be undone. Earlier versions of the My maps note keep a copy.`, ok: "Delete", danger: true }) !== "yes") return;
+  await post("/api/maps/map/remove", { id: m.id }); mm.cur = ""; await showMaps("Map deleted.");
+}
+
+// ---------- adding and changing a place, route or area
+
+function mmEdit(x) {
+  if (!mm.d.map) { mm.side = "countries"; mmSide("Download a map first."); return; }
+  mm.edit = { x: JSON.parse(JSON.stringify(x)), busy: 0, info: x.kind === "route" && x.id ? { km: x.km, minutes: x.minutes, steps: x.steps } : null };
+  if (x.kind === "route" && x.id) mm.edit.x.line = x.line;
+  mmDraw(); mmSide();
+  if (x.id) mmFit(x);
+}
+function mmStop() {
+  mm.edit = null;
+  for (const h of mm.handles) h.remove();
+  mm.handles = [];
+  $("mm-hint").hidden = true;
+  if (mm.map) mm.map.getCanvas().style.cursor = "";
+  mmDraw(); mmSide();
+}
+
+function mmHint() {
+  const x = mm.edit.x, h = $("mm-hint");
+  h.textContent = x.kind === "place" ? (x.lon === undefined ? "Click the map where the place is." : "Drag the pin to move it.")
+    : x.kind === "route" ? (x.stops.length < 2 ? "Click the map for each stop, from the start to the end." : "Click to add more stops. Drag a stop to move it.")
+    : x.shape === "circle" ? (x.lon === undefined ? "Click the middle of the circle." : "Click or drag the edge handle to set the size.")
+    : x.points.length < 3 ? "Click the map for each corner of the area." : "Click to add corners. Drag a corner to move it.";
+  h.hidden = false;
+  mm.map.getCanvas().style.cursor = "crosshair";
+}
+
+function mmClick(e) {
+  if (!mm.edit) return;
+  const x = mm.edit.x, p = [mmRound(e.lngLat.lng), mmRound(e.lngLat.lat)];
+  if (x.kind === "place") { x.lon = p[0]; x.lat = p[1]; }
+  else if (x.kind === "route") { if (x.stops.length >= 25) return; x.stops.push({ lon: p[0], lat: p[1], name: "" }); mmRoute(); }
+  else if (x.shape === "circle") { if (x.lon === undefined) { x.lon = p[0]; x.lat = p[1]; x.radius = Math.round(200 * 2 ** (14 - mm.map.getZoom())); } else x.radius = Math.max(1, Math.round(mmBetween([x.lon, x.lat], p))); }
+  else { if (x.points.length >= 500) return; x.points.push(p); }
+  mmDraft(); mmSide();
+}
+
+function mmHandle(at, label, moved, cls = "") {
+  const e = el("div", label, "mm-handle " + cls);
+  const h = new mm.lib.Marker({ element: e, draggable: true }).setLngLat(at).addTo(mm.map);
+  h.on("dragend", () => { const l = h.getLngLat(); moved([mmRound(l.lng), mmRound(l.lat)]); mmDraft(); mmSide(); });
+  e.addEventListener("click", (ev) => ev.stopPropagation());
+  return h;
+}
+
+function mmDraft() {
+  if (!mm.map || !mm.map.getSource("draft")) return;
+  for (const h of mm.handles) h.remove();
+  mm.handles = [];
+  if (!mm.edit) { mm.map.getSource("draft").setData({ type: "FeatureCollection", features: [] }); return; }
+  const x = mm.edit.x, feats = [];
+  if (x.kind === "place" && x.lon !== undefined) {
+    const e = mmPinEl(x), h = new mm.lib.Marker({ element: e, anchor: "bottom", draggable: true }).setLngLat([x.lon, x.lat]).addTo(mm.map);
+    h.on("dragend", () => { const l = h.getLngLat(); x.lon = mmRound(l.lng); x.lat = mmRound(l.lat); mmSide(); });
+    mm.handles.push(h);
+  } else if (x.kind === "route") {
+    x.stops.forEach((s, i) => mm.handles.push(mmHandle([s.lon, s.lat], i === 0 ? "A" : String.fromCharCode(65 + Math.min(i, 25)), (p) => { s.lon = p[0]; s.lat = p[1]; mmRoute(); })));
+    const f = mmFeature({ ...x, line: x.line && x.line.length > 1 ? x.line : x.stops.map((s) => [s.lon, s.lat]) }, { guess: !(x.line && x.line.length > 1) || mm.edit.busy > 0 });
+    if (f) feats.push(f);
+  } else if (x.kind === "zone" && x.shape === "circle" && x.lon !== undefined) {
+    mm.handles.push(mmHandle([x.lon, x.lat], "", (p) => { x.lon = p[0]; x.lat = p[1]; }, "mid"));
+    const edge = mmCircle(x.lon, x.lat, x.radius, 4)[1];
+    mm.handles.push(mmHandle(edge, "", (p) => { x.radius = Math.max(1, Math.round(mmBetween([x.lon, x.lat], p))); }, "edge"));
+    feats.push(mmFeature(x));
+  } else if (x.kind === "zone" && x.shape === "polygon") {
+    x.points.forEach((p, i) => mm.handles.push(mmHandle(p, "", (q) => { x.points[i] = q; }, "corner")));
+    const f = mmFeature(x);
+    if (f) feats.push(f);
+  }
+  mm.map.getSource("draft").setData({ type: "FeatureCollection", features: feats.filter(Boolean) });
+  mmHint();
+}
+
+async function mmRoute() {
+  const x = mm.edit.x, no = ++mm.turn;
+  x.line = null; mm.edit.info = null;
+  if (x.stops.length < 2) return;
+  mm.edit.busy++;
+  try {
+    const r = await post("/api/maps/route", { stops: x.stops, mode: x.mode });
+    if (no !== mm.turn || !mm.edit || mm.edit.x !== x) return;
+    x.line = r.line; mm.edit.info = r; mm.edit.error = "";
+  } catch (e) { if (no === mm.turn && mm.edit) mm.edit.error = e.message; }
+  finally { if (mm.edit) mm.edit.busy--; }
+  if (mm.edit && mm.edit.x === x) { mmDraft(); mmSide(); }
+}
+
+function mmEditor(s, msg) {
+  const x = mm.edit.x, what = x.kind === "zone" ? (x.shape === "circle" ? "circle" : "area") : MM_KIND[x.kind].toLowerCase();
+  s.append(el("h2", (x.id ? "Edit " : "New ") + what));
+  const name = el("input"); name.maxLength = 120; name.value = x.name; name.placeholder = "Name"; name.setAttribute("aria-label", "Name");
+  name.oninput = () => { x.name = name.value; };
+  const note = el("textarea"); note.rows = 2; note.maxLength = 2000; note.value = x.note; note.placeholder = "Note"; note.setAttribute("aria-label", "Note");
+  note.oninput = () => { x.note = note.value; };
+  s.append(name, note);
+  // colors
+  const cs = el("div", undefined, "mm-colors");
+  cs.setAttribute("role", "group"); cs.setAttribute("aria-label", "Color");
+  for (const c of mm.d.colors) {
+    const b = btn("", () => { x.color = c; mmDraft(); mmSide(); }, "mm-swatch");
+    b.style.setProperty("--c", c); b.setAttribute("aria-label", c); b.setAttribute("aria-pressed", x.color === c);
+    cs.append(b);
+  }
+  const own = el("input"); own.type = "color"; own.value = x.color; own.setAttribute("aria-label", "Your own color");
+  own.onchange = () => { x.color = own.value; mmDraft(); mmSide(); };
+  cs.append(own);
+  s.append(el("label", "Color"), cs);
+  if (x.kind === "place") {
+    const ic = el("div", undefined, "mm-icons");
+    ic.setAttribute("role", "group"); ic.setAttribute("aria-label", "Icon");
+    for (const i of mm.d.icons) {
+      const b = btn(i, () => { x.icon = i; mmDraft(); mmSide(); });
+      b.setAttribute("aria-pressed", x.icon === i);
+      ic.append(b);
+    }
+    s.append(el("label", "Icon"), ic);
+    if (x.lon !== undefined) s.append(el("p", `${x.lat.toFixed(5)}, ${x.lon.toFixed(5)}`, "hint"));
+  } else if (x.kind === "route") {
+    const mode = el("select");
+    mode.setAttribute("aria-label", "How you travel");
+    for (const [k, v] of Object.entries(mm.d.modes)) { const o = el("option", v); o.value = k; mode.append(o); }
+    mode.value = x.mode;
+    mode.onchange = () => { x.mode = mode.value; mmRoute(); mmSide(); };
+    s.append(el("label", "How you travel"), mode);
+    if (mm.d.routing && x.mode !== "line") s.append(el("p", mm.d.routing + " Straight lines work without it.", "hint"));
+    const stops = el("ol", undefined, "mm-stops");
+    x.stops.forEach((st, i) => {
+      const li = el("li"), n = el("input");
+      n.value = st.name; n.placeholder = `Stop ${String.fromCharCode(65 + Math.min(i, 25))}`; n.maxLength = 80; n.setAttribute("aria-label", `Name of stop ${i + 1}`);
+      n.oninput = () => { st.name = n.value; };
+      const up = btn("↑", () => { [x.stops[i - 1], x.stops[i]] = [x.stops[i], x.stops[i - 1]]; mmRoute(); mmDraft(); mmSide(); }, "mm-icon");
+      up.disabled = i === 0; up.setAttribute("aria-label", "Move up");
+      const rm = btn("×", () => { x.stops.splice(i, 1); mmRoute(); mmDraft(); mmSide(); }, "mm-icon");
+      rm.setAttribute("aria-label", "Remove stop");
+      li.append(n, up, rm);
+      stops.append(li);
+    });
+    if (x.stops.length) s.append(stops);
+    const info = mm.edit.info;
+    if (mm.edit.busy) s.append(el("p", "Working out the route…", "hint"));
+    else if (mm.edit.error) s.append(el("p", mm.edit.error, "error"));
+    else if (info && info.km) {
+      s.append(el("p", mmKm(info.km) + (info.minutes ? `, about ${mmTime(info.minutes)}` : ""), "mm-sum"));
+      if (info.steps && info.steps.length) {
+        const d = el("details"), ol = el("ol", undefined, "mm-steps");
+        d.append(el("summary", `Directions (${info.steps.length} steps)`));
+        for (const st of info.steps) { const li = el("li", st.text); if (st.km) li.append(el("small", " " + mmKm(st.km))); ol.append(li); }
+        d.append(ol); s.append(d);
+      }
+    }
+  } else if (x.shape === "circle") {
+    if (x.lon !== undefined) {
+      const r = el("input"); r.type = "number"; r.min = 1; r.max = 2000000; r.step = "any"; r.value = x.radius; r.id = "mm-radius";
+      r.onchange = () => { const v = Number(r.value); if (v >= 1) { x.radius = v; mmDraft(); mmSide(); } };
+      const l = el("label", "Radius in metres"); l.htmlFor = "mm-radius";
+      s.append(l, r, el("p", `${mmAreaText(Math.PI * x.radius ** 2)} inside`, "hint"));
+    }
+  } else {
+    if (x.points.length >= 3) s.append(el("p", `${x.points.length} corners, ${mmAreaText(mmArea(x.points))}`, "mm-sum"));
+    if (x.points.length) s.append(btn("Remove last corner", () => { x.points.pop(); mmDraft(); mmSide(); }));
+  }
+  const ready = x.kind === "place" ? x.lon !== undefined : x.kind === "route" ? x.stops.length >= 2 && !mm.edit.busy && (x.mode === "line" || !mm.edit.error)
+    : x.shape === "circle" ? x.lon !== undefined : x.points.length >= 3;
+  const t = el("div", undefined, "tools"), save = btn("Save", act(mmSave), "main");
+  save.disabled = !ready;
+  t.append(save, btn("Cancel", mmStop));
+  if (x.id) t.append(btn("Delete", act(mmDelete), "danger"));
+  s.append(t, msg);
+}
+
+async function mmSave() {
+  const x = mm.edit.x, m = $("mm-msg");
+  if (m) { m.textContent = x.kind === "route" && x.mode !== "line" ? "Saving and working out the route…" : "Saving…"; m.className = ""; }
+  try {
+    const body = { ...x };
+    delete body.line;
+    const got = await post("/api/maps/item", { map: mm.cur, item: body });
+    const items = mmItems(), at = items.findIndex((y) => y.id === got.id);
+    if (at >= 0) items[at] = got; else items.push(got);
+    mmStop();
+    const n = $("mm-msg");
+    if (n) n.textContent = "Saved.";
+  } catch (e) { const n = $("mm-msg"); if (n) { n.textContent = e.message; n.className = "error"; } }
+}
+async function mmDelete() {
+  const x = mm.edit.x;
+  if (await question({ title: "Delete", text: `Delete "${x.name || MM_KIND[x.kind]}" from the map?`, ok: "Delete", danger: true }) !== "yes") return;
+  await post("/api/maps/item/remove", { map: mm.cur, id: x.id });
+  const items = mmItems();
+  items.splice(items.findIndex((y) => y.id === x.id), 1);
+  mmStop();
+}
+
+// ---------- countries: which maps and road data are on this computer
+
+async function mmCountries(s, msg) {
+  s.append(el("h2", "Map settings"));
+  if (mm.d.map) s.append(btn("← Back to your maps", () => { mm.side = "list"; mmSide(); }));
+  s.append(el("p", "The map and road data of each country are kept on this computer, so My Maps works without internet. The online check helper downloads them; your places and routes never leave this computer.", "hint"));
+  const j = mm.d.job;
+  if (j.running || j.error) {
+    const box = el("div", undefined, "mm-job");
+    if (j.running) {
+      box.append(el("b", j.step));
+      if (j.total) {
+        const p = el("progress"); p.max = j.total; p.value = j.done;
+        box.append(p, el("small", `${size(j.done)} of ${size(j.total)}`));
+      } else box.append(el("small", `Working for ${Math.round((Date.now() / 1000 - j.started) / 60)} min. You can use My Space meanwhile.`));
+    } else box.append(el("p", j.error, "error"));
+    s.append(box);
+  }
+  const have = mm.d.regions.map((r) => r.id);
+  s.append(el("h3", "On this computer"));
+  if (!have.length) s.append(el("p", "Nothing yet.", "hint"));
+  for (const r of mm.d.regions) {
+    const row = el("div", undefined, "mm-item"), t = el("span");
+    t.append(el("b", r.name), el("small", `Map ${size(r.map || 0)}` + (r.zoom < 15 ? ", less detail" : "") + (r.roads ? `, roads ${size(r.roads)}` : "") + (r.from ? `, from ${r.from.slice(6, 8)}.${r.from.slice(4, 6)}.${r.from.slice(0, 4)}` : "")));
+    const rm = btn("Remove", act(async () => {
+      if (await question({ title: "Remove " + r.name, text: "Its map and road data are deleted from this computer. Your places stay.", ok: "Remove", danger: true }) !== "yes") return;
+      await mmChange(have.filter((k) => k !== r.id));
+    }), "danger");
+    rm.disabled = j.running;
+    row.append(t, rm);
+    s.append(row);
+  }
+  if (have.length) {
+    const again = btn("Update all to the newest map", act(async () => {
+      if (await question({ title: "Update maps", text: "Everything is downloaded again from the newest map. Your places stay.", ok: "Update" }) !== "yes") return;
+      await mmChange([]); await mmWait(); await mmChange(have);
+    }));
+    again.disabled = j.running;
+    s.append(again);
+  }
+  s.append(el("h3", "Add a country or region"));
+  const f = el("input");
+  f.type = "search"; f.placeholder = "For example: Finland"; f.setAttribute("aria-label", "Find a country or region");
+  const list = el("div", undefined, "mm-list");
+  s.append(f, list, msg);
+  if (!mm.catalog) mm.catalog = await get("/api/maps/regions");
+  const fill = () => {
+    list.textContent = "";
+    const q = f.value.trim().toLowerCase();
+    if (!q) { list.append(el("p", "Type a name to find it. Big countries take long to download and need a lot of disk space.", "hint")); return; }
+    for (const r of mm.catalog.filter((c) => (c.name + " " + c.in).toLowerCase().includes(q)).slice(0, 30)) {
+      const row = el("div", undefined, "mm-item"), t = el("span");
+      t.append(el("b", r.name), el("small", (r.in ? r.in + ". " : "") + (r.roads ? "Map and road routes" : "Map only")));
+      const b = btn(have.includes(r.id) ? "Added" : "Add", act(async () => { await mmChange([...have, r.id]); }), have.includes(r.id) ? "" : "main");
+      b.disabled = have.includes(r.id) || j.running;
+      row.append(t, b);
+      list.append(row);
+    }
+  };
+  f.oninput = fill;
+  fill();
+}
+async function mmChange(want) {
+  mm.d = { ...mm.d, ...(await post("/api/maps/regions", { regions: want })) };
+  mmSide(); mmWatch();
+}
+function mmWait() {
+  return new Promise((done) => {
+    const t = setInterval(async () => { const st = await get("/api/maps/status").catch(() => null); if (st && !st.job.running) { clearInterval(t); mm.d = { ...mm.d, ...st }; done(); } }, 2000);
+  });
+}
+function mmWatch() {
+  clearTimeout(mm.poll);
+  mm.poll = setTimeout(async () => {
+    if (tab !== "maps") return;
+    const st = await get("/api/maps/status").catch(() => null);
+    if (!st) return;
+    const was = mm.d.version;
+    mm.d = { ...mm.d, ...st };
+    if (st.job.running) { if (mm.side === "countries") mmSide(); mmWatch(); return; }
+    if (st.version !== was || !st.map) await showMaps(st.job.error ? "" : "The maps are ready."); else if (mm.side === "countries") mmSide();
+  }, 2000);
+}

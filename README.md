@@ -53,7 +53,7 @@ Open http://localhost:8081 on the same computer, or click My Space. It has its o
 My Space shows the same files.
 
 The menu at the top of My Space: **Ask**; **Browser** for your files (All, Inbox, Personal, Business, Trash); **Tools** for
-Contacts, Calendar, To-do, Reminders, Markets, Fitness, Incognito and Invoices; **Chat**; the cog for Settings; and the lock.
+Contacts, Calendar, To-do, Reminders, Markets, Fitness, My Maps, Incognito and Invoices; **Chat**; the cog for Settings; and the lock.
 **All** also shows how many folders and documents you have and how much room they take (hidden files and the trash are not
 counted).
 
@@ -187,6 +187,28 @@ results.md, Body metrics.md and Medical records.md in About me list everything f
 
 The typical ranges are only a guide and this is not medical advice: ask your doctor about your results.
 
+## My Maps
+
+**Tools → My Maps** in My Space is your own offline map, like Google My Maps, in a dark style. It works without
+internet: the map and the road data are kept on the computer.
+
+- **First:** open **Map settings**, find a country (for example Estonia) and click **Add**. Its map is downloaded, then its
+  road data, and then the road routes are built. That takes a while; you can use My Space meanwhile. Add more countries
+  the same way, remove them with **Remove**, and get the newest map with **Update all to the newest map**. Big countries
+  (such as Russia or the USA) get less detail, so they fit; a state or province of them can be added instead.
+- **Place:** click **📍 Place**, then the map. Give it a name, a note, a color and an icon. Drag the pin to move it.
+- **Route:** click **🛣️ Route**, then the map for each stop. Choose **Car**, **Bike** or **Walk** for a route along real
+  roads (with distance, time and directions), or **Straight line**. Drag stops to move them; rename, reorder or remove
+  them in the list. Routes between countries need the road data of each.
+- **Area:** **⬠ Area** draws a shape, a click for each corner. **◯ Circle** draws a circle: click the middle, then the
+  edge, or type the radius. The size inside is shown.
+- Click anything on the map or in the list to see it, and **Edit** to change or delete it. Keep several maps (⋯ next
+  to the map name): for example Trips and Favourite places.
+
+Your places, routes and areas are kept in About me, with a readable note, `My maps.md`, so Ask can use them. The map
+files are in My Space's own folder (`/var/lib/local-private/maps`), not with your files. Road routes need Python 3.12 or
+newer (Ubuntu 24.04 or newer); on older systems maps, places, areas and straight lines still work.
+
 ## Reminders and notifications
 
 My Space has a **Reminders** tab: what to do, a day and a time, and it can repeat. Reminders show in the Calendar too.
@@ -318,6 +340,9 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
   Estonian (kuld, hõbe). They show the nearest futures price in US dollars per troy ounce (copper: per pound).
 - News pictures: the computer downloads them from the news sites and keeps them for 7 days.
 - Weather: the places you choose or search for go to Open-Meteo.
+- My Maps: the map is cut from Protomaps' public world map (build.protomaps.com) and road data comes from Geofabrik
+  (download.geofabrik.de). Only the country you add is asked for, through the online check helper. Your places, routes
+  and areas never leave the computer; road routes are worked out here by Valhalla.
 - Chat and Library questions stay on the computer. So does your voice: speech is turned into text here.
 - Reading aloud: the answers are spoken on the computer. Only the Kokoro voice model is downloaded once, from GitHub
   (kokoro-onnx releases), and checked before use.

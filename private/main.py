@@ -8,7 +8,7 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -18,13 +18,14 @@ from . import ask, files, store
 from .business_api import api
 from .incognito_api import api as incognito_api
 from .health_api import api as health_api
+from .maps_api import api as maps_api
 from .market_api import api as market_api
 from .notify_api import api as notify_api
 
 auth.AGE = 12 * 3600
 HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "space.js": HERE / "web/space.js", "space.css": HERE / "web/space.css",
-         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "health.js": HERE / "web/health.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "incognito.js": HERE / "web/incognito.js", "embed": HERE / "web/index.html",
+         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "health.js": HERE / "web/health.js", "maps.js": HERE / "web/maps.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "incognito.js": HERE / "web/incognito.js", "embed": HERE / "web/index.html",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
 # files that arrive as they are; the rest must be JSON
@@ -67,8 +68,8 @@ async def guard(req: Request, call_next):
     r = await call_next(req)
     # the chat page may show the Ask window in a frame. The browser keeps the chat page from reading inside it.
     frame = "http://localhost:8080 http://127.0.0.1:8080" if path in ("/embed", "/bell", "/today") else "'none'"
-    r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                                            f"img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors {frame}")
+    r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; "
+                                            f"img-src blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors {frame}")
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
     r.headers["Cache-Control"] = "no-store"
@@ -429,6 +430,25 @@ app.include_router(incognito_api)
 app.include_router(notify_api)
 app.include_router(market_api)
 app.include_router(health_api)
+app.include_router(maps_api)
+
+MAPS = HERE / "web/maps"
+KIND = {".mjs": "text/javascript", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
+        ".pbf": "application/x-protobuf", ".md": "text/plain", ".txt": "text/plain"}
+
+
+@app.get("/maps/{name:path}")
+def map_file(name: str):
+    """The map viewer, its look, symbols and letters. Public files, the same for everyone."""
+    parts = name.split("/")
+    if not all(files.name_ok(p) for p in parts) or Path(name).suffix not in KIND:
+        raise HTTPException(404, "Not found")
+    p = MAPS.joinpath(*parts)
+    if not p.is_file():
+        if parts[0] == "fonts" and p.suffix == ".pbf":
+            return Response(b"", media_type=KIND[".pbf"])  # letters not kept here: the map shows the rest
+        raise HTTPException(404, "Not found")
+    return FileResponse(p, media_type=KIND[p.suffix])
 
 
 @app.get("/{name:path}")

@@ -17,11 +17,11 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import tickers
-from .netguard import FetchError, fetch
+from .netguard import FetchError, fetch, part
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -430,3 +430,35 @@ def find(b: Find):
         return tickers.find(b.q)
     except FetchError:
         raise HTTPException(502, "Yahoo Finance did not answer. Try again later.")
+
+
+# ---------- maps for My Maps: public map files only. My Space never sends places or routes here.
+
+MAP_FILES = re.compile(r"https://build\.protomaps\.com/\d{8}\.pmtiles|https://download\.geofabrik\.de/[a-z0-9/-]+-latest\.osm\.pbf")
+
+
+@app.post("/map/latest")
+def map_latest():
+    """The newest whole-world map from Protomaps."""
+    s, got = _json("https://build-metadata.protomaps.dev/builds.json")
+    keys = sorted(x["key"] for x in got or [] if isinstance(x, dict) and re.fullmatch(r"\d{8}\.pmtiles", str(x.get("key", ""))))
+    if s != 200 or not keys:
+        raise HTTPException(502, "Protomaps did not answer. Try again later.")
+    return {"url": "https://build.protomaps.com/" + keys[-1]}
+
+
+class Piece(BaseModel):
+    url: str = Field(max_length=200)
+    start: int = Field(ge=0)
+    length: int = Field(gt=0, le=32_000_000)
+
+
+@app.post("/map/part")
+def map_part(b: Piece):
+    if not MAP_FILES.fullmatch(b.url):
+        raise HTTPException(400, "Only map files from Protomaps and Geofabrik")
+    try:
+        data, total = part(b.url, b.start, b.length)
+    except FetchError as e:
+        raise HTTPException(416 if e.status == 416 else 502, str(e))
+    return Response(data, media_type="application/octet-stream", headers={"x-total": str(total)})
