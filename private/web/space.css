@@ -303,3 +303,17 @@ button.mm-opt b, button.mm-opt small { display:block; overflow-wrap:anywhere; } 
 /* a day typed as DD/MM/YYYY, with the browser's calendar behind the 📅 button */
 .day-field { position:relative; display:flex; gap:6px; align-items:stretch; min-width:0; } .day-field input { flex:1; min-width:0; }
 .day-cal { flex:none; padding:0 10px; } .day-pick { position:absolute; right:0; bottom:0; width:1px; height:1px; opacity:0; border:0; padding:0; pointer-events:none; }
+/* Documents: reviews and templates */
+.dm-pick { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:12px 0; } .dm-pick select { min-width:0; width:100%; } .dm-pick input[type=file] { display:none; }
+.dm-progress { border:1px solid var(--line); border-radius:14px; padding:10px 14px; margin-top:14px; } .dm-progress p { margin:4px 0; }
+.dm-findings { list-style:none; padding:0; margin:0 0 10px; }
+.dm-findings li { border-left:4px solid var(--line); padding:6px 12px; margin:8px 0; display:grid; gap:3px; }
+.dm-findings.high li { border-left-color:var(--bad); } .dm-findings.medium li { border-left-color:var(--main); }
+.dm-findings q { font-style:italic; overflow-wrap:anywhere; } .dm-findings small { color:var(--soft); } .dm-findings .dm-where { font-size:.8rem; }
+.dm-fields { display:grid; gap:0; }
+.dm-field { display:grid; grid-template-columns:minmax(140px,1fr) minmax(160px,1.2fr) 2fr; gap:10px; align-items:start; padding:8px 0; border-bottom:1px solid var(--line); }
+#dm-preview .dm-field { grid-template-columns:minmax(140px,1fr) 3fr; }
+.dm-field.empty textarea { border-color:var(--bad); }
+.dm-fname { display:grid; } .dm-fname small { color:var(--soft); font-size:.82rem; } .dm-fname small.dm-ai { color:var(--main); font-weight:600; }
+.dm-done { border:1px solid var(--line); border-radius:14px; padding:10px 14px; margin-top:12px; }
+@media (max-width:700px) { .dm-field, #dm-preview .dm-field { grid-template-columns:1fr; } }

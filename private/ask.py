@@ -104,6 +104,7 @@ TOOLS = {
     "actions": "Ask: saving what you write (clients, invoices, events, meals and more)",
     "food": "Fitness: food estimates",
     "labs": "Fitness: reading lab reports",
+    "docs": "Documents: reviews and filling templates",
 }
 
 

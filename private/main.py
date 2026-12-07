@@ -16,6 +16,7 @@ from app import auth, config
 
 from . import ask, files, store
 from .business_api import api
+from .documents_api import api as documents_api
 from .incognito_api import api as incognito_api
 from .health_api import api as health_api
 from .maps_api import api as maps_api
@@ -25,7 +26,7 @@ from .notify_api import api as notify_api
 auth.AGE = 12 * 3600
 HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "space.js": HERE / "web/space.js", "space.css": HERE / "web/space.css",
-         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "health.js": HERE / "web/health.js", "maps.js": HERE / "web/maps.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "models": HERE / "web/models.html", "models.js": HERE / "web/models.js", "incognito.js": HERE / "web/incognito.js", "embed": HERE / "web/index.html",
+         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "health.js": HERE / "web/health.js", "maps.js": HERE / "web/maps.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "models": HERE / "web/models.html", "models.js": HERE / "web/models.js", "incognito.js": HERE / "web/incognito.js", "documents.js": HERE / "web/documents.js", "embed": HERE / "web/index.html",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
 # files that arrive as they are; the rest must be JSON
@@ -430,6 +431,7 @@ async def model(b: Model):
 
 
 app.include_router(api)
+app.include_router(documents_api)
 app.include_router(incognito_api)
 app.include_router(notify_api)
 app.include_router(market_api)

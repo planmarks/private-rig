@@ -163,6 +163,36 @@ Your amounts and totals never leave My Space. Prices come from Yahoo Finance thr
 gets only the symbols. With no internet, the last known prices are shown and marked as old. Investments.md in About me
 lists the holdings for search, without prices.
 
+## Documents
+
+My Space has a **Documents** tab (under Tools) for two jobs. The AI model on this computer does the writing; nothing is
+sent online, and the original file is never changed: results are new files next to it.
+
+**Review.** Choose a document (Word, PDF, ODT, text or Markdown) or upload one, and a checklist: General, Contract,
+CV, Letter or email, Report, or your own under **Checklists** (one question per line).
+- Code checks first, without the AI: dates that do not exist, leftover placeholders and blanks, a word written twice.
+- The AI then reads the document about 3 pages at a time. Each point it makes must quote the words it is about. Code
+  looks for each quote in the document and leaves the point out if it is not there, so made-up feedback is dropped.
+- One more pass looks at the outline of the whole document: an overall summary, and missing or misplaced parts.
+- The review is saved as `<name> – review.md`. For Word files you can also get `<name> – reviewed.docx`, a copy with
+  each point as a comment in the margin at the quoted words, to step through in Word.
+- A long document takes a few minutes. You can leave the page; **Stop** ends it without saving. Scanned PDFs have no
+  text to read yet.
+
+**Fill a template.** Mark the fields in a Word file (.docx or .dotx):
+- `{{client_name}}` for a value. The same field can be in many places, also in tables, headers and footers.
+- `{{summary | 2 sentences about the job}}` for text the AI writes, with what to write.
+- Word content controls with a title or tag work too.
+
+Choose the template and, for each field, where its value comes from: your own details, a company or client from
+Settings, a contact, today's date, typed by you, or written by the AI. Guesses come from the field names (`client_name`,
+`company_reg`, `date`, `my_email`…), and your choices are remembered for each template. The AI gets only your notes
+and the other fields, and leaves a field empty rather than make something up. You see every value with its source
+before **Make the filled copy** writes `<template> – filled.docx`; empty fields are shown in red. A table row that
+repeats once per item is not supported yet.
+
+The model for both is chosen in Chat's **Options → Model for each part of My Space → Documents**.
+
 ## Fitness
 
 My Space has a **Fitness** tab in four parts. Everything stays on the computer: the AI model here reads photos and
@@ -321,7 +351,7 @@ card, and Ollama downloads the one you choose. Only GGUF models work (search for
 that need a Hugging Face sign-in, or are split into several files, are not offered.
 
 **Options → Model for each part of My Space** does the same for My Space: Ask answers, Ask saving what you write
-(clients, invoices, events, meals and more), Fitness food estimates and Fitness lab reports. Each starts as *Same as
+(clients, invoices, events, meals and more), Fitness food estimates, Fitness lab reports and Documents. Each starts as *Same as
 Ask*. This panel is My Space's own page in a frame, so Chat never sees My Space's settings; unlock My Space to use it,
 and it shows only on the computer itself. Food and lab report photos need a model that can read pictures: if the
 chosen one cannot, another downloaded one that can is used.
