@@ -315,6 +315,11 @@ Both start as the same model as before, so nothing changes until you choose. The
 time, but each job does all its choosing first and then all its summaries, so a split costs one model swap of a few
 seconds, not one per story.
 
+**Models from Hugging Face.** In **Options → Downloaded models → From Hugging Face**, paste a model's address from
+huggingface.co and choose **Look up**. It lists the sizes the model comes in, marks the ones too big for the graphics
+card, and Ollama downloads the one you choose. Only GGUF models work (search for the name with GGUF at the end); models
+that need a Hugging Face sign-in, or are split into several files, are not offered.
+
 **Options → Model for each part of My Space** does the same for My Space: Ask answers, Ask saving what you write
 (clients, invoices, events, meals and more), Fitness food estimates and Fitness lab reports. Each starts as *Same as
 Ask*. This panel is My Space's own page in a frame, so Chat never sees My Space's settings; unlock My Space to use it,

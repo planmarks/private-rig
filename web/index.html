@@ -275,6 +275,14 @@
       <input id="pull-name" placeholder="qwen3.5:4b" aria-label="Model to download" required>
       <button class="main">Download</button>
     </form>
+    <h3>From Hugging Face</h3>
+    <p class="hint">For models that Ollama's own list does not have. Paste the model's address from huggingface.co. Only
+      models in GGUF files work: search for the name with GGUF at the end, such as Qwen3-4B-GGUF.</p>
+    <form id="hf" class="row">
+      <input id="hf-repo" placeholder="https://huggingface.co/unsloth/Qwen3-4B-GGUF" aria-label="Hugging Face model address" required>
+      <button class="main">Look up</button>
+    </form>
+    <div id="hf-files"></div>
     <p id="pull-status" role="status"></p>
     </div>
 

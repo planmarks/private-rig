@@ -1061,6 +1061,7 @@ const loadOptions = act(async () => {
   if (typeof voOptions === "function") voOptions();
   const hw = o.hardware;
   const vram = Math.max(0, ...(hw?.cards || []).map((c) => c.gb));
+  optVram = vram;
   $("hardware").textContent = hw ? `This computer: ${hw.ram} GB memory, ${hw.cards.map((c) => `${c.name} with ${c.gb} GB`).join(", ") || "no usable graphics card"}. Suggested model: ${hw.model}.` : "";
   $("disk").textContent = "Free disk space: " + gb(o.free);
   $("models").textContent = "";
@@ -1115,13 +1116,37 @@ $("topic-add").onclick = () => {
   if ($("topics").children.length >= 12) { note("You can have up to 12 topics."); window.scrollTo(0, 0); return; }
   addTopic({}, true);
 };
-$("pull").addEventListener("submit", act(async () => {
-  const { job } = await api("/api/models/pull", { name: $("pull-name").value.trim() });
+let optVram = 0;
+async function pullModel(name) {
+  const { job } = await api("/api/models/pull", { name });
   try {
-    await follow(job, (j) => { $("pull-status").textContent = j.status === "waiting" ? "Waiting for another job" : j.steps.at(-1) || "Starting"; });
-    $("pull-status").textContent = "Downloaded.";
+    await follow(job, (j) => { $("pull-status").textContent = (j.status === "waiting" ? "Waiting for another job" : j.steps.at(-1) || "Starting") + ` · ${name}`; });
+    $("pull-status").textContent = `Downloaded ${name}. Choose it above for a tool.`;
     loadOptions();
   } catch (e) { $("pull-status").textContent = e.message; }
+}
+$("pull").addEventListener("submit", act(() => pullModel($("pull-name").value.trim())));
+// Hugging Face: look up a model's GGUF files, then Ollama downloads the chosen size
+$("hf").addEventListener("submit", act(async () => {
+  const box = $("hf-files");
+  box.textContent = "";
+  box.append(el("p", "Looking up…", "hint"));
+  let d;
+  try { d = await api("/api/models/hf?repo=" + encodeURIComponent($("hf-repo").value.trim())); } catch (e) { box.textContent = ""; box.append(el("p", e.message, "error")); return; }
+  box.textContent = "";
+  box.append(el("p", `${d.repo}: choose a size. Smaller is quicker and less exact; Q4_K_M is a good middle.`, "hint"));
+  const list = el("ul", undefined, "hf-list");
+  for (const f of d.files) {
+    const li = el("li", `${f.quant}, ${f.size ? gb(f.size) : "size unknown"}`);
+    if (optVram && f.size > optVram * 0.9e9) li.append(el("span", ` Too big for the ${optVram} GB graphics card, so it will be slower.`, "error"));
+    const b = el("button", "Download");
+    b.onclick = act(async () => {
+      if (!confirm(`Download ${f.name}${f.size ? ` (${gb(f.size)})` : ""}?`)) return;
+      await pullModel(f.name);
+    });
+    li.append(b); list.append(li);
+  }
+  box.append(list);
 }));
 // News settings save by themselves, so a reinstall or leaving the page cannot lose them
 let newsDirty = false, newsTimer = null;

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import activity, auth, chats, config, docs, geonews, jobs, library, llm, places, router, search, speech, status, thumbs, tickers, voice, weather, wiki
+from . import netguard
 from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -283,6 +284,64 @@ def pull(b: Name):
     if not ok or ("/" in n and "." in first and first != "hf.co"):
         raise HTTPException(400, "Use a name such as qwen3.5:4b or hf.co/user/model:Q4_K_M")
     return _start("download", lambda j: (llm.pull(n, j.step, j.cancelled), {"text": f"Downloaded {n}"})[1], "download")
+
+
+HF_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
+QUANT = re.compile(r"(?i)(?<![A-Za-z0-9])(I?Q\d(?:_[A-Z0-9]+){0,3}|BF16|F16|F32)(?=[.-])")
+
+
+def hf_repo(text):
+    """'https://huggingface.co/user/model', 'hf.co/user/model:Q4_K_M' or 'user/model' -> 'user/model', or ''."""
+    t = text.strip()
+    t = re.sub(r"(?i)^(https?://)?(www\.)?(huggingface\.co|hf\.co)/", "", t)
+    t = t.split("?")[0].split("#")[0].split(":")[0]
+    t = "/".join(t.split("/")[:2]).removesuffix(".git")
+    return t if HF_REPO.fullmatch(t) and ".." not in t else ""
+
+
+def hf_files(tree):
+    """The model files Ollama can download from a Hugging Face repository: one per size, smallest first."""
+    got = {}
+    for f in tree if isinstance(tree, list) else []:
+        if not isinstance(f, dict):
+            continue
+        path = str(f.get("path", ""))
+        name = path.rsplit("/", 1)[-1]
+        if f.get("type") != "file" or not name.lower().endswith(".gguf") or "mmproj" in name.lower():
+            continue  # mmproj files are the picture readers; Ollama fetches them with the model
+        if re.search(r"-\d{5}-of-\d{5}", name):
+            continue  # a model split in parts: far too big for a home computer
+        m = QUANT.search(name)
+        if not m:
+            continue
+        q = m.group(1).upper()
+        size = int((f.get("lfs") or {}).get("size") or f.get("size") or 0)
+        if q not in got or size < got[q]["size"]:
+            got[q] = {"quant": q, "file": path, "size": size}
+    return sorted(got.values(), key=lambda x: x["size"])
+
+
+@app.get("/api/models/hf")
+def hf_lookup(repo: str):
+    r = hf_repo(repo[:300])
+    if not r:
+        raise HTTPException(400, "Paste a Hugging Face model address, such as https://huggingface.co/unsloth/Qwen3-4B-GGUF")
+    try:
+        body, _ = netguard.fetch(f"https://huggingface.co/api/models/{r}/tree/main?recursive=true", max_bytes=2_000_000,
+                                 kinds=("json",))
+        files = hf_files(json.loads(body))
+    except FetchError as e:
+        if e.status in (401, 403):
+            raise HTTPException(400, "This model needs a Hugging Face sign-in or accepting its terms, so it cannot be downloaded here.")
+        if e.status == 404:
+            raise HTTPException(400, "No such model on Hugging Face. Check the address.")
+        raise HTTPException(503, f"Hugging Face could not be reached: {e}")
+    except ValueError:
+        raise HTTPException(503, "Hugging Face sent an answer that could not be read. Try again.")
+    if not files:
+        raise HTTPException(400, "This model has no GGUF files, the kind Ollama runs. Search Hugging Face for the same "
+                                 "name with GGUF at the end, such as Qwen3-4B-GGUF.")
+    return {"repo": r, "files": [{**f, "name": f"hf.co/{r}:{f['quant']}"} for f in files]}
 
 
 @app.post("/api/models/remove")

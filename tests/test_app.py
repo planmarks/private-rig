@@ -1,3 +1,4 @@
+import json
 import time
 
 import pytest
@@ -76,6 +77,39 @@ def test_chat_and_unsafe_text_removed(client):
 def test_auto_never_starts_research(client):
     j = wait(client, client.post("/api/ask", json={"text": "research bees"}).json()["job"])
     assert j["result"]["tool"] == "chat" and "Research" in j["result"]["text"]
+
+
+def test_hugging_face_models_are_looked_up(client, monkeypatch):
+    from app import main as m
+    assert m.hf_repo("https://huggingface.co/unsloth/Qwen3-4B-GGUF/tree/main") == "unsloth/Qwen3-4B-GGUF"
+    assert m.hf_repo("hf.co/unsloth/Qwen3-4B-GGUF:Q4_K_M") == m.hf_repo("unsloth/Qwen3-4B-GGUF") == "unsloth/Qwen3-4B-GGUF"
+    for bad in ("", "qwen3.5:4b", "https://evil.example/a/b", "a/../b", "huggingface.co/a"):
+        assert m.hf_repo(bad) == ""
+    tree = [{"type": "file", "path": "Qwen3-4B-Q4_K_M.gguf", "size": 135, "lfs": {"size": 2_500_000_000}},
+            {"type": "file", "path": "Qwen3-4B-Q8_0.gguf", "lfs": {"size": 4_300_000_000}},
+            {"type": "file", "path": "BF16/Qwen3-4B-BF16-00001-of-00002.gguf", "lfs": {"size": 5_000_000_000}},
+            {"type": "file", "path": "mmproj-F16.gguf", "lfs": {"size": 800_000_000}},
+            {"type": "file", "path": "Qwen3-4B-UD-IQ2_XXS.gguf", "lfs": {"size": 1_200_000_000}},
+            {"type": "file", "path": "README.md", "size": 900}, {"type": "directory", "path": "BF16"}, "junk"]
+    assert [(f["quant"], f["size"]) for f in m.hf_files(tree)] == [("IQ2_XXS", 1_200_000_000), ("Q4_K_M", 2_500_000_000), ("Q8_0", 4_300_000_000)]
+    asked = []
+
+    def fetch(url, **k):
+        asked.append(url)
+        if "missing" in url:
+            raise m.FetchError("huggingface.co answered 404", 404)
+        if "gated" in url:
+            raise m.FetchError("huggingface.co answered 401", 401)
+        return (json.dumps(tree if "GGUF" in url else [{"type": "file", "path": "model.safetensors"}]).encode(), url)
+    monkeypatch.setattr(m.netguard, "fetch", fetch)
+    d = client.get("/api/models/hf", params={"repo": "https://huggingface.co/unsloth/Qwen3-4B-GGUF"}).json()
+    assert asked == ["https://huggingface.co/api/models/unsloth/Qwen3-4B-GGUF/tree/main?recursive=true"]
+    assert d["files"][1]["name"] == "hf.co/unsloth/Qwen3-4B-GGUF:Q4_K_M"
+    assert "GGUF" in client.get("/api/models/hf", params={"repo": "Qwen/Qwen3-4B"}).json()["detail"]
+    assert "No such model" in client.get("/api/models/hf", params={"repo": "a/missing"}).json()["detail"]
+    assert "sign-in" in client.get("/api/models/hf", params={"repo": "a/gated"}).json()["detail"]
+    assert client.get("/api/models/hf", params={"repo": "https://evil.example/x/y"}).status_code == 400
+    assert len(asked) == 4
 
 
 def test_models_page(client):
