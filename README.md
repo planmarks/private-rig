@@ -53,7 +53,7 @@ Open http://localhost:8081 on the same computer, or click My Space. It has its o
 My Space shows the same files.
 
 The menu at the top of My Space: **Ask**; **Browser** for your files (All, Inbox, Personal, Business, Trash); **Tools** for
-Contacts, Calendar, To-do, Reminders, Markets, Fitness, My Maps, Incognito and Invoices; **Chat**; the cog for Settings; and the lock.
+Contacts, Calendar, To-do, Reminders, Notes, Documents, Home, Markets, Fitness, My Maps, Incognito and Invoices; **Chat**; the cog for Settings; and the lock.
 **All** also shows how many folders and documents you have and how much room they take (hidden files and the trash are not
 counted).
 
@@ -141,6 +141,22 @@ Ask and Chat answer "What's on my shopping list?" or "Show my to-do lists" with 
 add items, tick them off and take them off a list, several at once. Naming a list you don't have makes it. Nothing
 changes until you click **Save** on the card.
 
+## Notes
+
+My Space → Tools → **Notes**. **New note** gives a title, tags and the text; the date and time are added when you
+first save it and stay the same after changes. In the text, **Heading** and **Body** set the line you are on, and
+**Link** (or Ctrl+K) turns the selected words into a link; without a selection the address itself is added. **Remove
+link** takes it off. Ctrl+S saves. Pasted text comes in plain. Links open in a new tab when you read the note (Ctrl+click
+while writing). Tags are separated with commas; click a tag above the list to see only those notes, or search.
+
+Each note is a Markdown file in the **Notes** folder (`# Title`, `## ` headings, `[words](address)` links, and the date
+and tags at the top), so Obsidian shows the same notes, older versions are kept, and **Delete** moves a note to the
+Trash. Notes written in Obsidian are listed too; their date is the file's date until you save them here.
+
+Ask, and Chat through My Space, read your notes: "List my notes tagged house" or "How many notes do I have?" get the
+exact list from the program, and questions such as "What did the roofer quote in my house notes?" are answered from
+the notes' text, with the notes as sources. A source opens in Notes.
+
 ## Markets (your investments)
 
 My Space has a **Markets** tab for what you own: stocks, funds, crypto, metals, cash on a platform, and things with your
@@ -192,6 +208,39 @@ before **Make the filled copy** writes `<template> – filled.docx`; empty field
 repeats once per item is not supported yet.
 
 The model for both is chosen in Chat's **Options → Model for each part of My Space → Documents**.
+
+## Home (Home Assistant)
+
+My Space → Tools → **Home** connects to your Home Assistant on the home network. It imports your automations and
+scripts, shows what each one does in plain words (written by code from its settings, not by the AI), and runs them.
+
+1. In Home Assistant, open your profile → Security → **Long-lived access tokens** → Create token. Reading what each
+   automation does needs an administrator's token.
+2. My Space is closed off from every network, so allow Home Assistant's address once. On the laptop, with the number
+   Home Assistant shows under Settings → System → Network:
+
+   ```bash
+   sudo local-ai-home 192.168.1.50
+   ```
+
+   Only that one address is allowed; nothing else, and still no internet. My Space restarts, so log in again.
+   `sudo local-ai-home off` closes it. Names such as `homeassistant.local` cannot be used, only the number. If Home
+   Assistant runs on the same computer, use `127.0.0.1:8123` and skip this step.
+3. In **Home**, enter the address and the token, then **Connect and import**. The token stays in My Space; it is never
+   shown on the page or to the AI.
+
+Each item has **Run**, and automations have **Switch on/off**. Before running, Home checks that it still exists and is
+switched on. Home Assistant normally skips an automation's conditions ("Only if") when it is run by hand; Home checks
+them unless you untick that under **Details**. **Sync now** brings the list up to date after you change things in
+Home Assistant.
+
+**Ask**: write what you want, such as "turn on the evening lights". The AI picks one item from your list, says why,
+and shows **Run**; it never runs anything itself. Items that can unlock, open, disarm or change heating, and items
+whose steps could not be read (written in YAML files), are hidden from the AI until you untick **Hidden from the AI**,
+and running them asks again in red. **Recent** shows what ran, when, and whether the AI found it.
+
+Not yet: making or changing automations, controlling single devices, voice, and messages coming back from Home
+Assistant. The model is chosen in Chat's **Options → Model for each part of My Space → Home**.
 
 ## Fitness
 
@@ -351,7 +400,7 @@ card, and Ollama downloads the one you choose. Only GGUF models work (search for
 that need a Hugging Face sign-in, or are split into several files, are not offered.
 
 **Options → Model for each part of My Space** does the same for My Space: Ask answers, Ask saving what you write
-(clients, invoices, events, meals and more), Fitness food estimates, Fitness lab reports and Documents. Each starts as *Same as
+(clients, invoices, events, meals and more), Fitness food estimates, Fitness lab reports, Documents and Home. Each starts as *Same as
 Ask*. This panel is My Space's own page in a frame, so Chat never sees My Space's settings; unlock My Space to use it,
 and it shows only on the computer itself. Food and lab report photos need a model that can read pictures: if the
 chosen one cannot, another downloaded one that can is used.
@@ -404,6 +453,7 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Incognito (only when you run it): see below for what goes where. Passwords never leave the computer.
 - Chosen models are downloaded from Ollama or Hugging Face.
+- Home: My Space talks only to the one Home Assistant address you allow with `local-ai-home`, on your home network.
 
 ## Add your own library files
 

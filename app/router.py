@@ -21,7 +21,7 @@ Tools:
   farming, building, repair, engineering. Also the offline library, and books or documents in it.
 - web: current facts, prices, products, opening times, or asks to search online.
 - research: asks for research or a detailed report.
-- space: asks about the user's own saved files, notes, documents, contracts, companies, clients, invoices, portfolio,
+- space: asks about the user's own saved files, notes and their tags, documents, contracts, companies, clients, invoices, portfolio,
   personal details, or people the user knows: contacts, their phone numbers, emails, addresses and birthdays. Also the
   user's calendar: events, meetings, appointments and plans, the user's to-do lists and shopping lists, and reminders.
   Also the user's own investments: what they own, on which platforms, and what it is worth or gained. Also the

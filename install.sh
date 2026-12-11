@@ -155,6 +155,7 @@ if [ ! -s /etc/local-ai/check.key ]; then (umask 077; head -c 32 /dev/urandom | 
 " > /etc/local-ai/check.key); fi
 chmod 0600 /etc/local-ai/check.key
 sed "s/@HOST@/$HOST/" system/local-ai.service > /etc/systemd/system/local-ai.service
+install -m 0755 system/local-ai-home /usr/local/sbin/local-ai-home  # lets My Space reach Home Assistant, see the README
 cp system/local-private.service system/local-ai-check.service system/local-ai-gpu.service system/local-ai-stop.service system/local-ai-stop.path /etc/systemd/system/
 rm -f /var/lib/local-ai/stop-request
 systemctl daemon-reload

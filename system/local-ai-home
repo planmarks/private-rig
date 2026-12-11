@@ -1,0 +1,35 @@
+#!/bin/sh
+# Lets My Space reach Home Assistant at one address on your home network, and nothing else.
+#   sudo local-ai-home 192.168.1.50     allow this address
+#   sudo local-ai-home off              close it again
+# My Space restarts afterwards, so log in to it again.
+set -eu
+D=/etc/systemd/system/local-private.service.d
+F="$D/home-assistant.conf"
+[ "$(id -u)" = 0 ] || { echo "Run it with sudo: sudo local-ai-home ${1:-192.168.1.50}"; exit 1; }
+case "${1:-}" in
+  "") echo "Give Home Assistant's address, for example: sudo local-ai-home 192.168.1.50"
+      if [ -f "$F" ]; then echo "Allowed now: $(sed -n 's/^IPAddressAllow=//p' "$F")"; fi
+      exit 1 ;;
+  off) rm -f "$F"; echo "My Space can no longer reach Home Assistant." ;;
+  *)
+    # the same rule as private/home.py: a home-network address only, never the internet
+    IP=$(/opt/local-ai/venv/bin/python -I -c '
+import ipaddress, sys
+try:
+    a = ipaddress.ip_address(sys.argv[1].strip("[]"))
+except ValueError:
+    sys.exit(1)
+ok = (a.is_private or a in ipaddress.ip_network("100.64.0.0/10")) and not (
+    a.is_loopback or a.is_link_local or a.is_unspecified or a.is_multicast or a.is_reserved)
+print(a) if ok else sys.exit(1)' "$1") || {
+      echo "That is not a home-network address. Use the number Home Assistant shows under Settings, System, Network,"
+      echo "for example 192.168.1.50 (without http:// or the port)."; exit 1; }
+    install -d -m 0755 "$D"
+    printf '[Service]\n# Home Assistant on the home network, set by local-ai-home\nIPAddressAllow=%s\n' "$IP" > "$F"
+    chmod 0644 "$F"
+    echo "My Space may now reach $IP (Home Assistant). Nothing else is allowed." ;;
+esac
+systemctl daemon-reload
+systemctl restart local-private
+echo "My Space restarted. Log in to it again."

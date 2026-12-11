@@ -105,6 +105,7 @@ TOOLS = {
     "food": "Fitness: food estimates",
     "labs": "Fitness: reading lab reports",
     "docs": "Documents: reviews and filling templates",
+    "home": "Home: picking what to run from your words",
 }
 
 

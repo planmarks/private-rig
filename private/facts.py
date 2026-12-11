@@ -12,7 +12,7 @@ from . import ask, business, files
 KINDS = {"clients": ("client", "customer", "klien"), "invoices": ("invoic", "arve"), "services": ("servic", "product", "teenus"),
          "companies": ("compan", "firm"), "education": ("educat", "school", "degree"), "experience": ("experienc", "job", "project"),
          "skills": ("skill",), "contacts": ("contact", "kontakt"), "birthdays": ("birthda", "sunnipaev"),
-         "reminders": ("remind", "meeldetulet"),
+         "reminders": ("remind", "meeldetulet"), "notes": ("note", "markm"),
          "labs": ("lab", "blood", "vitamin", "cholesterol", "ferritin", "glucose", "hemoglobin", "haemoglobin", "creatin", "tsh", "crp",
                   "folate", "albumin", "platelet", "egfr", "ldl", "hdl", "b12", "analu", "vereanal", "kolesterool"),
          "metrics": ("weigh", "hrv", "rhr", "vo2", "lean", "kaal", "measur", "mootm"),
@@ -29,13 +29,28 @@ VAGUE = ("tomorrow", "busy", "plan", "upcom")  # bring the list, but are a quest
 
 
 def _size(n, kind):
-    one = {"labs": "test with results", "metrics": "body measurement", "meals": "day logged", "records": "medical record", "holdings": "holding", "todo": "open item", "companies": "company", "education": "education entry", "experience": "job or project", "birthdays": "birthday saved"}.get(kind, kind[:-1])
+    one = {"notes": "note", "labs": "test with results", "metrics": "body measurement", "meals": "day logged", "records": "medical record", "holdings": "holding", "todo": "open item", "companies": "company", "education": "education entry", "experience": "job or project", "birthdays": "birthday saved"}.get(kind, kind[:-1])
     many = {"labs": "tests with results", "metrics": "body measurements", "meals": "days logged", "records": "medical records", "todo": "open items", "education": "education entries", "experience": "jobs and projects", "birthdays": "birthdays saved"}.get(kind, kind)
     return f"{n} {one if n == 1 else many}"
 
 
-def _rows(kind, scope):
+def note_tag(text):
+    """The note tag named in a question, such as "work" in "my notes tagged work", or ""."""
+    from . import notes
+    t = ask.fold(text)
+    found = [tag for tag, _ in notes.tags() if re.search(r"(?<!\w)#?" + re.escape(ask.fold(tag)) + r"(?!\w)", t)]
+    return max(found, key=len) if found else ""
+
+
+def _rows(kind, scope, text=""):
     """[(owner, file, items, extra)]"""
+    if kind == "notes":
+        if scope not in ("personal", "both"):
+            return []
+        from . import notes
+        tag = note_tag(text)
+        items = notes.describe(tag)
+        return [("You", notes.DIR, items, f" tagged #{tag}" if tag else "")] if items or tag else []
     if kind in ("labs", "metrics", "meals", "records"):
         if scope not in ("personal", "both"):
             return []
@@ -136,6 +151,10 @@ def find(question, before, scope):
         words = [w for w in words if not w.startswith(("portfol", "portfel"))]
     if "todo" in kinds:  # "my to-do lists" asks for nothing more
         words = [w for w in words if w != "list"]
+    if "notes" in kinds:  # "list my notes tagged work"
+        tag = note_tag(question)
+        drop = {"list", "tag", "tagg", "with", "written", "wrote", "made", "created"} | set(ask.words(tag))
+        words = [w for w in words if w not in drop]
     if kinds and set(kinds) & {"metrics", "labs", "records"}:  # "body measurements", "lab test results"
         words = [w for w in words if w not in ("body", "test", "result", "health", "keha")]
     if not kinds and before and not [w for w in words if w not in SMALL]:  # such as "List them all"
@@ -146,7 +165,7 @@ def find(question, before, scope):
         kinds.remove("companies")
     out, names = [], set()
     for kind in kinds:
-        rows = _rows(kind, scope)
+        rows = _rows(kind, scope, question)
         mine = [r for r in rows if kind != "companies" and r[0] != "You" and re.search(r"(?<!\w)" + re.escape(ask.fold(r[0])) + r"(?!\w)", text)]
         for r in mine:
             names |= set(ask.words(r[0]))

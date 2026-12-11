@@ -7,8 +7,8 @@ const el = (tag, text, cls) => {
   return e;
 };
 const btn = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
-const TABS = { ask: "Ask", all: "All", inbox: "Inbox", personal: "Personal", contacts: "Contacts", calendar: "Calendar", todo: "To-do", reminders: "Reminders", market: "Markets", health: "Fitness", maps: "My Maps", documents: "Documents", business: "Business", invoices: "Invoices", trash: "Trash", incognito: "Incognito", settings: "Settings" };
-const EMBED = location.pathname === "/embed", PAGES = ["ask", "invoices", "settings", "incognito", "contacts", "calendar", "todo", "reminders", "market", "health", "maps", "documents"];
+const TABS = { ask: "Ask", all: "All", inbox: "Inbox", personal: "Personal", contacts: "Contacts", calendar: "Calendar", todo: "To-do", reminders: "Reminders", market: "Markets", health: "Fitness", maps: "My Maps", documents: "Documents", notes: "Notes", home: "Home", business: "Business", invoices: "Invoices", trash: "Trash", incognito: "Incognito", settings: "Settings" };
+const EMBED = location.pathname === "/embed", PAGES = ["ask", "invoices", "settings", "incognito", "contacts", "calendar", "todo", "reminders", "market", "health", "maps", "documents", "home", "notes"];
 const START = { all: "", inbox: "inbox", personal: "", business: "" };
 const SHOW = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 const WAIT = {
@@ -122,7 +122,7 @@ function opened() {
   if (location.hash.length > 1) {  // a source opened from the chat page
     const p = decodeURIComponent(location.hash.slice(1));
     window.history.replaceState(null, "", "/");
-    view(p);
+    openSource(p);
   }
 }
 
@@ -151,7 +151,7 @@ function question({ title, text = "", label = "", value = "", ok, options, dange
 
 // the top menu: Ask, Browser (the files), Tools (the pages), Chat, the cog (Settings) and the lock
 const MENUS = { "browser-menu": ["all", "inbox", "personal", "business", "trash"],
-  "tools-menu": ["contacts", "calendar", "todo", "reminders", "documents", "market", "health", "maps", "incognito", "invoices"] };
+  "tools-menu": ["contacts", "calendar", "todo", "reminders", "notes", "documents", "home", "market", "health", "maps", "incognito", "invoices"] };
 function pick(k) { if (k === "trash" || PAGES.includes(k) || !$("q").value.trim()) $("q").value = ""; go(k); }
 for (const [id, keys] of Object.entries(MENUS))
   for (const k of keys) {
@@ -243,7 +243,7 @@ const load = act(async () => {
   markMenu();
   document.body.classList.toggle("wide", tab === "maps");  // the map gets the whole width
   $("stats").hidden = true;
-  for (const [id, t] of [["qa", "ask"], ["settings", "settings"], ["invoices", "invoices"], ["incognito", "incognito"], ["contacts", "contacts"], ["calendar", "calendar"], ["todo", "todo"], ["reminders", "reminders"], ["market", "market"], ["health", "health"], ["maps", "maps"], ["documents", "documents"]]) $(id).hidden = tab !== t;
+  for (const [id, t] of [["qa", "ask"], ["settings", "settings"], ["invoices", "invoices"], ["incognito", "incognito"], ["contacts", "contacts"], ["calendar", "calendar"], ["todo", "todo"], ["reminders", "reminders"], ["market", "market"], ["health", "health"], ["maps", "maps"], ["documents", "documents"], ["home", "home"], ["notes-page", "notes"]]) $(id).hidden = tab !== t;
   $("box").hidden = PAGES.includes(tab);
   if (tab === "ask") { await loadScopes(); await loadModels(); return; }
   if (tab === "settings") { await showSettings(); return; }
@@ -257,6 +257,8 @@ const load = act(async () => {
   if (tab === "health") { await showHealth(); return; }
   if (tab === "maps") { await showMaps(); return; }
   if (tab === "documents") { await showDocuments(); return; }
+  if (tab === "home") { await showHome(); return; }
+  if (tab === "notes") { await showNotes(); return; }
   crumbs();
   // the first screen of some tabs is a set of folders, so there is no one place to save to
   const place = tab !== "trash" && !q && (dir || tab === "all");
@@ -614,7 +616,12 @@ function actionCard(c, id) {
 }
 
 // inside the chat page: Ask, and the cards above. The chat page gets no text, only a size and whether Ask waits for an answer.
-function openSource(path) { if (EMBED) window.open("/#" + encodeURIComponent(path)); else view(path); }
+// notes open in Notes; other files in the preview
+function openSource(path) {
+  if (EMBED) window.open("/#" + encodeURIComponent(path));
+  else if (path === "notes" || (path.startsWith("notes/") && path.toLowerCase().endsWith(".md"))) openNote(path);
+  else view(path);
+}
 const CHAT = ["http://localhost:8080", "http://127.0.0.1:8080"];
 let chat = "", waiting = null;
 function tell(state) { if (EMBED && chat) window.parent.postMessage({ space: state, height: document.documentElement.scrollHeight, waiting: !!askDraft }, chat); }
