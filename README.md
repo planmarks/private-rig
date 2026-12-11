@@ -161,6 +161,13 @@ Ask, and Chat through My Space, read your notes: "List my notes tagged house" or
 exact list from the program, and questions such as "What did the roofer quote in my house notes?" are answered from
 the notes' text, with the notes as sources. A source opens in Notes.
 
+Ask (and Chat) can also change a note: "Add Vodka and Champagne under Drinks in New Year's Dinner Menu", "Tick passport
+in my packing note" or "Take roast out of Food in my dinner menu note". Name the note (its title, or the file name such
+as `Menu.md`). The model only reads which note, which part and which items; the program finds the part (a heading, or a
+line such as `Drinks:`), puts new lines after the list already there in the same style (checkboxes if the note uses
+them), and shows a card. Nothing changes until you click **Save to note**; the older version is kept. If it can't find
+the note, the part or an item, it asks instead of guessing.
+
 ## Markets (your investments)
 
 My Space has a **Markets** tab for what you own: stocks, funds, crypto, metals, cash on a platform, and things with your

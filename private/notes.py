@@ -235,6 +235,37 @@ def update(path, hash_, title, body, tags_):
     return get(path)
 
 
+def _write(path, old, new):
+    if new != old:
+        store.keep(path, old)
+        files.save(path, new)
+        store.keep(path, new)
+
+
+def set_body(path, hash_, body):
+    """Puts new text in a note made earlier, for a change Ask prepared. The title and the settings at the top stay as they are."""
+    p = _check(path)
+    with files._lock:
+        old = p.read_bytes()
+        if store.sha(old) != hash_:
+            raise files.Bad("This note changed after I read it. Ask again.")
+        text = old.decode("utf-8", "replace").replace("\r\n", "\n").lstrip("\ufeff")
+        m = re.match(r"---\n.*?\n---[ \t]*(\n|$)", text, re.S)
+        at = m.end() if m else 0
+        at += len(text[at:]) - len(text[at:].lstrip("\n"))
+        first = re.match(r"# .+\n?", text[at:])
+        if first:
+            at += first.end()
+        head = text[:at]
+        if head and not head.endswith("\n"):
+            head += "\n"
+        if first and body.strip():
+            head += "\n"  # a blank line between the title and the text
+        _write(path, old, (head + body.strip("\n") + "\n").encode())
+    store.wake()
+    return get(path)
+
+
 CHECK = re.compile(r"^([ \t]*[-*+] \[)([ xX])(\])", re.M)
 
 
@@ -251,11 +282,7 @@ def tick(path, hash_, box, done):
         if box >= len(found):
             raise files.Bad("That checkbox is not there any more. Open the note again.")
         m = found[box]
-        new = (text[:m.start(2)] + ("x" if done else " ") + text[m.end(2):]).encode()
-        if new != old:
-            store.keep(path, old)
-            files.save(path, new)
-            store.keep(path, new)
+        _write(path, old, (text[:m.start(2)] + ("x" if done else " ") + text[m.end(2):]).encode())
     store.wake()
     return get(path)
 

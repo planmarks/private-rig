@@ -50,6 +50,8 @@ ACT = [(r"\b(invoices?|bill|arve\w*)\b", r"\b(make|create|new|generate|prepare|w
         r"\b(add|new|save|create|put|schedule|book|make|lisa\w*|salvesta\w*|pane|uus|uue)\b"),
        (r"\b(to-?dos?|to do|todo\w*|checklist|shopping list|grocery list|ulesan\w*|ostunimekir\w*)\b",
         r"\b(add|put|mark|tick|check off|cross off|done|bought|remove|delete|lisa\w*|pane|kustuta\w*|margi\w*)\b"),
+       (r"\b(notes?|markm\w*)\b|\.md\b", r"\b(add|put|append\w*|insert\w*|under|tick|untick|mark|check off|cross off|remove|"
+        r"delete|take out|lisa\w*|pane|kustuta\w*|margi\w*)\b"),
        (r"\b(remind\w*|reminders?|meeldetulet\w*)\b", r"\b(me|set|add|new|create|make|lisa\w*|mulle)\b"),
        (r"\b(bought|buy|purchased|sold|sell|ostsin|ostsime|muusin|myysin)\b", r"\b(shares?|stocks?|crypto\w*|coins?|bitcoins?|btc|ethereum|eth|etfs?|index funds?|gold|silver|aktsia\w*|osak\w*|krupto\w*|kulda|hobedat)\b"),
        (r"\b(ate|eaten|drank|for (breakfast|lunch|dinner|supper|a snack|snack)|(log|add|save) (a |my |this )?(meal|food|breakfast|lunch|dinner|snack)|soin|join|hommikusoogiks|lounaks|ohtusoogiks)\b", r"."),

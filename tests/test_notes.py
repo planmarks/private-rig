@@ -2,6 +2,7 @@ import re
 import shutil
 
 import pytest
+from test_business import model, said  # noqa: F401
 from test_private import asked, c  # noqa: F401
 
 from private import files
@@ -119,3 +120,68 @@ def test_checkboxes(c, empty):  # noqa: F811
     r = c.post("/api/notes/tick", json={"path": got["path"], "hash": got["hash"], "box": 3, "done": True})
     assert r.status_code == 400
     assert c.post("/api/notes/tick", json={"path": "me/Personal profile.md", "hash": "x", "box": 0, "done": True}).status_code == 400
+
+
+MENU = "---\naliases: [menu]\n---\n# New Year's Dinner Menu\n\n## Food\n\n- [ ] Salad\n- [x] Roast\n\nDrinks:\n\nBring ice.\n"
+
+
+def test_ask_changes_a_note_after_the_click(c, empty, model):  # noqa: F811
+    (DIR / "New Year's Dinner Menu.md").write_text(MENU, encoding="utf-8")
+    path = "notes/New Year's Dinner Menu.md"
+    model.append({"note": "", "section": "Drinks", "add": ["'Vodka'", "- [ ] Champagne"]})
+    _, end = said(c, "Add 'Vodka' and Champagne under Drinks in New Year's Dinner Menu.md")
+    card = end["card"]
+    assert end["state"] == "ready" and card["title"] == "Change New Year's Dinner Menu"
+    assert ["Where", "Drinks"] in card["rows"] and ["Add", "Vodka"] in card["rows"] and ["Add", "Champagne"] in card["rows"]
+    assert (DIR / "New Year's Dinner Menu.md").read_text(encoding="utf-8") == MENU  # nothing before the click
+    r = c.post(f"/api/action/{end['draft']}/do", json={}).json()
+    assert r["path"] == path
+    # under 'Drinks:', as checkboxes like the others; the title and the settings at the top stay
+    assert (DIR / "New Year's Dinner Menu.md").read_text(encoding="utf-8") == MENU.replace(
+        "Drinks:\n\nBring ice.", "Drinks:\n- [ ] Vodka\n- [ ] Champagne\n\nBring ice.")
+    # tick one, take one out, add under a heading after what is there
+    model.append({"note": "dinner menu", "section": "Food", "add": ["Soup"], "done": ["salad"], "remove": ["roast"]})
+    _, end = said(c, "In my dinner menu note, tick salad, remove roast and add soup to Food")
+    assert end["state"] == "ready" and ["Tick", "Salad"] in end["card"]["rows"] and ["Take out", "Roast"] in end["card"]["rows"]
+    c.post(f"/api/action/{end['draft']}/do", json={})
+    body = c.get("/api/notes/one", params={"path": path}).json()["body"]
+    assert body == "## Food\n\n- [x] Salad\n- [ ] Soup\n\nDrinks:\n- [ ] Vodka\n- [ ] Champagne\n\nBring ice."
+    # what is not there is asked, not guessed
+    model.append({"note": "New Year's Dinner Menu", "section": "Desserts", "add": ["Cake"]})
+    text, end = said(c, "Add cake under Desserts in New Year's Dinner Menu")
+    assert end["state"] == "asking" and "can't find Desserts" in text and "Food, Drinks" in text
+    model.append({"note": "Holiday plans", "add": ["x"]})
+    text, end = said(c, "Add x to my holiday plans note")
+    assert end["state"] == "asking" and "can't find a note called Holiday plans" in text
+    # changed in Obsidian between the card and the click
+    model.append({"note": "", "section": "", "add": ["Bread"]})
+    _, end = said(c, "Add bread to New Year's Dinner Menu.md")
+    (DIR / "New Year's Dinner Menu.md").write_text(MENU, encoding="utf-8")
+    r = c.post(f"/api/action/{end['draft']}/do", json={})
+    assert r.status_code == 400 and "changed after I read it" in r.json()["detail"]
+
+
+def test_note_line_rules(c, empty):  # noqa: F811
+    from private import actions
+    plain = "Shopping\n- milk\n- eggs"
+    (DIR / "Plain.md").write_text(plain, encoding="utf-8")
+    d = {"kind": "note", "data": {"add": ["bread"], "section": ""}, "q": "add bread to Plain.md"}
+    assert actions._missing(d) == [] and d["note"]["body"] == "Shopping\n- milk\n- eggs\n- bread"  # the list's own style
+    d = {"kind": "note", "data": {"add": ["tea"], "section": ""}, "q": "add tea to Plain.md"}
+    (DIR / "Plain.md").write_text("Ideas for the garden.", encoding="utf-8")
+    assert actions._missing(d) == [] and d["note"]["body"] == "Ideas for the garden.\n\n- tea"  # at the end
+    d = {"kind": "note", "data": {"done": ["milk"]}, "q": "tick milk in Plain.md"}
+    (DIR / "Plain.md").write_text(plain, encoding="utf-8")
+    assert "can't find the checkbox 'milk'" in actions._missing(d)[0]  # a plain list line has no box to tick
+
+
+def test_note_changes_go_to_my_space():
+    from app import router
+    from private import actions
+    assert router.changes_space("Add 'Vodka' under Drinks in New Year's Dinner Menu.md")
+    assert router.changes_space("Tick passport in my packing note")
+    assert not router.changes_space("What is in my packing note?")
+    assert not router.changes_space("Write a short note to my landlord")
+    assert actions.kind_of("Add 'Vodka' under Drinks in New Year's Dinner Menu.md") == "note"
+    assert actions.kind_of("What is under Drinks in my menu note?") is None
+    assert actions.kind_of("Add eggs to the shopping list") == "todo"
