@@ -80,15 +80,42 @@ function ntInline(text, into) {
   add(plain(text.slice(at)));
 }
 
-function ntRender(body, into) {
-  for (const block of body.split(/\n\s*\n/)) {
-    const b = block.replace(/^\n+|\s+$/g, "");
-    if (!b) continue;
-    const h = /^#{1,6} (.*)$/s.exec(b);
-    const e = el(h ? "h3" : "p");
-    ntInline(h ? h[1].replace(/\n/g, " ") : b, e);
-    into.append(e);
+// "- [ ] milk" and "- [x] bread" are checkboxes, as in Obsidian
+const NT_CHECK = /^\s*[-*+] \[([ xX])\] ?(.*)$/;
+// tick(i, box) is given when reading: real checkboxes that save. Without it, the editor's items (data-done).
+function ntRender(body, into, tick) {
+  let para = [], list = null;
+  const endPara = () => { if (para.length) { const e = el("p"); ntInline(para.join("\n"), e); into.append(e); } para = []; };
+  body.split("\n").forEach((line, i) => {
+    const c = NT_CHECK.exec(line), h = /^#{1,6} (.*)$/.exec(line);
+    if (c) {
+      endPara();
+      if (!list) { list = el("ul", undefined, "nt-checks"); into.append(list); }
+      list.append(ntItem(c[2], c[1] !== " ", tick && ((box) => tick(i, box))));
+      return;
+    }
+    list = null;
+    if (!line.trim()) endPara();
+    else if (h) { endPara(); const e = el("h3"); ntInline(h[1], e); into.append(e); }
+    else para.push(line);
+  });
+  endPara();
+}
+
+function ntItem(text, done, tick) {
+  const li = el("li");
+  if (!tick) {
+    li.dataset.done = done ? "1" : "";
+    ntInline(text, li);
+    if (!li.childNodes.length) li.append(el("br"));
+    return li;
   }
+  const lab = el("label"), box = el("input"), s = el("span");
+  box.type = "checkbox"; box.checked = done; box.onchange = () => tick(box);
+  ntInline(text, s);
+  lab.append(box, s); li.append(lab);
+  li.classList.toggle("done", done);
+  return li;
 }
 
 const ntEsc = (s) => s.replace(/\\/g, "\\\\").replace(/\[/g, "\\[").replace(/\]/g, "\\]");
@@ -123,6 +150,10 @@ function ntMarkdown(root) {
         flush();
         const t = inline(c).replace(/\s+/g, " ").trim();
         if (t) blocks.push("## " + t);
+      } else if (c.nodeName === "UL" && c.classList.contains("nt-checks")) {
+        flush();
+        const items = [...c.children].map((li) => [li.dataset.done ? "x" : " ", inline(li).replace(/\s+/g, " ").trim()]).filter(([, t]) => t);
+        if (items.length) blocks.push(items.map(([d, t]) => `- [${d}] ${t}`).join("\n"));
       } else if (c.nodeType === 1 && BLOCK.test(c.nodeName)) {
         flush();
         if ([...c.childNodes].some((x) => x.nodeType === 1 && BLOCK.test(x.nodeName))) walk(c);
@@ -134,8 +165,8 @@ function ntMarkdown(root) {
     flush();
   };
   walk(root);
-  // a paragraph that starts with # is text, not a heading
-  return blocks.map((b) => (b.startsWith("## ") ? b : b.replace(/^#/, "\\#"))).join("\n\n");
+  // a line of text that starts with # is text, not a heading
+  return blocks.map((b) => (b.startsWith("## ") || b.startsWith("- [") ? b : b.replace(/^#/gm, "\\#"))).join("\n\n");
 }
 
 // ---------- reading one note
@@ -144,8 +175,24 @@ function ntRead(p) {
   art.append(el("h3", n.title, "nt-title"), el("p", "Created " + ntDate(n.created), "hint"));
   if (n.tags.length) art.append(ntTags(n.tags));
   const body = el("div", undefined, "nt-body");
-  ntRender(n.body, body);
-  if (!n.body.trim()) body.append(el("p", "No text yet.", "hint"));
+  // a ticked checkbox is saved at once; then the text is drawn again from what was saved
+  const tick = ntDo(async (i, box) => {
+    const k = [...body.querySelectorAll("input[type=checkbox]")].indexOf(box);
+    for (const b of body.querySelectorAll("input")) b.disabled = true;
+    try {
+      nt.open = await post("/api/notes/tick", { path: nt.open.path, hash: nt.open.hash, box: k, done: box.checked });
+    } finally {
+      draw();
+      const again = body.querySelectorAll("input[type=checkbox]")[k];
+      if (again) again.focus();
+    }
+  });
+  const draw = () => {
+    body.textContent = "";
+    ntRender(nt.open.body, body, tick);
+    if (!nt.open.body.trim()) body.append(el("p", "No text yet.", "hint"));
+  };
+  draw();
   art.append(body);
   const row = el("div", undefined, "row");
   row.append(btn("Back to notes", () => { nt.open = null; showNotes(); }),
@@ -183,7 +230,8 @@ function ntEditor(p) {
   };
   const bar = el("div", undefined, "tools nt-tools");
   bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Text style");
-  bar.append(tool("Heading", "Make this line a heading", () => ntBlock("h3")), tool("Body", "Make this line body text", () => ntBlock("p")),
+  bar.append(tool("Heading", "Make this line a heading", () => ntBlock(ed, "h3")), tool("Body", "Make this line body text", () => ntBlock(ed, "p")),
+    tool("Checkbox", "Make these lines checkboxes, or checkboxes back into text", () => ntChecks(ed)),
     tool("Link", "Add a link (Ctrl+K)", () => ntLink(ed)), tool("Remove link", "Remove the link here", () => ntUnlink(ed)));
   const when = el("p", n ? "Created " + ntDate(n.created) : "The date and time are added when you save.", "hint");
   const save = el("button", "Save", "main"); save.type = "submit";
@@ -197,10 +245,16 @@ function ntEditor(p) {
     document.execCommand("insertText", false, ev.clipboardData.getData("text/plain"));
   };
   ed.onkeydown = (ev) => {
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") { ev.preventDefault(); ntLink(ed); nt.dirty = true; }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") { ev.preventDefault(); ntLink(ed); nt.dirty = true; return; }
+    const li = ntLi(ed);
+    if (!li) return;
+    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); ntToggle(li); }  // tick or untick
+    else if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); ntSplit(ed, li); nt.dirty = true; }
+    else if (ev.key === "Backspace" && ntAtStart(ed, li)) { ev.preventDefault(); ntUnlist(li); nt.dirty = true; }
   };
   f.onkeydown = (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") { ev.preventDefault(); f.requestSubmit(); } };
   ed.onclick = (ev) => {  // Ctrl+click opens a link while writing
+    if (ev.target.nodeName === "LI" && ed.contains(ev.target) && ev.offsetX < 28) { ntToggle(ev.target); return; }  // the box
     const a = ev.target.closest("a");
     if (a && (ev.ctrlKey || ev.metaKey) && NT_SAFE.test(a.href)) window.open(a.href, "_blank", "noopener,noreferrer");
   };
@@ -233,7 +287,87 @@ async function ntLeave() {
   showNotes();
 }
 
-function ntBlock(tag) { document.execCommand("formatBlock", false, tag); }
+function ntBlock(ed, tag) {
+  const li = ntLi(ed);
+  if (li) ntUnlist(li, tag);
+  else document.execCommand("formatBlock", false, tag);
+}
+
+// ---------- checkboxes in the editor: <ul class="nt-checks"><li data-done="1">…</li></ul>
+function ntLi(ed) {
+  const r = ntRange(ed);
+  if (!r) return null;
+  const n = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+  const li = n.closest("li");
+  return li && ed.contains(li) && li.parentElement.classList.contains("nt-checks") ? li : null;
+}
+const ntToggle = (li) => { li.dataset.done = li.dataset.done ? "" : "1"; nt.dirty = true; };
+function ntCaret(node, atEnd) {
+  const r = document.createRange(), s = getSelection();
+  r.selectNodeContents(node); r.collapse(!atEnd);
+  s.removeAllRanges(); s.addRange(r);
+}
+const ntNewLi = () => { const li = el("li"); li.dataset.done = ""; return li; };
+const ntFill = (e) => { if (!e.textContent && !e.querySelector("br")) e.append(el("br")); return e; };
+
+function ntAtStart(ed, li) {
+  const r = ntRange(ed);
+  if (!r || !r.collapsed) return false;
+  const before = document.createRange();
+  before.setStart(li, 0); before.setEnd(r.startContainer, r.startOffset);
+  return before.toString() === "";
+}
+
+// Enter: a new checkbox after this one; on an empty one, back to text
+function ntSplit(ed, li) {
+  if (!li.textContent.trim()) { ntUnlist(li); return; }
+  const r = ntRange(ed);
+  r.deleteContents();
+  const tail = document.createRange();
+  tail.setStart(r.startContainer, r.startOffset);
+  tail.setEnd(li, li.childNodes.length);
+  const next = ntNewLi();
+  next.append(tail.extractContents());
+  if (!next.textContent) next.textContent = "";
+  li.after(ntFill(next));
+  if (!li.textContent) { li.textContent = ""; ntFill(li); }
+  ntCaret(next, false);
+}
+
+// a checkbox back into a line of text; the boxes after it stay a list of their own
+function ntUnlist(li, tag = "p") {
+  const ul = li.parentElement, after = [...ul.children].slice([...ul.children].indexOf(li) + 1);
+  const e = el(tag);
+  e.append(...li.childNodes);
+  ul.after(ntFill(e));
+  if (after.length) { const rest = el("ul", undefined, "nt-checks"); rest.append(...after); e.after(rest); }
+  li.remove();
+  if (!ul.children.length) ul.remove();
+  ntCaret(e, true);
+  return e;
+}
+
+// the Checkbox button: the lines here become checkboxes, or a checkbox becomes text again
+function ntChecks(ed) {
+  const li = ntLi(ed);
+  if (li) { ntUnlist(li); return; }
+  const r = ntRange(ed);
+  if (!r) { ntSay("Click in the text first.", true); return; }
+  let b = r.startContainer;
+  while (b !== ed && b.parentNode !== ed) b = b.parentNode;
+  if (b === ed) { b = el("p"); ed.append(b); }
+  else if (b.nodeType !== 1) { const p = el("p"); b.replaceWith(p); p.append(b); b = p; }
+  const ul = el("ul", undefined, "nt-checks");
+  let cur = ntNewLi();
+  for (const c of [...b.childNodes]) {
+    if (c.nodeName === "BR") { ul.append(cur); cur = ntNewLi(); } else cur.append(c);
+  }
+  ul.append(cur);
+  for (const x of [...ul.children]) if (!x.textContent.trim() && ul.children.length > 1) x.remove();
+  ntFill(ul.lastElementChild);
+  b.replaceWith(ul);
+  ntCaret(ul.lastElementChild, true);
+}
 
 function ntRange(ed) {
   const s = getSelection();

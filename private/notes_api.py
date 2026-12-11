@@ -36,3 +36,15 @@ class Change(New):
 @api.post("/save")
 def save(b: Change):
     return nt.update(b.path, b.hash, b.title, b.body, b.tags)
+
+
+class Tick(BaseModel):
+    path: str = Field(max_length=2000)
+    hash: str = Field(max_length=100)
+    box: int = Field(ge=0, le=100_000)  # which checkbox, counted from the top of the text
+    done: bool
+
+
+@api.post("/tick")
+def tick(b: Tick):
+    return nt.tick(b.path, b.hash, b.box, b.done)

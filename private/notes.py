@@ -112,6 +112,8 @@ def _plain(body):
     """Body text without Markdown marks, for previews."""
     t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", body)
     t = re.sub(r"^#{1,6} ", "", t, flags=re.M)
+    t = re.sub(r"^\s*[-*+] \[ \] ?", "\u2610 ", t, flags=re.M)  # checkboxes as boxes
+    t = re.sub(r"^\s*[-*+] \[[xX]\] ?", "\u2611 ", t, flags=re.M)
     return " ".join(t.replace("\\", "").split())
 
 
@@ -229,6 +231,31 @@ def update(path, hash_, title, body, tags_):
                 store.forget(moved, ("files", "docs"))
                 store.moved(path, moved)
         path = moved
+    store.wake()
+    return get(path)
+
+
+CHECK = re.compile(r"^([ \t]*[-*+] \[)([ xX])(\])", re.M)
+
+
+def tick(path, hash_, box, done):
+    """Ticks or unticks one checkbox. Only that one letter of the file changes, so notes from Obsidian stay as they are."""
+    p = _check(path)
+    with files._lock:
+        old = p.read_bytes()
+        if store.sha(old) != hash_:
+            raise files.Bad("This note changed somewhere else. Open it again.")
+        text = old.decode("utf-8", "replace")
+        top = re.match(r"\ufeff?---\r?\n.*?\r?\n---[ \t]*(\r?\n|$)", text, re.S)  # the settings at the top are not text
+        found = list(CHECK.finditer(text, top.end() if top else 0))
+        if box >= len(found):
+            raise files.Bad("That checkbox is not there any more. Open the note again.")
+        m = found[box]
+        new = (text[:m.start(2)] + ("x" if done else " ") + text[m.end(2):]).encode()
+        if new != old:
+            store.keep(path, old)
+            files.save(path, new)
+            store.keep(path, new)
     store.wake()
     return get(path)
 

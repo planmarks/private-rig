@@ -101,3 +101,21 @@ def test_ask_lists_notes_by_tag(c, empty, monkeypatch):  # noqa: F811
 def test_notes_questions_go_to_my_space():
     from app import router
     assert "notes and their tags" in router.GUIDE
+
+
+def test_checkboxes(c, empty):  # noqa: F811
+    (DIR / "Packing.md").write_text("---\naliases:\n  - [ ] not a box\n---\nTrip\n- [ ] Passport\n- [x] Tickets\n  * [ ] Charger\n- [y] no\n",
+                                    encoding="utf-8")
+    one = c.get("/api/notes/one", params={"path": "notes/Packing.md"}).json()
+    row = {n["path"]: n for n in c.get("/api/notes").json()["notes"]}["notes/Packing.md"]
+    assert row["preview"] == "Trip \u2610 Passport \u2611 Tickets \u2610 Charger - [y] no"
+    got = c.post("/api/notes/tick", json={"path": one["path"], "hash": one["hash"], "box": 2, "done": True}).json()
+    got = c.post("/api/notes/tick", json={"path": got["path"], "hash": got["hash"], "box": 1, "done": False}).json()
+    # only those letters changed: the settings at the top and the rest are as they were
+    assert (DIR / "Packing.md").read_text(encoding="utf-8") == \
+        "---\naliases:\n  - [ ] not a box\n---\nTrip\n- [ ] Passport\n- [ ] Tickets\n  * [x] Charger\n- [y] no\n"
+    r = c.post("/api/notes/tick", json={"path": got["path"], "hash": one["hash"], "box": 0, "done": True})
+    assert r.status_code == 400 and "changed somewhere else" in r.json()["detail"]
+    r = c.post("/api/notes/tick", json={"path": got["path"], "hash": got["hash"], "box": 3, "done": True})
+    assert r.status_code == 400
+    assert c.post("/api/notes/tick", json={"path": "me/Personal profile.md", "hash": "x", "box": 0, "done": True}).status_code == 400

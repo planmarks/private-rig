@@ -149,7 +149,11 @@ first save it and stay the same after changes. In the text, **Heading** and **Bo
 link** takes it off. Ctrl+S saves. Pasted text comes in plain. Links open in a new tab when you read the note (Ctrl+click
 while writing). Tags are separated with commas; click a tag above the list to see only those notes, or search.
 
-Each note is a Markdown file in the **Notes** folder (`# Title`, `## ` headings, `[words](address)` links, and the date
+**Checkbox** turns the lines you are on into a to-do list inside the note. Enter adds the next checkbox, Enter on an
+empty one (or Backspace at its start) goes back to text, and Ctrl+Enter ticks it while writing; you can also click the
+box. When you read a note, ticking a box saves at once and changes only that box in the file.
+
+Each note is a Markdown file in the **Notes** folder (`# Title`, `## ` headings, `[words](address)` links, `- [ ]` / `- [x]` checkboxes, and the date
 and tags at the top), so Obsidian shows the same notes, older versions are kept, and **Delete** moves a note to the
 Trash. Notes written in Obsidian are listed too; their date is the file's date until you save them here.
 
