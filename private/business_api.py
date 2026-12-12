@@ -150,12 +150,12 @@ async def _raw(req, most):
     size = req.headers.get("content-length", "")
     if not size.isdigit() or int(size) > most:
         raise HTTPException(413, f"The file can be up to {most // 1_000_000} MB.")
-    out = b""
+    out = bytearray()
     async for x in req.stream():
         out += x
         if len(out) > most:
             raise HTTPException(413, "The file is too big.")
-    return out
+    return bytes(out)
 
 
 @api.post("/company/{i}/logo")
@@ -361,7 +361,7 @@ async def contacts_read(req: Request, name: str = ""):
     kind = store.kind(name)
     if kind not in ("vcf", "csv", "xlsx"):
         raise files.Bad("Choose a contacts file: vCard (.vcf), CSV or Excel (.xlsx).")
-    raw = await _raw(req, 5_000_000)
+    raw = await _raw(req, 100_000_000 if kind == "vcf" else 5_000_000)  # iCloud puts every photo in the file
     return await run_in_threadpool(people.read, raw, kind)
 
 

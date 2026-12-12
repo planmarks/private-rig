@@ -203,7 +203,11 @@ def read_vcf(text):
                  "address": "", "social": [], "relationship": "", "full": ""}
         elif c is None:
             continue
+        elif key == "X-ABSHOWAS" and v.strip().upper() == "COMPANY":
+            c["company_card"] = True
         elif key == "END":
+            if c.pop("company_card", False) and not c["first"] and not c["last"]:  # a company: its whole name, not first and last
+                c["first"] = c["full"] or (c["companies"] or [""])[0]
             if not c["first"] and not c["last"] and c["full"]:
                 c["first"], _, c["last"] = c["full"].rpartition(" ") if " " in c["full"] else (c["full"], "", "")
             c.pop("full")
@@ -217,8 +221,11 @@ def read_vcf(text):
         elif key == "ORG" and _parts(v)[0].strip():
             c["companies"].append(_parts(v)[0].strip())
         elif key == "BDAY":
+            v = v.strip()
+            if "X-APPLE-OMIT-YEAR" in params or re.match(r"1604-?\d\d-?\d\d", v):  # Apple's way of saying 'year not known'
+                v = "--" + re.sub(r"\D", "", v)[4:8]
             try:
-                c["birthday"] = birthday(v.strip()[:10] if not v.startswith("--") else v.strip())
+                c["birthday"] = birthday(v[:10] if not v.startswith("--") else v)
             except files.Bad:
                 pass
         elif key == "EMAIL":
@@ -293,9 +300,13 @@ def read_table(sheets):
     raise files.Bad("No contacts were found. The first row needs headings such as First Name, Last Name, E-mail and Phone.")
 
 
+PHOTO = re.compile(rb"(?im)^(?:[\w-]+\.)?(?:PHOTO|LOGO)[;:][^\r\n]*(?:\r?\n[ \t][^\r\n]*)*(?:\r?\n)?")
+
+
 def read(raw, kind):
     """Contacts in an uploaded file, checked but not saved."""
     if kind == "vcf":
+        raw = PHOTO.sub(b"", raw)  # photos are not kept, and they are most of an iCloud file
         t = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8-sig", "replace")
         got = read_vcf(t)
         if not got:

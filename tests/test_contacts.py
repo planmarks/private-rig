@@ -129,3 +129,25 @@ def test_note_is_found_by_ask(c, empty):  # noqa: F811
     from private import ask
     found = ask.find("What is Jaan Kask's phone number?", [], "personal")
     assert any("5111 2222" in f["text"] for f in found)
+
+
+def test_icloud_export(c, empty):  # noqa: F811
+    import base64
+    photo = base64.b64encode(b"\xff\xd8" + bytes(range(256)) * 40000).decode()  # about 13 MB, as a big iCloud file
+    folded = "\r\n ".join(photo[i:i + 74] for i in range(0, len(photo), 74))
+    vcf = ("BEGIN:VCARD\r\nVERSION:3.0\r\nPRODID:-//Apple Inc.//iPhone OS 18.0//EN\r\nN:Tamm;Tristan;;;\r\nFN:Tristan Tamm\r\n"
+           "ORG:ACME OÜ;\r\nitem1.EMAIL;type=INTERNET;type=WORK;type=pref:tristan@acme.example\r\n"
+           "TEL;type=CELL;type=VOICE;type=pref:+372 5555 0001\r\nBDAY;X-APPLE-OMIT-YEAR=1604:1604-03-12\r\n"
+           f"PHOTO;ENCODING=b;TYPE=JPEG:{folded}\r\nEND:VCARD\r\n"
+           "BEGIN:VCARD\r\nVERSION:3.0\r\nN:;;;;\r\nFN:ACME OÜ\r\nORG:ACME OÜ;\r\nX-ABShowAs:COMPANY\r\n"
+           "TEL;type=WORK;type=VOICE:+372 600 0000\r\nEND:VCARD\r\n"
+           "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Kask;Mari;;;\r\nFN:Mari Kask\r\nBDAY:1604-07-04\r\nitem2.PHOTO;VALUE=uri:https://x.example/p.jpg\r\n"
+           "END:VCARD\r\n").encode()
+    assert len(vcf) > 10_000_000
+    r = c.post("/api/contacts/read", params={"name": "iCloud vCards.vcf"}, content=vcf,
+               headers={"content-type": "application/octet-stream"})
+    assert r.status_code == 200, r.text
+    got = {x["first"] + "|" + x["last"]: x for x in r.json()}
+    assert set(got) == {"Tristan|Tamm", "ACME OÜ|", "Mari|Kask"}
+    assert got["Tristan|Tamm"]["birthday"] == "--03-12" and got["Mari|Kask"]["birthday"] == "--07-04"
+    assert got["Tristan|Tamm"]["business_emails"] == ["tristan@acme.example"] and got["ACME OÜ|"]["phones"] == ["+372 600 0000"]

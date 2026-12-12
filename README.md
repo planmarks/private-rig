@@ -110,6 +110,9 @@ show at the top.
 
 **Import** takes a vCard file (.vcf) from a phone or from Google Contacts (Export, then vCard), a Google or Outlook CSV,
 or an Excel file. People you already have, with nothing new, are skipped.
+From iCloud: at icloud.com open Contacts, click one contact, press Ctrl+A, then the gear or share icon, **Export
+vCard** (on a Mac: Contacts, select all, File, Export, Export vCard). A vCard file can be up to 100 MB because iCloud puts
+the photos in it; photos are not kept. Birthdays saved without a year and company cards come through as they should.
 
 The details are kept in `About me/.contacts.json`, and My Space writes `About me/Contacts.md` from them, so Ask and Chat
 can answer "What is Jaan's phone number?" or "Whose birthday is in March?". Counts and lists ("How many contacts do I
