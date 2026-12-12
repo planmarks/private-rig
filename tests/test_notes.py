@@ -185,3 +185,104 @@ def test_note_changes_go_to_my_space():
     assert actions.kind_of("Add 'Vodka' under Drinks in New Year's Dinner Menu.md") == "note"
     assert actions.kind_of("What is under Drinks in my menu note?") is None
     assert actions.kind_of("Add eggs to the shopping list") == "todo"
+
+
+@pytest.fixture()
+def people(c, empty):  # noqa: F811
+    from private import events, reminders
+
+    def clear():
+        for r in reminders.reminders():
+            reminders.remove(r["id"])
+        for e in events.events():
+            events.remove(e["id"])
+        for x in c.get("/api/contacts").json()["contacts"]:
+            c.post("/api/contact/remove", json={"id": x["id"]})
+    clear()
+    rows = [c.post("/api/contact", json=x).json() for x in (
+        {"first": "Tristan", "last": "Tamm", "phones": ["+372 5555 0001"], "personal_emails": ["tristan@example.com"]},
+        {"first": "Mari", "last": "Kask", "companies": ["ACME"]},
+        {"first": "Mari", "last": "Tamm"})]
+    yield {r["first"] + " " + r["last"]: r for r in rows}
+    clear()
+
+
+def test_people_linked_in_notes(c, people):  # noqa: F811
+    t = people["Tristan Tamm"]
+    text = f"Call {nt.link(t)} at 14:00 on Monday.\n\nAsk [@Gone](contact:abcdef123456) too."
+    assert nt.people_in(text) == [("Tristan Tamm", t["id"]), ("Gone", "abcdef123456")]
+    seen = nt.for_model(text)
+    assert seen.startswith("Call @Tristan Tamm at 14:00 on Monday.") and "Phone +372 5555 0001" in seen
+    assert "tristan@example.com" in seen and "Gone: not in Contacts any more" in seen
+    n = c.post("/api/notes/new", json={"title": "Call Tristan", "body": text}).json()
+    row = {x["path"]: x for x in c.get("/api/notes").json()["notes"]}[n["path"]]
+    assert row["preview"].startswith("Call @Tristan Tamm at 14:00")
+    # Ask reads the note with Tristan's details
+    from private import ask, store
+    store.scan()
+    found = ask.find("What is Tristan's phone number from my call note?", [], "personal")
+    assert any(f["path"] == n["path"] and "+372 5555 0001" in f["text"] for f in found)
+
+
+def test_reminder_and_event_from_a_note(c, people, model):  # noqa: F811
+    from private import events, reminders
+    t = people["Tristan Tamm"]
+    c.post("/api/notes/new", json={"title": "Call Tristan", "body": f"Call {nt.link(t)} at 14:00 on Monday about the roof."})
+    from datetime import date, timedelta
+    monday = (date.today() + timedelta(days=(7 - date.today().weekday()) or 7)).isoformat()
+    model.append({"text": "Call Tristan about the roof", "date": monday, "time": "14:00"})
+    _, end = said(c, "Make a reminder from my note about calling Tristan")
+    assert end["state"] == "ready"
+    note = dict(end["card"]["rows"])["Note"]
+    assert "From note: Call Tristan" in note and "Tristan Tamm, +372 5555 0001, tristan@example.com" in note
+    c.post(f"/api/action/{end['draft']}/do", json={})
+    [r] = reminders.reminders()
+    assert r["text"] == "Call Tristan about the roof" and r["when"] == monday + "T14:00" and "From note: Call Tristan" in r["note"]
+    model.append({"title": "Call with Tristan", "date": monday, "start": "14:00", "end": "14:30"})
+    _, end = said(c, "Put the call from my Call Tristan note in my calendar")
+    assert end["state"] == "ready" and end["card"]["title"] == "New event"
+    c.post(f"/api/action/{end['draft']}/do", json={})
+    [e] = events.events()
+    assert e["title"] == "Call with Tristan" and "From note: Call Tristan" in e["notes"]
+    # no note named: nothing is added
+    model.append({"text": "Water plants", "date": monday})
+    _, end = said(c, "Remind me to water plants on Monday")
+    assert "From note" not in str(end["card"]["rows"])
+
+
+def test_new_note_from_ask(c, people, model):  # noqa: F811
+    model.append({"title": "Email Tristan", "text": "Send an email to Tristan about the contract.", "tags": ["work"],
+                  "people": ["Tristan"]})
+    _, end = said(c, "Make a note to send an email to Tristan about the contract, tag it work")
+    card = end["card"]
+    assert end["state"] == "ready" and card["title"] == "New note" and ["People", "Tristan Tamm"] in card["rows"]
+    assert ["Tags", "#work"] in card["rows"] and not c.get("/api/notes").json()["notes"]
+    r = c.post(f"/api/action/{end['draft']}/do", json={}).json()
+    n = c.get("/api/notes/one", params={"path": r["path"]}).json()
+    t = people["Tristan Tamm"]
+    assert n["title"] == "Email Tristan" and n["tags"] == ["work"] and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", n["created"])
+    assert n["body"] == f"Send an email to [@Tristan Tamm](contact:{t['id']}) about the contract.\n\n" \
+                        "Tristan Tamm: tristan@example.com, +372 5555 0001"
+    # two Maris: asked; a person not in Contacts stays plain text
+    model.append({"title": "Lunch", "text": "Lunch with Mari and Jaan.", "people": ["Mari", "Jaan"]})
+    text, end = said(c, "Take a note: lunch with Mari and Jaan")
+    assert end["state"] == "asking" and "Which Mari?" in text and "Mari Kask (ACME)" in text
+    model.append({"people": ["Mari Kask", "Jaan"]})
+    _, end = said(c, "Mari Kask", end["draft"])
+    assert ["People", "Mari Kask"] in end["card"]["rows"] and "Jaan is not in Contacts" in end["card"]["note"]
+    c.post(f"/api/action/{end['draft']}/do", json={})
+    body = next(n for n in c.get("/api/notes").json()["notes"] if n["title"] == "Lunch")
+    assert body["preview"] == "Lunch with @Mari Kask and Jaan."
+
+
+def test_note_requests_go_to_my_space():
+    from app import router
+    from private import actions
+    for q in ("Make a note to send an email to Tristan", "Take a note: buy paint", "Create a new note about the trip",
+              "Make a reminder from my note about calling Tristan"):
+        assert router.changes_space(q), q
+    assert actions.kind_of("Make a note to send an email to Tristan") == "newnote"
+    assert actions.kind_of("Take a note: buy paint") == "newnote"
+    assert actions.kind_of("Make a reminder from my note about calling Tristan") == "reminder"
+    assert actions.kind_of("Put the call from my note in my calendar") == "event"
+    assert not router.changes_space("Write a short note to my landlord")

@@ -356,3 +356,5 @@ button.mm-opt b, button.mm-opt small { display:block; overflow-wrap:anywhere; } 
 .nt-editor .nt-checks li { position:relative; padding:2px 0 2px 30px; }
 .nt-editor .nt-checks li::before { content:""; position:absolute; left:2px; top:.35em; width:18px; height:18px; box-sizing:border-box; border:2px solid var(--soft); border-radius:5px; cursor:pointer; }
 .nt-editor .nt-checks li[data-done="1"]::before { content:"✓"; background:var(--main); border-color:var(--main); color:#fff; font-size:13px; line-height:14px; text-align:center; }
+a.nt-person { display:inline-block; padding:0 8px; border-radius:99px; background:color-mix(in srgb, var(--main) 16%, transparent); color:var(--main); text-decoration:none; font-weight:550; cursor:pointer; }
+a.nt-person.gone { color:var(--soft); background:var(--line); text-decoration:line-through; }

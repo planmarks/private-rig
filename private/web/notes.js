@@ -1,13 +1,14 @@
 "use strict";
 // ---------- Notes: dated notes with tags, headings and links. Uses space.js's helpers.
 // A note is a Markdown file in the Notes folder: "## " lines are headings, [text](address) are links.
-const nt = { list: null, open: null, editing: false, tag: "", q: "", dirty: false };
+const nt = { list: null, open: null, editing: false, tag: "", q: "", dirty: false, people: [] };
 const NT_SAFE = /^(https?:\/\/|mailto:)/i;
+const NT_PERSON = /^contact:([0-9a-f]{6,32})$/;  // [@Tristan Tamm](contact:a1b2c3): a person from Contacts
 // "2026-12-11 14:05" as "11/12/2026 14:05"
 const ntDate = (s) => { const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d)/.exec(s || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : s || ""; };
 
 async function showNotes(note = "", bad = false) {
-  nt.list = await get("/api/notes");
+  [nt.list, { contacts: nt.people }] = await Promise.all([get("/api/notes"), get("/api/contacts").catch(() => ({ contacts: [] }))]);
   const box = $("notes-page"), p = el("div", undefined, "panel");
   const msg = el("p", note, bad ? "error" : "");
   msg.setAttribute("role", "status"); msg.id = "nt-msg";
@@ -72,7 +73,9 @@ function ntInline(text, into) {
     if (m.index > 0 && text[m.index - 1] === "\\") continue;
     add(plain(text.slice(at, m.index)));
     const href = m[2] || m[3], label = m[3] ? m[3] : plain(m[1]);
-    if (NT_SAFE.test(href)) {
+    const who = NT_PERSON.exec(href || "");
+    if (who) into.append(ntChip(who[1], label.replace(/^@/, "")));
+    else if (NT_SAFE.test(href)) {
       const a = el("a", label || href); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; into.append(a);
     } else add(label);
     at = m.index + m[0].length;
@@ -136,6 +139,7 @@ function ntMarkdown(root) {
     for (const c of n.childNodes) {
       if (c.nodeType === 3) out += ntEsc(c.nodeValue.replace(/\u00a0/g, " "));
       else if (c.nodeName === "BR") out += "\n";
+      else if (c.nodeName === "A" && c.dataset.person) out += `[@${ntEsc(c.textContent.replace(/^@/, "").trim())}](contact:${c.dataset.person})`;
       else if (c.nodeName === "A") {
         const href = ntHref(c.getAttribute("href")), t = inline(c);
         out += !href ? t : t === ntEsc(href) ? href : `[${t}](${href})`;
@@ -193,6 +197,12 @@ function ntRead(p) {
     if (!nt.open.body.trim()) body.append(el("p", "No text yet.", "hint"));
   };
   draw();
+  body.onclick = (ev) => {  // a person opens their contact
+    const a = ev.target.closest("a[data-person]");
+    if (!a) return;
+    ev.preventDefault();
+    ntOpenPerson(a.dataset.person);
+  };
   art.append(body);
   const row = el("div", undefined, "row");
   row.append(btn("Back to notes", () => { nt.open = null; showNotes(); }),
@@ -232,6 +242,7 @@ function ntEditor(p) {
   bar.setAttribute("role", "toolbar"); bar.setAttribute("aria-label", "Text style");
   bar.append(tool("Heading", "Make this line a heading", () => ntBlock(ed, "h3")), tool("Body", "Make this line body text", () => ntBlock(ed, "p")),
     tool("Checkbox", "Make these lines checkboxes, or checkboxes back into text", () => ntChecks(ed)),
+    tool("Person", "Link a person from Contacts (or type @)", () => ntPerson(ed, false)),
     tool("Link", "Add a link (Ctrl+K)", () => ntLink(ed)), tool("Remove link", "Remove the link here", () => ntUnlink(ed)));
   const when = el("p", n ? "Created " + ntDate(n.created) : "The date and time are added when you save.", "hint");
   const save = el("button", "Save", "main"); save.type = "submit";
@@ -239,7 +250,12 @@ function ntEditor(p) {
   row.append(save, btn("Cancel", () => ntLeave()));
   f.append(lt, title, lg, tags, list, when, bar, ed, row);
   for (const x of [title, tags]) x.oninput = () => { nt.dirty = true; };
-  ed.oninput = () => { nt.dirty = true; };
+  ed.oninput = (ev) => {
+    nt.dirty = true;
+    if (!ev.data || !ev.data.endsWith("@")) return;  // @ at the start of a word picks a person
+    const r = ntRange(ed), t = r && r.startContainer.nodeType === 3 ? r.startContainer.nodeValue : "";
+    if (r && (r.startOffset < 2 || /\s/.test(t[r.startOffset - 2]))) ntPerson(ed, true);
+  };
   ed.onpaste = (ev) => {  // pasted text comes in plain: no styles from other pages
     ev.preventDefault();
     document.execCommand("insertText", false, ev.clipboardData.getData("text/plain"));
@@ -398,4 +414,41 @@ function ntUnlink(ed) {
   const a = range && (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement).closest("a");
   if (!a || !ed.contains(a)) { ntSay("Click inside a link first.", true); return; }
   a.replaceWith(...a.childNodes);
+}
+
+// ---------- people from Contacts
+function ntChip(id, label) {
+  const c = nt.people.find((x) => x.id === id), a = el("a", "@" + (c ? personName(c) : label || "someone"), "nt-person");
+  a.href = "contact:" + id; a.dataset.person = id; a.contentEditable = "false";
+  if (!c) { a.classList.add("gone"); a.title = "Not in Contacts any more"; }
+  return a;
+}
+
+async function ntOpenPerson(id) {
+  const c = nt.people.find((x) => x.id === id);
+  if (!c) { ntSay("This person is not in Contacts any more.", true); return; }
+  if (await editPerson(c)) { ({ contacts: nt.people } = await get("/api/contacts")); await showNotes("Contact saved."); }
+}
+
+async function ntPerson(ed, typed) {
+  const range = ntRange(ed);
+  if (!range) { ntSay("Click in the text first.", true); return; }
+  if (!nt.people.length) { ntSay("You have no contacts yet. Add them in Tools, Contacts.", true); return; }
+  const got = await question({ title: "Link a person", text: "Pick someone from Contacts. Ask can then use their details with this note.",
+    label: "Person", ok: "Link", value: nt.people[0].id,
+    options: nt.people.map((c) => ({ value: c.id, label: [personName(c), c.companies[0]].filter(Boolean).join(" · ") })) });
+  ed.focus();
+  const s = getSelection();
+  s.removeAllRanges(); s.addRange(range);
+  if (!got) return;
+  const r = range.cloneRange();
+  if (typed && r.startContainer.nodeType === 3 && r.startOffset > 0 && r.startContainer.nodeValue[r.startOffset - 1] === "@") {
+    r.setStart(r.startContainer, r.startOffset - 1);
+  }
+  r.deleteContents();
+  const a = ntChip(got), space = document.createTextNode("\u00a0");
+  r.insertNode(space); r.insertNode(a);
+  const after = document.createRange();
+  after.setStartAfter(space); after.collapse(true); s.removeAllRanges(); s.addRange(after);
+  nt.dirty = true;
 }

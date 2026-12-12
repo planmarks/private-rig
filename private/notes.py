@@ -287,6 +287,44 @@ def tick(path, hash_, box, done):
     return get(path)
 
 
+# ---------- people from Contacts: [@Tristan Tamm](contact:a1b2c3)
+
+PERSON = re.compile(r"\[@((?:\\.|[^\]\\])+)\]\(contact:([0-9a-f]{6,32})\)")
+
+
+def link(c):
+    from . import contacts as ppl
+    name = re.sub(r"([\\\[\]])", r"\\\1", ppl.name(c))
+    return f"[@{name}](contact:{c['id']})"
+
+
+def people_in(text):
+    """The contacts linked in a text, each once: [(name as written, id)]."""
+    out = {}
+    for m in PERSON.finditer(text or ""):
+        out.setdefault(m.group(2), m.group(1).replace("\\", ""))
+    return [(n, i) for i, n in out.items()]
+
+
+def for_model(text):
+    """A note's text as the model reads it: people as @Name, and what Contacts knows about them at the end."""
+    found = people_in(text)
+    if not found:
+        return text
+    from . import contacts as ppl
+    try:
+        rows = {c["id"]: c for c in ppl.contacts()}
+    except (files.Bad, OSError):
+        rows = {}
+    t = PERSON.sub(lambda m: "@" + (ppl.name(rows[m.group(2)]) if m.group(2) in rows else m.group(1).replace("\\", "")), text)
+    lines = []
+    for name, i in found[:10]:
+        c = rows.get(i)
+        lines.append(ppl.name(c) + ": " + ("; ".join(f"{a} {b}" for a, b in ppl.describe(c)) or "no details") if c
+                     else f"{name}: not in Contacts any more")
+    return t + "\n(People linked in this note, from Contacts: " + " | ".join(lines) + ")"
+
+
 # ---------- for Ask: exact lists of notes
 
 def describe(tag=""):

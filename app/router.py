@@ -50,6 +50,7 @@ ACT = [(r"\b(invoices?|bill|arve\w*)\b", r"\b(make|create|new|generate|prepare|w
         r"\b(add|new|save|create|put|schedule|book|make|lisa\w*|salvesta\w*|pane|uus|uue)\b"),
        (r"\b(to-?dos?|to do|todo\w*|checklist|shopping list|grocery list|ulesan\w*|ostunimekir\w*)\b",
         r"\b(add|put|mark|tick|check off|cross off|done|bought|remove|delete|lisa\w*|pane|kustuta\w*|margi\w*)\b"),
+       (r"\b(make|create|new|start|take|add|save|jot)( down)?( me)? (a |an )?(new |quick |short )?note\b|\bnote to self\b", r"."),
        (r"\b(notes?|markm\w*)\b|\.md\b", r"\b(add|put|append\w*|insert\w*|under|tick|untick|mark|check off|cross off|remove|"
         r"delete|take out|lisa\w*|pane|kustuta\w*|margi\w*)\b"),
        (r"\b(remind\w*|reminders?|meeldetulet\w*)\b", r"\b(me|set|add|new|create|make|lisa\w*|mulle)\b"),

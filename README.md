@@ -168,6 +168,22 @@ line such as `Drinks:`), puts new lines after the list already there in the same
 them), and shows a card. Nothing changes until you click **Save to note**; the older version is kept. If it can't find
 the note, the part or an item, it asks instead of guessing.
 
+**People in notes.** Type `@` (or click **Person**) and pick someone from Contacts: they show as a chip, and clicking it
+opens their contact. In the file it is `[@Tristan Tamm](contact:…)`, so the link keeps working after you edit the
+contact (Obsidian shows it as a link that goes nowhere). When Ask reads a note, it also gets what Contacts knows about
+the people linked in it, so "What's Tristan's number from my call note?" works.
+
+**Reminders and events from a note.** "Make a reminder from my note about calling Tristan" or "Put the call from my
+Call Tristan note in my calendar": Ask finds the note (by its title, or the one whose title matches your words best),
+reads it, and fills in the card. The reminder or event gets "From note: …" and the linked people's phone and email in
+its own notes. If no note is clearly meant, it is made from your words only.
+
+**New notes from Ask and Chat.** "Make a note to send an email to Tristan about the contract" (or "Take a note: …")
+shows a card with the title, tags, people and text. People are matched to Contacts by the program: a match becomes a
+link with their email and phone below the text, two matches (two Maris) are asked about, and a name not in Contacts
+stays plain text. **Save note** makes it, dated as usual. Local AI cannot send the email itself: My Space has no
+internet.
+
 ## Markets (your investments)
 
 My Space has a **Markets** tab for what you own: stocks, funds, crypto, metals, cash on a platform, and things with your

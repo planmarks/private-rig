@@ -268,6 +268,9 @@ def find(question, phrases, scope, room=TOTAL):
         seen.add((path, i))
         per[path] = per.get(path, 0) + 1
         used += len(part) + len(path) + 60
+        if path.startswith("notes/") and "](contact:" in part:  # people linked in a note: their details from Contacts
+            from . import notes
+            part = notes.for_model(part)
         out.append({"path": path, "time": when, "old": _old(path), "text": part,
                     "part": f"part {i + 1} of {size[path]}" if size.get(path, 1) > 1 else ""})
     return out
