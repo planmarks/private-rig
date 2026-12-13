@@ -148,7 +148,8 @@ async function importHoldings(file, msg) {
   await showMarket(`Imported ${r.saved} from ${platform}.` + (r.skipped ? ` ${r.skipped} could not be used.` : ""));
 }
 
-async function showMarket(note = "") {
+const MK_WALLET_AGE = 12 * 3600;
+async function showMarket(note = "", force = false) {
   const turn = ++mk.turn, box = $("market");
   if (!mk.v || note) { try { mk.v = await get("/api/market", { online: false }); } catch (e) { box.textContent = e.message; return; } }
   drawMarket(note || "Getting prices…");
@@ -157,7 +158,19 @@ async function showMarket(note = "") {
     if (turn !== mk.turn) return;
     mk.v = v;
     drawMarket(note || (v.online ? "" : "Prices could not be fetched now, so these are the last known ones. Is the online check helper running?"));
+    const old = v.wallets.some((w) => Date.now() / 1000 - (w.checked || 0) > MK_WALLET_AGE);
+    if (v.online && (old || force) && v.wallets.length) await mkCheckWallets(turn, note, force);
   } catch (e) { if (turn === mk.turn) drawMarket(e.message); }
+}
+
+// reads the wallets again through the check helper (only their addresses go there), then shows the new values
+async function mkCheckWallets(turn, note, force, id = "") {
+  drawMarket(note || "Reading the wallets…");
+  let r;
+  try { r = await post("/api/market/wallets/check", { id, force }); } catch (e) { if (turn === mk.turn) drawMarket(e.message); return; }
+  if (turn !== mk.turn) return;
+  mk.v = await get("/api/market");
+  if (turn === mk.turn) drawMarket(note || (r.errors.length ? "Some wallets could not be read now: " + r.errors.join("; ") + "." : ""));
 }
 
 function drawMarket(note) {
@@ -243,13 +256,16 @@ function drawMarket(note) {
     if (f) try { await importHoldings(f, msg); } catch (e) { msg.textContent = e.message; msg.className = "error"; }
   };
   tools.append(btn("Add a holding", async () => { if (await editHolding()) showMarket("Saved."); }, "main"),
-    btn("Import from a platform", () => pick.click()), btn("Refresh prices", () => showMarket()), pick);
+    btn("Import from a platform", () => pick.click()), btn("Add a wallet", async () => { const r = await addWallet(); if (r) showMarket(r); }),
+    btn("Refresh prices", () => showMarket("", true)), pick);
   p.append(tools);
   const list = el("div", undefined, "mk-list"), rows = v.holdings.filter((r) => !mk.platform || (r.platform || "No platform") === mk.platform);
   for (const r of rows) list.append(holdingRow(r, base));
   if (!v.holdings.length) list.append(el("p", "Nothing here yet. Add what you own, or import the list of holdings from your broker or exchange (CSV or Excel).", "hint"));
+  if (v.wallets.length) p.append(walletList(v.wallets));
   p.append(list, el("p", "Prices come from Yahoo Finance through the online check helper. Only the symbols go there: never amounts, "
-    + "platforms or totals. Ask can tell you how the portfolio is doing and save a buy or a sale: \"I bought 2 ETH on Kraken at 3000\".", "hint"));
+    + "platforms or totals." + (v.wallets.length ? " Wallets are read by their public address alone, from public blockchain services, "
+    + "and small tokens are priced by CoinGecko." : "") + " Ask can tell you how the portfolio is doing and save a buy or a sale: \"I bought 2 ETH on Kraken at 3000\".", "hint"));
   box.append(p);
 }
 
@@ -257,7 +273,7 @@ function holdingRow(r, base) {
   const d = el("div", undefined, "item mk-row" + (r.old ? " old" : "")), open = btn("", () => holdingView(r), "open");
   const left = el("span"), right = el("span", undefined, "mk-num");
   const price = r.kind === "cash" ? "" : r.price !== null ? money(r.price, r.price_currency) : "no price";
-  left.append(r.name, el("small", [r.kind === "cash" ? "" : r.symbol, r.platform, qty(r.amount) + (r.kind === "cash" ? " " + r.currency : ""), price].filter(Boolean).join(" · ")));
+  left.append(r.name, el("small", [r.kind === "cash" ? "" : r.wallet ? r.network : r.symbol, r.platform, qty(r.amount) + (r.kind === "cash" ? " " + r.currency : ""), price].filter(Boolean).join(" · ")));
   right.append(el("b", money(r.worth, base)), el("small", [r.change ? pct(r.change) + " today" : "", r.gain !== null ? signed(r.gain, base) + " total" : ""].filter(Boolean).join(" · "), tone(r.gain ?? r.change)));
   open.append(left, right);
   d.append(open);
@@ -279,14 +295,20 @@ async function holdingView(r) {
   if (r.old) p.append(el("p", "This price may be old.", "hint"));
   const acts = el("div", undefined, "tools");
   const after = async (x, text) => { if (x) { mk.v = null; await showMarket(text); } };
-  acts.append(btn("Bought more", async () => after(await tradeHolding(r, "buy"), "Saved.")), btn("Sold", async () => after(await tradeHolding(r, "sell"), "Saved.")),
+  if (r.wallet) {
+    p.append(el("p", `From the wallet ${r.platform} on ${r.network}. The amount is read from the blockchain each time the wallet is read, `
+      + "so it cannot be changed here. Edit keeps a buy price and a note." + (r.coin && !r.symbol ? " Its price is from CoinGecko; the charts use today's price for it." : ""), "hint"));
+    acts.append(btn("Edit", async () => after(await editHolding(r), "Saved.")));
+    p.append(acts);
+    box.append(p);
+    if (!r.symbol) return;
+  } else acts.append(btn("Bought more", async () => after(await tradeHolding(r, "buy"), "Saved.")), btn("Sold", async () => after(await tradeHolding(r, "sell"), "Saved.")),
     btn("Edit", async () => after(await editHolding(r), "Saved.")),
     btn("Remove", async () => {
       if (!(await question({ title: `Remove ${r.name}?`, text: "It leaves Markets. An earlier version of Investments.md stays in About me.", ok: "Remove", danger: true }))) return;
       await post("/api/market/holding/remove", { id: r.id }); after(true, "Removed.");
     }));
-  p.append(acts);
-  box.append(p);
+  if (!r.wallet) { p.append(acts); box.append(p); }
   if (r.symbol && !["cash", "other"].includes(r.kind)) {
     const area = el("div", undefined, "mk-chartbox"), tabs = el("div", undefined, "tools");
     p.append(area);
@@ -299,4 +321,51 @@ async function holdingView(r) {
     };
     await draw("1y");
   }
+}
+
+// ---------- crypto wallets: a public address, read through the check helper
+
+const mkWhen = (t) => (t ? new Date(t * 1000).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "not yet");
+const mkShort = (a) => (a.length > 16 ? a.slice(0, 8) + "…" + a.slice(-6) : a);
+
+async function addWallet() {
+  return openForm("Add a wallet", "Add and read it", (box, dirty) => {
+    const read = fields(box, [["name", "Name", { hint: "Metamask Main", max: 60, required: true }],
+      ["address", "Public address", { wide: true, max: 400, required: true, hint: "0x…, bc1…, T… or a Solana address",
+        note: "Copy it from the wallet app (Receive). An address only lets anyone see what the blockchain already shows: it cannot move money. "
+          + "Never type a recovery phrase or a private key here." }]], {}, dirty);
+    const what = el("p", "", "hint");
+    read.inputs.address.addEventListener("input", () => {
+      const a = read.inputs.address.value.trim();
+      what.textContent = !a ? "" : /^0x[0-9a-f]{40}$/i.test(a) ? "Read on Ethereum, BNB Chain, Arbitrum, Optimism, Base, Polygon and Avalanche."
+        : /^0x[0-9a-f]{1,64}$/i.test(a) ? "Read on Aptos." : /^bc1[a-z0-9]{11,71}$/i.test(a) || /^[13][1-9A-HJ-NP-Za-km-z]{24,34}$/.test(a) ? "Read on Bitcoin. Only this one address: a Bitcoin wallet uses many."
+        : /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(a) ? "Read on Tron (TRX and Tether)." : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a) ? "Read on Solana." : "";
+    });
+    box.append(what, el("p", "Only the address goes online, through the check helper: never the name or the amounts. Coins and well-known tokens with a price are kept; "
+      + "tokens without one (often bait sent by strangers) are left out.", "hint"));
+    return read;
+  }, async (read) => {
+    const r = await post("/api/market/wallet", read());
+    return r.error ? `Saved ${r.wallet.name}, but it could not be read now: ${r.error}`
+      : `Found ${r.found} holding${r.found === 1 ? "" : "s"} in ${r.wallet.name}.` + (r.failed.length ? ` ${r.failed.join(", ")} did not answer: try Refresh later.` : "");
+  });
+}
+
+function walletList(list) {
+  const box = el("details", undefined, "mk-wallets"), sum = el("summary", `Wallets (${list.length})`), rows = el("div");
+  box.append(sum, rows);
+  for (const w of list) {
+    const d = el("div", undefined, "item mk-row"), left = el("span"), tools = el("span", undefined, "tools");
+    left.append(w.name, el("small", `${mkShort(w.address)} · ${w.chains} · read ${mkWhen(w.checked)}`));
+    if (w.error) left.append(el("small", w.error, "error"));
+    const copy = btn("Copy address", async () => { try { await navigator.clipboard.writeText(w.address); copy.textContent = "Copied"; } catch { /* no clipboard */ } }, "small");
+    tools.append(copy, btn("Read now", () => { const turn = ++mk.turn; mkCheckWallets(turn, "", true, w.id); }, "small"),
+      btn("Remove", async () => {
+        if (!(await question({ title: `Remove ${w.name}?`, text: "The wallet and its holdings leave Markets. The wallet itself is not touched.", ok: "Remove", danger: true }))) return;
+        await post("/api/market/wallet/remove", { id: w.id }); showMarket("Removed.");
+      }, "small danger"));
+    d.append(left, tools);
+    rows.append(d);
+  }
+  return box;
 }

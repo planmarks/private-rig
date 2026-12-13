@@ -20,7 +20,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import tickers
+from . import tickers, wallets
 from .netguard import FetchError, fetch, part
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -430,6 +430,30 @@ def find(b: Find):
         return tickers.find(b.q)
     except FetchError:
         raise HTTPException(502, "Yahoo Finance did not answer. Try again later.")
+
+
+# ---------- crypto wallets for Markets: one public address at a time, never names or amounts
+
+class Wallet(BaseModel):
+    address: str = Field(min_length=20, max_length=100)
+    chain: str = Field("", max_length=10)
+
+
+@app.post("/wallet")
+def wallet(b: Wallet):
+    try:
+        return wallets.holdings(b.address, b.chain)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class Coins(BaseModel):
+    coins: list[str] = Field(max_length=200)
+
+
+@app.post("/coins")
+def coins(b: Coins):
+    return wallets.coin_prices([c[:120] for c in b.coins])
 
 
 # ---------- maps for My Maps: public map files only. My Space never sends places or routes here.

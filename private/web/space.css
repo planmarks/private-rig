@@ -169,6 +169,9 @@ button.mk-tile { display:grid; gap:2px; justify-items:start; text-align:left; pa
 .mk-row button.open { display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; text-align:left; }
 .mk-row small { display:block; } .mk-num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .mk-row.old .mk-num b { opacity:.6; }
+.mk-wallets { margin:12px 0; } .mk-wallets summary { cursor:pointer; font-weight:600; padding:4px 0; }
+.mk-wallets .mk-row { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 0; }
+.mk-wallets .mk-row > span:first-child { min-width:0; overflow-wrap:anywhere; } .mk-wallets .tools { margin:0; }
 .mk-search { display:flex; gap:8px; margin-bottom:6px; } .mk-search input { flex:1; }
 .mk-hits { display:grid; gap:4px; margin-bottom:10px; max-height:220px; overflow:auto; }
 button.mk-hit { display:block; text-align:left; font-weight:400; padding:6px 10px; border-radius:10px; }

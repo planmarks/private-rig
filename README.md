@@ -201,6 +201,21 @@ average buy price.
   file and name the platform. It reads columns such as Symbol, Name, Quantity, Average price and Currency (ISIN works
   too). Importing again replaces what that platform had, so My Space matches it. Crypto such as BTC becomes BTC-USD,
   and money such as EUR becomes cash.
+- **Crypto wallets**: click **Add a wallet**, name it and paste its public address (from the wallet app's Receive). My
+  Space reads what it holds and keeps it as that wallet's holdings, with prices. It reads the wallets again when Markets
+  is opened and they are older than 12 hours, and with **Refresh prices**; **Wallets** lists them with **Read now**.
+  - `0x` + 40 characters (Metamask, Brave, OKX, Coinbase Wallet…): Ethereum, BNB Chain, Arbitrum, Optimism, Base,
+    Polygon and Avalanche, for each network's coin and well-known tokens (USDT, USDC, DAI, WETH, WBTC, LINK, UNI, SHIB,
+    CRO, POL, ARB, OP). Other tokens there are not shown.
+  - `0x` + 64 characters: Aptos (APT, and tokens with a CoinGecko price). Sui is not read.
+  - Bitcoin (`bc1…`, `1…`, `3…`): only that one address. A Bitcoin wallet uses many, so the total may be short.
+    Lightning money (Phoenix) is not on the blockchain and cannot be seen.
+  - Solana: SOL, USDC and tokens with a CoinGecko price. Tron (`T…`): TRX and USDT.
+  - Exchange deposit addresses (Bybit, Binance…) show nothing: the coins move into the exchange. Use **Import from a
+    platform** for exchanges. Venom and TON addresses are not read.
+  The amount comes from the blockchain, so Bought more and Sold are not offered for these; Edit keeps a buy price.
+  Tokens without a Yahoo price are priced by CoinGecko, and the charts use today's price for them.
+  A recovery phrase or a private key is refused and never saved.
 - **Asking**: "I bought 2 ETH on Kraken at 3000", "I sold 5 Apple shares", "I now have 12 NVDA on Revolut". A card
   shows what will change, and only its button saves. "How is my portfolio doing?" and "List my investments" are
   answered from the exact numbers.
@@ -469,6 +484,10 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
   Map borders are part of the program (Natural Earth, public domain).
 - Markets: the symbols you add or search for go to Yahoo Finance. It is free but unofficial, so it may stop working.
   My Space's Markets tab sends only symbols too, through the online check helper: never amounts, platforms or totals.
+  Crypto wallets: each wallet's public address goes, alone, to public blockchain services (publicnode.com, mempool.space
+  or blockstream.info, Solana's and Aptos's own public servers, TronGrid), and token addresses found on Solana and
+  Aptos go to CoinGecko for a price. Never the wallet's name. Those services can see that one computer asked about
+  these addresses, and an address shows its own coins to anyone.
   Metals (gold, silver, platinum, palladium, copper) can be added with one click under Edit, or found by name, also in
   Estonian (kuld, hõbe). They show the nearest futures price in US dollars per troy ounce (copper: per pound).
 - News pictures: the computer downloads them from the news sites and keeps them for 7 days.

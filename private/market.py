@@ -3,6 +3,7 @@
 Holdings sit in a hidden file in About me; a readable note, Investments.md, is made from them for you and for Ask.
 My Space has no internet, so prices come from the online check helper. Only symbols (such as AAPL or BTC-USD) go to it,
 never amounts, platforms or totals. Values are worked out here.
+A crypto wallet is read by its public address alone, also through the helper.
 """
 import csv
 import io
@@ -26,6 +27,17 @@ FIAT = set("""EUR USD GBP CHF SEK NOK DKK PLN CZK HUF JPY CNY CAD AUD NZD HKD SG
 CRYPTO = set("""BTC ETH SOL XRP ADA DOGE DOT LTC BNB AVAX LINK MATIC POL TRX TON SHIB XLM ATOM UNI BCH ETC XMR NEAR APT ARB OP
 SUI USDT USDC DAI ALGO FIL ICP HBAR VET AAVE MKR PEPE KAS INJ RNDR GRT SAND MANA EGLD XTZ EOS""".split())
 STALE = 24 * 3600  # older prices are shown as old
+# Yahoo's symbol where the plain one is taken by another coin (ARB-USD is not Arbitrum) or missing
+YAHOO = {"APT": "APT21794-USD", "ARB": "ARB11841-USD", "UNI": "UNI7083-USD", "SUI": "SUI20947-USD", "PEPE": "PEPE24478-USD",
+         "POL": "POL28321-USD", "MATIC": "POL28321-USD", "GRT": "GRT6719-USD", "TON": "TON11419-USD", "RNDR": "RENDER-USD"}
+WALLETS = 50
+WALLET_AGE = 12 * 3600  # wallets are read again after this, when Markets is opened
+# how an address looks on each blockchain (the same rules as the check helper's)
+ADDRESS = [("evm", re.compile(r"0x[0-9a-fA-F]{40}")), ("aptos", re.compile(r"0x[0-9a-fA-F]{1,64}")),
+           ("bitcoin", re.compile(r"(bc1[02-9ac-hj-np-z]{11,71})|[13][1-9A-HJ-NP-Za-km-z]{24,34}")),
+           ("tron", re.compile(r"T[1-9A-HJ-NP-Za-km-z]{33}")), ("solana", re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}"))]
+CHAIN_NAMES = {"evm": "Ethereum, BNB Chain, Arbitrum, Optimism, Base, Polygon, Avalanche", "bitcoin": "Bitcoin", "aptos": "Aptos",
+               "solana": "Solana", "tron": "Tron"}
 
 
 def _folder():
@@ -40,6 +52,7 @@ def data():
     for k in ("prices", "history"):
         d.setdefault(k, {} if k == "prices" else [])
     d.setdefault("log", [])
+    d["wallets"] = [w for w in d.get("wallets", []) if isinstance(w, dict) and w.get("id")]
     return d
 
 
@@ -93,7 +106,7 @@ def clean(d, old=None):
         if not CURRENCY.fullmatch(sym):
             raise files.Bad("For cash, give the currency, such as EUR.")
         cur = sym
-    elif kind != "other" and not sym:
+    elif kind != "other" and not sym and not get("coin"):
         raise files.Bad("Give the symbol, such as AAPL. Search finds it by name.")
     if cur and not CURRENCY.fullmatch(cur):
         raise files.Bad("The currency is three letters, such as EUR or USD.")
@@ -110,7 +123,10 @@ def clean(d, old=None):
     return {"id": old.get("id") or secrets.token_hex(6), "symbol": sym, "name": name, "kind": kind,
             "platform": biz.line(get("platform"), 60), "amount": amount, "cost": cost if cost == "" or cost >= 0 else "",
             "currency": cur or ("EUR" if kind == "other" else ""), "value": value if kind == "other" else "",
-            "note": str(get("note") or "").replace("\r", "").strip()[:1000], "time": old.get("time") or time.time()}
+            "note": str(get("note") or "").replace("\r", "").strip()[:1000], "time": old.get("time") or time.time(),
+            # from a wallet: which one, the network, and CoinGecko's name for a token that Yahoo does not have
+            "wallet": str(old.get("wallet") or d.get("wallet") or "")[:20], "network": biz.line(old.get("network") or d.get("network"), 40),
+            "coin": str(old.get("coin") or d.get("coin") or "")[:120]}
 
 
 def _store(d):
@@ -125,8 +141,13 @@ def _note(d):
     by = {}
     for h in d["holdings"]:
         by.setdefault(h["platform"] or "No platform", []).append(h)
+    for w in d["wallets"]:
+        by.setdefault(w["name"], [])
+    where = {w["name"]: w for w in d["wallets"]}
     for p, rows in by.items():
         t += f"\n## {p}\n"
+        if p in where:
+            t += f"Wallet address ({CHAIN_NAMES.get(where[p]['chain'], where[p]['chain'])}): {where[p]['address']}\n"
         for h in rows:
             t += f"- {h['name']}" + (f" ({h['symbol']})" if h["symbol"] and h["symbol"] != h["name"] else "") + f": {qty(h['amount'])}" \
                 + (f", bought at {fmt(h['cost'])} {h['currency']}" if h["cost"] != "" else "") \
@@ -149,6 +170,7 @@ def save(h):
         at = next((n for n, x in enumerate(rows) if h.get("id") and x["id"] == h["id"]), None)
         if h.get("id") and at is None:
             raise files.Bad("That holding is gone. Reload the page.")
+        h = {k: v for k, v in h.items() if k not in ("wallet", "coin", "network")}  # only a wallet check sets them
         x = clean(h, rows[at] if at is not None else None)
         if at is None:
             if len(rows) >= MOST:
@@ -256,9 +278,15 @@ def refresh(d=None, online=True):
     d = d or data()
     syms = {h["symbol"] for h in d["holdings"] if h["kind"] not in ("cash", "other") and h["symbol"]}
     curs = {h["currency"] for h in d["holdings"] if h["currency"]} | {_unit(d["prices"].get(s, {})).get("currency", "") for s in syms}
+    curs |= {"USD"} if any(_coin_only(h) for h in d["holdings"]) else set()
     want = sorted(syms | {fx_symbol(c, d["base"]) for c in curs if c and c != d["base"]})
     got = _call("/prices", {"symbols": want[:80]}) if online and want else None
     ok = online and (not want or got is not None)
+    coins = sorted({h["coin"] for h in d["holdings"] if _coin_only(h)})
+    fresh = _call("/coins", {"coins": coins[:200]}) if online and coins else None
+    for c, p in (fresh or {}).items():
+        if isinstance(p, dict) and isinstance(p.get("price"), (int, float)):
+            d["prices"]["coin:" + c] = {"price": p["price"], "currency": "USD", "change": p.get("change"), "at": time.time()}
     if got:
         # a currency only learned now (a new holding) needs its own rate
         more = {_unit(p).get("currency", "") for s, p in got.items() if s in syms and p.get("price") is not None}
@@ -266,11 +294,16 @@ def refresh(d=None, online=True):
         if more:
             got.update(_call("/prices", {"symbols": more}) or {})
         now = time.time()
-        d["prices"] = {s: p for s, p in d["prices"].items() if s in want or s in got}  # sold ones go
+        d["prices"] = {s: p for s, p in d["prices"].items() if s in want or s in got or s.startswith("coin:")}  # sold ones go
         for s, p in got.items():
             if isinstance(p, dict) and p.get("price") is not None:
                 d["prices"][s] = {k: p.get(k) for k in ("price", "currency", "change", "name", "time")} | {"at": now if not p.get("old") else d["prices"].get(s, {}).get("at", now)}
     return d, ok
+
+
+def _coin_only(h):
+    """A token from a wallet that Yahoo does not have: its price comes from CoinGecko, through the check helper."""
+    return h.get("coin") and not h["symbol"] and h["kind"] not in ("cash", "other")
 
 
 def _rate(d, cur):
@@ -296,7 +329,7 @@ def values(online=True, keep=True):
         elif h["kind"] == "other":
             price, cur, change, at = h["value"], h["currency"], None, h["time"]
         else:
-            p = _unit(d["prices"].get(h["symbol"], {}))
+            p = _unit(d["prices"].get("coin:" + h["coin"] if _coin_only(h) else h["symbol"], {}))
             price, cur, change, at = p.get("price"), p.get("currency") or h["currency"], p.get("change"), p.get("at")
         rate = _rate(d, cur)
         r.update(price=price, price_currency=cur, change=change, old=bool(at and now - at > STALE) or price is None)
@@ -320,7 +353,7 @@ def values(online=True, keep=True):
     for r in rows:
         by_platform.setdefault(r["platform"] or "No platform", []).append(r)
         by_kind.setdefault(r["kind"], []).append(r)
-    out = {"base": d["base"], "online": ok, "holdings": rows, "total": total(rows),
+    out = {"base": d["base"], "online": ok, "holdings": rows, "total": total(rows), "wallets": wallet_list(d),
            "platforms": [{"name": k, **total(v)} for k, v in sorted(by_platform.items(), key=lambda kv: kv[0].lower())],
            "kinds": [{"name": k, **total(v)} for k, v in by_kind.items()], "history": d["history"][-400:]}
     if keep and ok and rows and not out["total"]["missing"]:
@@ -351,6 +384,7 @@ def chart(span="1y", symbol=""):
     priced = [h for h in d["holdings"] if h["kind"] not in ("cash", "other") and h["symbol"]]
     curs = {h["currency"] for h in d["holdings"] if h["currency"] and h["currency"] != d["base"]}
     curs |= {_unit(d["prices"].get(h["symbol"], {})).get("currency", "") for h in priced} - {"", d["base"]}
+    curs |= {"USD"} - {d["base"]} if any(_coin_only(h) for h in d["holdings"]) else set()
     want = sorted({h["symbol"] for h in priced} | {fx_symbol(c, d["base"]) for c in curs})
     got = _call("/history", {"symbols": want[:80], "span": span}, 90) if want else {}
     if got is None:
@@ -378,6 +412,11 @@ def chart(span="1y", symbol=""):
                 price, cur = 1.0, h["currency"]
             elif h["kind"] == "other":
                 price, cur = h["value"], h["currency"]
+            elif _coin_only(h):  # no past prices for these: today's price, so the line is not broken
+                p = d["prices"].get("coin:" + h["coin"], {})
+                price, cur = p.get("price"), "USD"
+                if price is None:
+                    continue
             else:
                 raw = last.get(h["symbol"])
                 c = got.get(h["symbol"], {}).get("currency", "")
@@ -498,8 +537,8 @@ def read_table(sheets, platform=""):
                 kind = "stock"
                 if sym in FIAT:
                     kind, cur = "cash", sym
-                elif sym in CRYPTO or re.fullmatch(r"[A-Z0-9]{2,10}-(USD|EUR)", sym):
-                    kind, sym = "crypto", sym if "-" in sym else sym + "-USD"
+                elif sym in CRYPTO or sym in YAHOO or re.fullmatch(r"[A-Z0-9]{2,10}-(USD|EUR)", sym):
+                    kind, sym = "crypto", sym if "-" in sym else YAHOO.get(sym, sym + "-USD")
                     cur = "USD" if sym.endswith("-USD") else "EUR"
                     cost = cost if cell("currency") in ("", "USD", "EUR") else ""
                 if sym and not SYMBOL.fullmatch(sym):
@@ -546,7 +585,7 @@ def mirror(platform, rows, replace=True):
             skipped += 1
     with files._lock:
         d = data()
-        keep = [h for h in d["holdings"] if not replace or h["platform"].lower() != platform.lower()]
+        keep = [h for h in d["holdings"] if not replace or h["platform"].lower() != platform.lower() or h.get("wallet")]
         old = {(h["platform"].lower(), h["symbol"], h["name"]): h for h in keep}
         for x in clean_rows:
             same = old.get((platform.lower(), x["symbol"], x["name"]))
@@ -559,3 +598,118 @@ def mirror(platform, rows, replace=True):
         d["holdings"] = keep
         _changed(d)
     return {"saved": len(clean_rows), "skipped": skipped}
+
+
+# ---------- crypto wallets: a public address is read through the check helper, and its coins become holdings
+
+def chain_of(address):
+    a = address.strip()
+    for chain, rx in ADDRESS:
+        if rx.fullmatch(a.lower() if chain == "bitcoin" and a.lower().startswith("bc1") else a):
+            return chain
+    return ""
+
+
+def wallet_list(d=None):
+    d = d or data()
+    return [{**w, "chains": CHAIN_NAMES.get(w["chain"], w["chain"])} for w in d["wallets"]]
+
+
+def add_wallet(name, address):
+    """Saves a wallet. Its holdings come with the first check."""
+    name, address = biz.line(name, 60), str(address or "").strip()
+    if not name:
+        raise files.Bad("Name the wallet, such as Metamask Main.")
+    if len(address.split()) >= 6 or re.fullmatch(r"(0x)?[0-9a-fA-F]{64}", address) and not address.startswith("0x"):
+        raise files.Bad("That looks like a recovery phrase or a private key, not an address. It was not saved. Never type those "
+                        "anywhere but the wallet app itself.")
+    if address.startswith("0:"):
+        raise files.Bad("Venom and TON addresses cannot be read yet. Add those coins by hand.")
+    chain = chain_of(address)
+    if not chain:
+        raise files.Bad("This does not look like a wallet address. Copy it from the wallet app: it starts with 0x, bc1, 1, 3 or T, "
+                        "or it is a Solana address.")
+    with files._lock:
+        d = data()
+        if any(w["address"].lower() == address.lower() for w in d["wallets"]):
+            raise files.Bad("This address is already in Markets.")
+        if any(w["name"].lower() == name.lower() for w in d["wallets"]) or any(
+                h["platform"].lower() == name.lower() and not h.get("wallet") for h in d["holdings"]):
+            raise files.Bad(f"{name} is already used in Markets. Give the wallet another name.")
+        if len(d["wallets"]) >= WALLETS:
+            raise files.Bad(f"You can keep up to {WALLETS} wallets.")
+        w = {"id": secrets.token_hex(6), "name": name, "address": address, "chain": chain, "added": time.time(), "checked": 0, "error": ""}
+        d["wallets"].append(w)
+        _changed(d)
+    return w
+
+
+def remove_wallet(i):
+    with files._lock:
+        d = data()
+        d["wallets"] = [w for w in d["wallets"] if w["id"] != i]
+        d["holdings"] = [h for h in d["holdings"] if h.get("wallet") != i]
+        _changed(d)
+
+
+def check_wallet(i):
+    """Reads what the wallet holds now, and makes its holdings match. A network that did not answer keeps what it had."""
+    from .incognito import Off, call
+    w = next((x for x in data()["wallets"] if x["id"] == i), None)
+    if not w:
+        raise files.Bad("That wallet is gone. Reload the page.")
+    try:  # only the address goes out: not the name, not amounts
+        got = call("/wallet", {"address": w["address"], "chain": w["chain"]}, 90)
+    except Off as e:
+        raise files.Bad(str(e))
+    assets = [a for a in got.get("assets", []) if isinstance(a, dict) and isinstance(a.get("amount"), (int, float)) and a["amount"] > 0]
+    failed = [str(x)[:40] for x in got.get("failed", [])]
+    with files._lock:
+        d = data()
+        w = next((x for x in d["wallets"] if x["id"] == i), None)
+        if not w:
+            raise files.Bad("That wallet is gone. Reload the page.")
+        mine = [h for h in d["holdings"] if h.get("wallet") == i]
+        old = {(h["network"], h["coin"] or h["symbol"], h["name"]): h for h in mine}
+        new = [h for h in mine if h["network"] in failed or "Aptos tokens" in failed and h["network"] == "Aptos" and h["coin"]]
+        for a in assets:
+            sym, net = biz.line(a.get("symbol"), 12), biz.line(a.get("network"), 40)
+            yahoo = a.get("yahoo") if isinstance(a.get("yahoo"), str) and SYMBOL.fullmatch(a.get("yahoo") or "") else ""
+            coin = str(a.get("coin") or "")[:120] if not yahoo else ""
+            if not (yahoo or coin):
+                continue
+            name = sym if net in ("Ethereum", "Bitcoin", "Solana", "Aptos", "Tron") and sym in ("ETH", "BTC", "SOL", "APT", "TRX") \
+                else f"{sym} on {net}"
+            same = old.get((net, coin or yahoo, name))
+            h = {"id": same["id"] if same else secrets.token_hex(6), "symbol": yahoo, "name": name, "kind": "crypto", "platform": w["name"],
+                 "amount": round(float(a["amount"]), 12), "cost": same["cost"] if same else "", "currency": "USD", "value": "",
+                 "note": same["note"] if same else "", "time": same["time"] if same else time.time(), "wallet": i, "network": net, "coin": coin}
+            if (net, coin or yahoo, name) not in {(x["network"], x["coin"] or x["symbol"], x["name"]) for x in new}:
+                new.append(h)
+            p = a.get("price")
+            if coin and isinstance(p, dict) and isinstance(p.get("price"), (int, float)):
+                d["prices"]["coin:" + coin] = {"price": p["price"], "currency": "USD", "change": p.get("change"), "at": time.time()}
+        others = [h for h in d["holdings"] if h.get("wallet") != i]
+        if len(others) + len(new) > MOST:
+            raise files.Bad(f"You can keep up to {MOST} holdings.")
+        d["holdings"] = others + new
+        w.update(checked=time.time(), error=("Did not answer: " + ", ".join(failed) + ". Their coins are as they were.") if failed else "")
+        _changed(d)
+    return {"found": len([h for h in new if h["network"] not in failed]), "failed": failed}
+
+
+def check_wallets(force=False):
+    """Every wallet that has not been read for a while (or all of them). Returns how many were read and what failed."""
+    done, errors = 0, []
+    for w in data()["wallets"]:
+        if force or time.time() - (w.get("checked") or 0) > WALLET_AGE:
+            try:
+                r = check_wallet(w["id"])
+                done += 1
+                if r["failed"]:
+                    errors.append(f"{w['name']}: {', '.join(r['failed'])} did not answer")
+            except files.Bad as e:
+                errors.append(f"{w['name']}: {e}")
+                if "helper" in str(e):
+                    break
+    return {"checked": done, "errors": errors}

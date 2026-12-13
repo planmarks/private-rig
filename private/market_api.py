@@ -117,3 +117,45 @@ def market_import(b: Mirror):
     r = mk.mirror(b.platform, [h.model_dump(exclude={"id"}) for h in b.holdings], b.replace)
     store.wake()
     return r
+
+
+# ---------- crypto wallets: only the address goes to the check helper
+
+class NewWallet(BaseModel):
+    name: str = Field("", max_length=60)
+    address: str = Field("", max_length=400)  # longer is refused with its own words (a recovery phrase)
+
+
+@api.post("/market/wallet")
+def wallet_add(b: NewWallet):
+    w = mk.add_wallet(b.name, b.address)
+    try:
+        r = mk.check_wallet(w["id"])
+    except files.Bad as e:
+        r = {"found": 0, "failed": [], "error": str(e)}
+    store.wake()
+    return {"wallet": w, **r}
+
+
+@api.post("/market/wallet/remove")
+def wallet_remove(b: Id):
+    mk.remove_wallet(b.id)
+    store.wake()
+    return {"ok": True}
+
+
+class CheckWallets(BaseModel):
+    id: str = Field("", max_length=40)
+    force: bool = False
+
+
+@api.post("/market/wallets/check")
+def wallets_check(b: CheckWallets):
+    if b.id:
+        r = mk.check_wallet(b.id)
+        out = {"checked": 1, "errors": [", ".join(r["failed"]) + " did not answer"] if r["failed"] else []}
+    else:
+        out = mk.check_wallets(b.force)
+    if out["checked"]:
+        store.wake()
+    return out
