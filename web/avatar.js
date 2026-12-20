@@ -107,7 +107,7 @@ function avBubble(who, text, cls = "") {
   const box = $("av-talk");
   box.append(b);
   while (box.children.length > 12) box.firstChild.remove();
-  b.scrollIntoView({ block: "nearest" });
+  box.scrollTop = box.scrollHeight;  // only the bubbles scroll, never the page
   return b;
 }
 document.addEventListener("chat-asked", (e) => {

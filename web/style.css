@@ -330,10 +330,13 @@ body.wide main { max-width:1500px; }
 #dash-switch[aria-checked=false] .sw-text:first-child, #dash-switch[aria-checked=true] .sw-text:last-child { color:var(--ink); font-weight:600; }
 #chat.av #home, #chat.av #messages { display:none; }
 #avatar { display:grid; grid-template-columns:minmax(260px, 1fr) minmax(0, 1.25fr); grid-template-areas:"stage talk" "tools tools" "note note"; gap:14px; flex:1; padding:10px 0 14px; min-height:0; }
-#av-stage { grid-area:stage; position:relative; min-height:340px; }
-#av-canvas { display:block; width:100%; height:100%; min-height:340px; touch-action:none; }
+/* the face's box has a fixed height and the canvas sits on top of it: visi sizes its drawing from the canvas's size,
+   so the canvas must never change the layout, or the two keep growing each other */
+#av-stage { grid-area:stage; position:relative; height:min(56vh, 520px); min-height:300px; align-self:start; }
+#av-canvas { position:absolute; inset:0 0 28px; width:100%; height:calc(100% - 28px); display:block; touch-action:none; }
 #av-state { position:absolute; left:0; right:0; bottom:4px; text-align:center; margin:0; color:var(--soft); }
-#av-talk { grid-area:talk; display:flex; flex-direction:column; gap:10px; max-height:58vh; overflow-y:auto; padding:6px 4px; align-self:end; }
+#av-talk { grid-area:talk; display:flex; flex-direction:column; gap:10px; height:min(56vh, 520px); min-height:300px; overflow-y:auto; overscroll-behavior:contain; padding:6px 4px; }
+#av-talk > :first-child { margin-top:auto; }  /* the bubbles sit at the bottom, newest last */
 #av-talk:empty::before { content:"Your words and the answers show here."; color:var(--soft); text-align:center; margin:auto; }
 .av-bubble { position:relative; padding:10px 16px; border-radius:22px; max-width:92%; overflow-wrap:anywhere; animation:av-pop .25s ease-out; }
 .av-bubble.me { background:var(--main); color:var(--on); margin-left:auto; border-bottom-right-radius:6px; white-space:pre-wrap; }
@@ -348,5 +351,5 @@ body.wide main { max-width:1500px; }
 #av-note { grid-area:note; text-align:center; margin:0; } #av-note:empty { display:none; }
 @media (max-width: 760px) {
   #avatar { grid-template-columns:1fr; grid-template-areas:"stage" "talk" "tools" "note"; }
-  #av-stage, #av-canvas { min-height:240px; } #av-talk { max-height:none; }
+  #av-stage { height:38vh; min-height:220px; } #av-talk { height:auto; min-height:0; max-height:none; overflow:visible; }
 }
