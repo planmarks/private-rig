@@ -741,6 +741,9 @@ The switch at the top of the home screen changes between the **Dashboard** (cloc
   - Behaviour: the mood when nothing happens, the feeling it shows when it hears you, when it answers and when something
     goes wrong; nodding at answers; gathering into a ball while it works; eyes following the mouse.
   - Listening: how long a pause ends what you say, how quiet speech it hears, and whether it starts listening by itself.
+  - A glow behind the face (can be turned off): soft teal while the microphone waits, green and moving with your voice
+    while it records you, an amber-violet swirl while it works on the answer, a blue-white flash when the answer comes,
+    and pink-violet moving with its voice while it speaks.
   - Voice: the Kokoro model, voice and speed (the same voice reads answers when the speaker button is on).
   - The settings are kept on the computer, so every device shows the same avatar.
 - While it thinks or speaks it does not listen, so it does not hear itself. Ask the next question after it has finished.

@@ -9,6 +9,7 @@ const AV = {
   listening: false, mic: null, utter: null, pre: [], floor: 0.02, writing: false, quietUntil: 0,
   ctx: null, analyser: null, wave: null,
   cfg: null,  // the settings from Options → Avatar, kept on the computer
+  phase: "idle", level: 0, micLevel: 0, answeredUntil: 0,  // the glow behind the face
 };
 const AVP = { visi: null, view: null, raf: 0, activity: "", timer: 0 };  // the preview in Options
 const AV_OK = !!window.VisiCore;
@@ -32,7 +33,8 @@ $("dash-switch").onclick = () => { avSound(); avSet(!AV.on); };
 
 // ---------- the settings, and a face made from them
 const AV_DEFAULTS = { figure: "visitor", head: "capsule", body: "slight", spikiness: 0.3, turn: 0, tint: "", framing: "bust", mood: "calm",
-  hearing: "curious", answering: "warm", failing: "deflated", gestures: true, ball: true, follow: true, pause: 1.5, sensitivity: 0.6, autolisten: false };
+  hearing: "curious", answering: "warm", failing: "deflated", gestures: true, ball: true, follow: true, pause: 1.5, sensitivity: 0.6, autolisten: false,
+  glow: true };
 const avCfg = () => AV.cfg || AV_DEFAULTS;
 async function avLoad() {
   try { AV.cfg = (await api("/api/avatar")).settings; } catch { /* the usual avatar */ }
@@ -92,6 +94,7 @@ function avTick() {
   const talking = avTalking();
   $("av-quiet").hidden = !talking;
   if (talking) AV.quietUntil = performance.now() + 700;  // a short pause after speaking, so it does not hear itself
+  avGlow(talking);
   if (!AV.visi) return;
   if (talking && !VO.audio.paused) {
     avDo("speak");
@@ -100,6 +103,22 @@ function avTick() {
     AV.visi.voice(null);
     avDo(AV.busy ? (avCfg().ball ? "work" : "think") : AV.writing || talking ? "think" : AV.utter || AV.listening ? "listen" : "idle");
   }
+}
+
+// the glow behind the face: one look for each thing it does (style.css, #av-glow)
+function avGlow(talking) {
+  const now = performance.now(), playing = !VO.audio.paused;
+  const phase = now < AV.answeredUntil ? "answered"  // the flash for the answer always shows in full
+    : playing || talking ? "speaking"  // between two spoken pieces it stays
+    : AV.busy || AV.writing ? "thinking"
+    : AV.utter ? "recording"
+    : AV.listening ? "waiting" : "idle";
+  const box = $("avatar");
+  if (phase !== AV.phase) { AV.phase = phase; box.dataset.phase = phase; }
+  const want = phase === "speaking" ? (playing ? avLoudness() : 0) : phase === "recording" ? Math.min(1, AV.micLevel * 2.5) : 0;
+  AV.level += (want - AV.level) * (want > AV.level ? 0.5 : 0.12);  // quick to rise, slow to fall
+  box.style.setProperty("--level", AV.level.toFixed(3));
+  box.classList.toggle("no-glow", !avCfg().glow);
 }
 
 // the voice's loudness moves the face; the sound goes through the browser's sound engine for that
@@ -147,6 +166,7 @@ document.addEventListener("chat-step", (e) => { if (AV.busy) avState(e.detail); 
 document.addEventListener("chat-answer", (e) => {
   AV.busy = false;
   avBubble("ai", e.detail || "(No answer.)");
+  AV.answeredUntil = performance.now() + 1200;  // the glow shows the answer has come, then the voice takes over
   avFeel("answering", 3);
   if (avCfg().gestures) AV.visi?.accent("soft-nod");
   avState(AV.listening ? "Listening" : "");
@@ -191,6 +211,7 @@ $("av-quiet").onclick = () => voStop();
 
 function avHeard(pcm, level) {
   $("av-level").value = level;
+  AV.micLevel = level;
   if (!pcm.byteLength) return;
   // while it thinks, writes or speaks, what the microphone hears is not a new question
   if (AV.busy || AV.writing || avTalking() || performance.now() < AV.quietUntil) { AV.utter = null; AV.pre = []; return; }
@@ -238,7 +259,7 @@ const avOpt = (v, t) => Object.assign(el("option", t), { value: v });
 const AVS_RANGES = { spikiness: (v) => Math.round(v * 100) + " %", turn: (v) => (v > 0 ? "+" : "") + v + "°",
   pause: (v) => Number(v).toFixed(1) + " s", sensitivity: (v) => Math.round(v * 100) + " %" };
 const AVS_FEELINGS = ["mood", "hearing", "answering", "failing"];
-const AVS_CHECKS = ["gestures", "ball", "follow", "autolisten"];
+const AVS_CHECKS = ["gestures", "ball", "follow", "autolisten", "glow"];
 
 function avFormFill(c) {
   if (!$("avs-figure").options.length) {  // the choices, once

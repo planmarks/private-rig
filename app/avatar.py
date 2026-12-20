@@ -23,6 +23,7 @@ DEFAULTS = {
     "gestures": True,  # nods and small moves
     "ball": True,  # gathers into a ball while it works
     "follow": True,  # its eyes follow the mouse
+    "glow": True,  # a glow behind it shows when it listens, thinks, answers and speaks
     "pause": 1.5,  # seconds of quiet that end what you say
     "sensitivity": 0.6,  # 0 hears only loud speech, 1 hears quiet speech
     "autolisten": False,  # starts listening when the avatar view opens

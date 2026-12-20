@@ -363,3 +363,38 @@ body.wide main { max-width:1500px; }
 .tool .pair select { min-width:0; max-width:none; width:auto; }
 .tool input[type=color] { width:52px; height:36px; padding:2px; min-height:0; }
 @media (max-width: 760px) { #avp { grid-template-columns:1fr; } }
+
+/* the glow behind the avatar: what it is doing, in colour and movement. The phase is set on #avatar by avatar.js:
+   waiting (microphone on), recording (it hears you), thinking, answered (the answer arrived), speaking.
+   --level (0 to 1) is the loudness of your voice or of its voice. The layer is absolute, so it never moves the layout. */
+@property --c1 { syntax:"<color>"; inherits:true; initial-value:rgba(0,0,0,0); }
+@property --c2 { syntax:"<color>"; inherits:true; initial-value:rgba(0,0,0,0); }
+#avatar { position:relative; isolation:isolate; --level:0; --gx:25%; --gy:42%; }
+#av-glow { position:absolute; inset:-40px; z-index:-1; pointer-events:none; overflow:hidden;
+  opacity:0; transition:opacity .7s ease, --c1 .7s ease, --c2 .7s ease;
+  /* fades out before it reaches the edge, so no box shows */
+  mask:radial-gradient(closest-side at var(--gx) var(--gy), #000 55%, transparent 100%);
+  -webkit-mask:radial-gradient(closest-side at var(--gx) var(--gy), #000 55%, transparent 100%); }
+#av-glow::before, #av-glow::after { content:""; position:absolute; left:var(--gx); top:var(--gy); aspect-ratio:1; border-radius:50%; translate:-50% -50%; }
+#av-glow::before { width:min(760px, 95%); background:radial-gradient(circle, var(--c1) 0%, color-mix(in srgb, var(--c1) 45%, transparent) 30%, transparent 68%);
+  scale:calc(.8 + var(--level) * .45); transition:scale .12s linear; }
+#av-glow::after { width:min(520px, 70%); opacity:0; transition:opacity .7s ease;
+  background:conic-gradient(from 0deg, transparent, var(--c2), transparent 35%, var(--c1), transparent 70%, var(--c2), transparent);
+  mask:radial-gradient(circle, transparent 38%, #000 40%, #000 62%, transparent 66%); -webkit-mask:radial-gradient(circle, transparent 38%, #000 40%, #000 62%, transparent 66%); }
+#avatar[data-phase=waiting] #av-glow { opacity:.45; --c1:rgba(64,196,180,.32); animation:av-breathe 4s ease-in-out infinite; }
+#avatar[data-phase=recording] #av-glow { opacity:1; --c1:rgba(52,211,153,.55); --c2:rgba(110,231,183,.6); }
+#avatar[data-phase=recording] #av-glow::after { opacity:.55; animation:av-spin 6s linear infinite; }
+#avatar[data-phase=thinking] #av-glow { opacity:1; --c1:rgba(245,158,11,.32); --c2:rgba(167,139,250,.75); }
+#avatar[data-phase=thinking] #av-glow::after { opacity:1; animation:av-spin 2.2s linear infinite; }
+#avatar[data-phase=thinking] #av-glow::before { animation:av-pulse 1.6s ease-in-out infinite; }
+#avatar[data-phase=answered] #av-glow { opacity:1; --c1:rgba(96,165,250,.7); --c2:rgba(255,255,255,.7); }
+#avatar[data-phase=answered] #av-glow::before { animation:av-burst 1.4s ease-out both; }
+#avatar[data-phase=speaking] #av-glow { opacity:1; --c1:rgba(217,70,239,.5); --c2:rgba(129,140,248,.7); }
+#avatar[data-phase=speaking] #av-glow::after { opacity:calc(.25 + var(--level) * .75); animation:av-spin 9s linear infinite reverse; }
+#avatar.no-glow #av-glow { display:none; }
+@keyframes av-spin { to { rotate:360deg; } }
+@keyframes av-breathe { 50% { opacity:.25; } }
+@keyframes av-pulse { 50% { scale:.95; } }
+@keyframes av-burst { 0% { scale:.5; filter:brightness(1.8); } 60% { scale:1.25; } 100% { scale:1.05; } }
+@media (prefers-reduced-motion: reduce) { #av-glow, #av-glow::before, #av-glow::after { animation:none !important; transition:opacity .7s ease; } }
+@media (max-width: 760px) { #avatar { --gx:50%; --gy:20%; } }

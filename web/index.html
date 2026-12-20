@@ -151,7 +151,8 @@
         <span class="sw-text">Dashboard</span><span class="sw-track" aria-hidden="true"><span class="sw-knob"></span></span><span class="sw-text">Avatar</span>
       </button>
     </div>
-    <div id="avatar" hidden>
+    <div id="avatar" hidden data-phase="idle">
+      <div id="av-glow" aria-hidden="true"></div>
       <div id="av-stage">
         <canvas id="av-canvas" role="img" aria-label="The AI's face"></canvas>
         <p id="av-state" class="st-head" role="status"></p>
@@ -293,6 +294,8 @@
     <label class="check"><input id="avs-gestures" type="checkbox"> Nods when an answer arrives</label>
     <label class="check"><input id="avs-ball" type="checkbox"> Gathers into a ball while it works on an answer</label>
     <label class="check"><input id="avs-follow" type="checkbox"> Its eyes follow the mouse</label>
+    <label class="check"><input id="avs-glow" type="checkbox"> A glow behind it shows what it is doing: green while it hears you,
+      a swirl while it works, a flash when the answer comes, pink while it speaks</label>
 
     <h3>Listening</h3>
     <div class="tool"><label for="avs-pause">Pause that ends what you say <b id="avs-pause-n"></b></label><input id="avs-pause" type="range" min="0.6" max="4" step="0.1"></div>
