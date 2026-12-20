@@ -937,6 +937,12 @@ def test_debug_pieces():
     assert "stack" in dbg.find_crash("***ERROR*** A stack overflow in task loopTask has been detected.\n")["explained"]
     assert dbg.find_crash("Brownout detector was triggered\n")["explained"].startswith("The supply voltage")
     assert dbg.find_crash("V=3.71\nV=3.70\n") is None
+    clone = ("Info : stlink: STLINK V2J29S7 (API v2) VID:PID 0483:3748\nWarn : UNEXPECTED idcode: 0x2ba01477\n"
+             "Error: expected 1 of 1: 0x1ba01477\n")
+    assert "copy (CKS32" in dbg.why_failed(clone)
+    assert "did not reach the chip" in dbg.why_failed("Error: init mode failed (unable to connect to the target)\n")
+    assert "too old" in dbg.why_failed("Error: stlink version too old, please upgrade\n")
+    assert dbg.why_failed("Error: open failed\nin procedure 'program'\n").startswith("The debug probe was not found")
 
 
 def test_debug_flow(e, monkeypatch):

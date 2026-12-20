@@ -608,6 +608,24 @@ def ports():
             for x in got if isinstance(x, dict) and PORT.match(str(x.get("port", "")))]
 
 
+def stlink_trouble(log):
+    """What an ST-Link problem in OpenOCD's output means, or ''."""
+    low = log.lower()
+    if "unexpected idcode" in low or ("expected" in low and "idcode" in low and "0x1ba01477" in low):
+        return ("The chip answered with another ID than a real STM32: it is most likely a copy (CKS32, CS32, GD32 or APM32), "
+                "common on cheap Blue Pills. Real STM32 boards work; this program does not yet set OpenOCD up for copies. "
+                "Copy the last lines of the output so the setting can be added.")
+    if "stlink version" in low and ("old" in low or "unsupported" in low) or "firmware version" in low and "update" in low:
+        return "The ST-Link's own firmware is too old. Update it with ST's ST-LinkUpgrade tool on a PC, then try again."
+    if "init mode failed" in low or "unable to connect to the target" in low or "target voltage may be too low" in low:
+        return ("The ST-Link did not reach the chip. Check SWDIO, SWCLK, GND and 3.3 V (and that the board has power). If "
+                "the code turned the SWD pins into other pins, hold the board's RESET button, start, and let go of it "
+                "when the output says it is connecting; or set BOOT0 to 1 for one upload.")
+    if "no stlink" in low or "open failed" in low and "stlink" in low or "unable to open hla" in low:
+        return "The ST-Link was not found. Plug it in again (another USB port, no hub), then try again."
+    return ""
+
+
 def upload(project, port, progress, stop=lambda: False):
     s = state(project)
     if not (s.get("build") or {}).get("ok"):
@@ -635,6 +653,8 @@ def upload(project, port, progress, stop=lambda: False):
         why = "The board's port was not found. Check the cable (some only charge), then pick the port again."
     elif "failed to connect" in low or "wrong boot mode" in low:
         why = "The board did not answer. Hold its BOOT button while the upload starts, then try again."
+    elif stlink_trouble(log):
+        why = stlink_trouble(log)
     elif "init mode: under reset" in low or "stlink" in low and "error" in low:
         why = "The ST-Link probe did not reach the chip. Check the SWDIO, SWCLK, GND and 3.3 V wires."
     elif OFFLINE.search(log):

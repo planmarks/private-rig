@@ -438,6 +438,8 @@ def _command(project):
 
 def why_failed(log):
     low = log.lower()
+    if fw.stlink_trouble(log):
+        return fw.stlink_trouble(log)
     if "libusb_error_access" in low or "permission denied" in low or "libusb_open() failed" in low:
         return "Engineering may not use the probe. Run the installer with --firmware, then unplug and plug in the probe."
     if any(k in low for k in ("unable to open ftdi", "no device found", "open failed", "error: no cmsis-dap device",
