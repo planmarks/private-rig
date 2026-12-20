@@ -1,4 +1,6 @@
+import json
 import re
+import shutil
 import time
 
 import pytest
@@ -168,7 +170,8 @@ RPROG (k) | IBAT (mA)
 | 1.2 | 1000 |
 | 2 | 580 |
 PROG (Pin 2): Charge current program. The TP4056 TP4056 TP4056.
-Pin Functions: TEMP (Pin 1), PROG (Pin 2), GND (Pin 3), VCC (Pin 4), BAT (Pin 5), STDBY (Pin 6), CHRG (Pin 7), CE (Pin 8)."""
+Pin Functions: TEMP (Pin 1), PROG (Pin 2), GND (Pin 3), VCC (Pin 4), BAT (Pin 5), STDBY (Pin 6), CHRG (Pin 7), CE (Pin 8).
+If the battery temperature is not monitored, connect TEMP to GND."""
 
 
 def test_datasheet_shelf(e, monkeypatch):
@@ -321,8 +324,11 @@ def test_kicad_schematic_board_and_checks(e):
     p = r["result"]
     assert "Made_Up:Part" in " ".join(p["problems"]) and "No_Such:Footprint" in " ".join(p["problems"])
     assert not any(s.get("lib_id") == "Made_Up:Part" for s in p["steps"]) and len([s for s in p["steps"] if s["do"] == "connect"]) == 4
-    assert e.get("/api/kicad", params={"project": name}).json()["proposal"]["notes"] == "Check the charge current."
-    r = wait(e, e.post("/api/kicad/apply", json={"project": name}).json()["job"])
+    got = e.get("/api/kicad", params={"project": name}).json()["proposal"]
+    assert got["notes"] == "Check the charge current."
+    assert [x["text"] for x in got["checks"] if x["level"] == "error"] == ["Net VBAT has only one pin (U1:3), so it connects nothing."]
+    assert wait(e, e.post("/api/kicad/apply", json={"project": name}).json()["job"])["state"] == "failed"
+    r = wait(e, e.post("/api/kicad/apply", json={"project": name, "anyway": True}).json()["job"])
     assert r["state"] == "done", r["error"]
     assert "added U1 (MCP73831)" in r["result"]["done"] and "U1 has no pin bad pin." not in r["result"]["problems"]
     assert r["result"]["erc"]["problems"]  # KiCad's own check ran (STAT is left open, for one)
@@ -527,3 +533,63 @@ def test_parts_from_a_zip_lcsc_and_a_datasheet(e, monkeypatch):
     shutil.rmtree(ds.folder())
     kc.index_libs(list(parts.SOURCES))
     parts._registry_file().unlink()
+
+
+@KICAD
+def test_circuit_checks_catch_shorts_and_open_pins(e, monkeypatch):
+    """The proposal a 9B model made for a TP4056 charger: an inductor and a diode across the battery, open inputs,
+    one-pin nets, values that list choices. A correct TP4056 circuit must pass clean."""
+    from engineering import circuit, design
+    from engineering import datasheets as ds
+    if not kc.library_ready():
+        kc.build_library()
+    real = docs.read_parts
+    monkeypatch.setattr(docs, "read_parts", lambda path, kind: real(path, kind) if kind != "pdf" else ([("page 1", TP)], "ready"))
+    ds.folder().mkdir(parents=True, exist_ok=True)
+    (ds.folder() / "TP4056.pdf").write_bytes(b"%PDF-1.4 tp, for the circuit checks")
+    ds.read_new()
+
+    def add(ref, lib, val, fp=""):
+        return {"do": "add", "ref": ref, "lib_id": lib, "value": val, "footprint": fp}
+
+    def net(name, *pins):
+        return {"do": "connect", "net": name, "pins": list(pins)}
+    bad = [add("U1", "Battery_Management:TP4056-42-ESOP8", "Standard package (SOT-23-5 or MSOP-8)"),
+           add("R1", "Device:R", "30.1kΩ ±1%", "Resistor_SMD:R_0805_2012Metric"), add("C1", "Device:C", "10µF"),
+           add("C2", "Device:C", "10µF"), add("L1", "Device:L", "4.7µH, Sat>1.5A"), add("D1", "Device:D_Schottky", "SS34 (or SS14)"),
+           add("R2", "Device:R", "150Ω"), add("R3", "Device:R", "0R"), add("C3", "Device:C", "100n", "Resistor_SMD:R_0805_2012Metric"),
+           net("VBUS", "U1:4", "C1:1"), net("GND", "U1:3", "C1:2", "R1:2", "L1:2", "D1:1", "R3:2"), net("BAT", "U1:5", "C2:1", "D1:2", "L1:1"),
+           net("PROG", "U1:2", "R1:1"), net("CHRG", "U1:7", "R2:1"), net("LED_ANODE", "R2:2"), net("LED_CATHODE", "C2:2"),
+           net("+5V", "R3:1", "C3:1"), net("GND", "C3:2")]
+    name = new(e, "Charger check", "device", "TP4056 charger.")
+    got = circuit.check_proposal(name, bad)
+    text = "\n".join(f"{x['level']} {x['text']}" for x in got)
+    for want in ("error L1 (4.7µH, Sat>1.5A) joins BAT straight to GND", "error D1 (SS34 (or SS14)) conducts from BAT to GND",
+                 "error R3 (0R) joins +5V straight to GND", "error U1's value", "error D1's value",
+                 "error U1 pin 8 (CE) is an input and is not connected", "error Net LED_ANODE has only one pin",
+                 "warning U1 pin 9 (EPAD), the exposed pad", "Datasheets/TP4056.pdf says: “If the battery temperature is not "
+                 "monitored, connect TEMP to GND.”"):
+        assert want in text, (want, text)
+    assert "C1" not in text and "C3" not in text  # a capacitor across a supply is fine
+    good = [add("U1", "Battery_Management:TP4056-42-ESOP8", "TP4056"), add("R1", "Device:R", "1.2k"), add("C1", "Device:C", "10uF"),
+            add("C2", "Device:C", "10uF"), add("R2", "Device:R", "1k"), add("D1", "Device:LED", "Red"), add("D3", "Device:D_Zener", "5V6"),
+            add("J2", "Connector_Generic:Conn_01x02", "BATTERY"), add("F1", "Device:Fuse", "1A"),
+            net("VBUS", "U1:4", "U1:8", "C1:1", "R2:1", "D3:K", "F1:2"), net("VUSB", "F1:1"),
+            net("GND", "U1:3", "U1:9", "U1:1", "C1:2", "C2:2", "R1:2", "J2:2", "D3:A"),
+            net("BAT", "U1:5", "C2:1", "J2:1"), net("PROG", "U1:2", "R1:1"), net("LED", "R2:2", "D1:A"), net("CHRG", "D1:K", "U1:7")]
+    got = circuit.check_proposal(name, good)
+    assert [x["text"] for x in got if x["level"] == "error"] == ["Net VUSB has only one pin (F1:1), so it connects nothing."]
+
+    # applying: refused while there are errors, unless the person chooses to
+    design.proposal_file(name).write_text(json.dumps({"request": "", "steps": bad, "readable": [], "notes": "", "problems": []}))
+    r = wait(e, e.post("/api/kicad/apply", json={"project": name}).json()["job"])
+    assert r["state"] == "failed" and r["error"].startswith("Not applied: the circuit checks found")
+    assert design.proposal(name)["checks"]
+    r = wait(e, e.post("/api/kicad/apply", json={"project": name, "anyway": True}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    erc = [x for x in r["result"]["erc"]["problems"]]
+    assert any(x["type"] == "circuit" and x["text"].startswith("L1 ") for x in erc)
+    assert any(x["type"] == "circuit" and x["text"].startswith("D1 (SS34") for x in erc)
+    assert not any("does not include" in x["text"] for x in erc)  # KiCad finds its own libraries
+    e.post("/api/projects/delete", json={"name": name})
+    shutil.rmtree(ds.folder())

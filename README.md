@@ -93,6 +93,12 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
     (the picture needs a screen, so it may be missing on a computer without one). They go to `kicad/out`.
   - Search KiCad's parts and footprints, add a part to the schematic, and get a part's datasheet onto the datasheet
     shelf, where the AI reads it. The first use indexes the libraries (a minute or two, once).
+  - Circuit checks, on every AI proposal before it is applied and on the schematic whenever KiCad's check runs: parts
+    that join a supply straight to ground (an inductor, fuse or 0 Ω resistor, or a diode pointing from the supply to
+    ground), nets with one pin, open inputs, an open exposed pad, values that list choices ("SS34 or SS14") instead of
+    one part, and footprints without a pad for every pin. For an open pin, the sentence about it from the part's
+    datasheet on the shelf is shown. A proposal with errors is applied only if you choose "Apply anyway". The checks
+    look at connections only: they do not check values such as a charge current, so compare those with the datasheet.
   - Parts that KiCad's library does not have go into the shared `Libraries` folder next to the projects, for every
     project, in three ways:
     - **Drawn by the AI from a datasheet** on your shelf: a box symbol from the datasheet's checked pins, with one of

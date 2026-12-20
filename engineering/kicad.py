@@ -157,11 +157,35 @@ def need():
         raise Trouble("KiCad is not installed on this computer. Run the installer with --kicad: sudo bash install.sh --kicad")
 
 
+def config_home():
+    """KiCad's settings folder for Engineering's own runs of KiCad, with the global library lists filled in: KiCad's
+    own libraries and the shared Libraries folder's. Without them KiCad's checks cannot find any library."""
+    home = config.STATE / "kicad-config"
+    tables = []
+    for table, libs, kind in (("sym-lib-table", sym_libs(), "sym_lib_table"), ("fp-lib-table", fp_libs(), "fp_lib_table")):
+        node = [kind, ["version", "7"]] + [["lib", ["name", Q(k)], ["type", Q("KiCad")], ["uri", Q(v.as_posix())],
+                                           ["options", Q("")], ["descr", Q("")]] for k, v in sorted(libs.items())]
+        tables.append((table, sx.dump(node) + "\n"))
+    m = re.search(r"(\d+)\.(\d+)", str(cli()))
+    d = home / (f"{m.group(1)}.0" if m else "10.0")  # KiCad reads <home>/<version>/
+    for table, text in tables:
+        f = d / table
+        try:
+            if f.read_text(encoding="utf-8") == text:
+                continue
+        except OSError:
+            pass
+        d.mkdir(parents=True, exist_ok=True)
+        config.atomic_write(f, text, 0o660)
+    return home
+
+
 def run(args, timeout=180):
     need()
     env = {**os.environ}
     if os.name != "nt":
         env.setdefault("HOME", str(config.STATE))
+    env["KICAD_CONFIG_HOME"] = str(config_home())
     try:
         r = subprocess.run([cli(), *args], capture_output=True, text=True, timeout=timeout, env=env,
                            encoding="utf-8", errors="replace")
@@ -687,7 +711,7 @@ def netlist(project):
     f = files(project)
     if not f or not f["sch"].exists():
         return {"parts": [], "nets": []}
-    key = pj.sha("\n".join(f"{p.name}:{p.stat().st_mtime_ns}" for p in sheets(project)).encode())
+    key = pj.sha(("2\n" + "\n".join(f"{p.name}:{p.stat().st_mtime_ns}" for p in sheets(project))).encode())
     cache = pj.project_dir(project) / pj.META / "kicad-netlist.json"
     try:
         d = json.loads(cache.read_text(encoding="utf-8"))
@@ -712,13 +736,15 @@ def netlist(project):
                       "lib_id": f"{sx.value(ls, 'lib', '')}:{sx.value(ls, 'part', '')}",
                       "uuid": str((sx.value(c, "tstamps") or "").split()[0]) if sx.value(c, "tstamps") else "",
                       "sheet": str(sx.value(sx.kid(c, "sheetpath") or [], "tstamps", "/"))})
-    nets = []
+    nets, types = [], {}
     for n in sx.kids(sx.kid(node, "nets") or [], "net"):
         nodes = [[str(sx.value(x, "ref", "")), str(sx.value(x, "pin", "")), str(sx.value(x, "pinfunction", ""))]
                  for x in sx.kids(n, "node")]
+        for x in sx.kids(n, "node"):
+            types[f"{sx.value(x, 'ref', '')}:{sx.value(x, 'pin', '')}"] = str(sx.value(x, "pintype", ""))
         raw = str(sx.value(n, "name", ""))
         nets.append({"name": raw.lstrip("/"), "raw": raw, "nodes": nodes})
-    d = {"key": key, "parts": comps, "nets": nets}
+    d = {"key": key, "parts": comps, "nets": nets, "types": types}
     config.atomic_write(cache, json.dumps(d), 0o660)
     return d
 
@@ -842,6 +868,9 @@ def erc(project):
     found = []
     for sh in d.get("sheets", []):
         found += _violations(sh.get("violations"))
+    from . import circuit  # it reads the netlist through this module
+    found = [{"severity": x["level"], "type": "circuit", "text": x["text"], "where": []}
+             for x in circuit.check_schematic(project)] + found
     res = {"time": time.time(), "problems": found, "errors": sum(1 for x in found if x["severity"] == "error")}
     _keep_check(project, "erc", res)
     return res

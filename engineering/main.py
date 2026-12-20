@@ -478,11 +478,16 @@ def kicad_draft(b: Draft):
     return {"job": jobs.start("kicad:draft", b.project, lambda progress, stop: design.draft(b.project, b.request, progress, stop))}
 
 
+class Apply(Project):
+    anyway: bool = False
+
+
 @app.post("/api/kicad/apply")
-def kicad_apply(b: Project):
+def kicad_apply(b: Apply):
     pj.project_dir(b.project)
     kc.need()
-    return {"job": jobs.start("kicad:apply", b.project, lambda progress, stop: design.apply_proposal(b.project, progress), gpu=False)}
+    return {"job": jobs.start("kicad:apply", b.project,
+                              lambda progress, stop: design.apply_proposal(b.project, progress, b.anyway), gpu=False)}
 
 
 @app.post("/api/kicad/discard")

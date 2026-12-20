@@ -912,10 +912,21 @@ function drawProposal(box) {
   d.append(el("h3", "The AI's proposal"), el("p", p.request ? `For: ${p.request}` : "From the documentation.", "hint"));
   const ol = el("ol"); for (const x of p.readable) ol.append(el("li", x)); d.append(ol);
   if (p.problems.length) { d.append(el("p", "Left out:", "hint")); const ul = el("ul"); for (const x of p.problems) ul.append(el("li", x)); d.append(ul); }
-  if (p.notes) { const n = el("div", undefined, "md"); markdown("**To check:** " + p.notes, n); d.append(n); }
+  const checks = p.checks || [], errors = checks.filter((x) => x.level === "error");
+  if (checks.length) {
+    d.append(el("h4", errors.length ? `Circuit checks: ${errors.length} error${errors.length > 1 ? "s" : ""}${checks.length > errors.length ? `, ${checks.length - errors.length} warning${checks.length - errors.length > 1 ? "s" : ""}` : ""}` : `Circuit checks: ${checks.length} warning${checks.length > 1 ? "s" : ""}`));
+    const ul = el("ul", undefined, "checks circuit");
+    for (const x of checks) ul.append(el("li", x.text, x.level === "error" ? "bad" : "warn"));
+    d.append(ul);
+  } else d.append(el("p", "Circuit checks: no shorts to ground, open inputs, one-pin nets or unclear values found. Still a draft: check it against the datasheets before building.", "hint"));
+  if (p.notes) { const n = el("div", undefined, "md"); markdown("**The AI's notes:** " + p.notes, n); d.append(n); }
+  const done = (x) => `Done: ${x.done.length} changes.` + (x.problems.length ? ` Not done: ${x.problems.join(" ")}` : "") + ` KiCad's check: ${x.erc.errors} errors, ${x.erc.problems.length - x.erc.errors} warnings.`;
   const t = el("div", undefined, "tools");
-  t.append(btn("Apply it to the schematic", act(() => kcJob("/api/kicad/apply", {}, (x) =>
-    `Done: ${x.done.length} changes.` + (x.problems.length ? ` Not done: ${x.problems.join(" ")}` : "") + ` KiCad's check: ${x.erc.errors} errors, ${x.erc.problems.length - x.erc.errors} warnings.`)), "main"),
-    btn("Discard it", act(async () => { await post("/api/kicad/discard", { project: cur.card.name }); drawKicad(); })));
+  if (!errors.length) t.append(btn("Apply it to the schematic", act(() => kcJob("/api/kicad/apply", {}, done)), "main"));
+  else t.append(btn("Apply anyway…", act(async () => {
+    if (!(await question({ title: "Apply a circuit with errors?", text: `The checks found ${errors.length} error${errors.length > 1 ? "s" : ""}, such as: ${errors[0].text} The schematic will have them until you fix them in KiCad (Undo takes the change back).`, ok: "Apply anyway", danger: true }))) return;
+    await kcJob("/api/kicad/apply", { anyway: true }, done);
+  })));
+  t.append(btn("Discard it", act(async () => { await post("/api/kicad/discard", { project: cur.card.name }); drawKicad(); })));
   d.append(t); box.append(d);
 }

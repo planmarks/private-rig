@@ -12,6 +12,7 @@ import httpx
 from app import config
 
 from . import brain
+from . import circuit
 from . import kicad as kc
 from . import projects as pj
 from .brain import ENGINEER, Trouble
@@ -142,16 +143,26 @@ def draft(project, request, progress, stop=lambda: False):
         steps.append({k: v for k, v in s.items() if k in STEP["properties"]})
     if not steps:
         raise Trouble("The model gave no usable steps. Try again, or pick a bigger model for code in Settings.")
+    progress("Checking the circuit")
     out = {"request": request.strip(), "steps": steps, "readable": readable(steps), "notes": str(d.get("notes", ""))[:2000],
-           "problems": problems, "time": time.time()}
+           "problems": problems, "checks": circuit.check_proposal(project, steps), "time": time.time()}
     config.atomic_write(proposal_file(project), json.dumps(out, ensure_ascii=False), 0o660)
     return out
 
 
-def apply_proposal(project, progress):
+def apply_proposal(project, progress, force=False):
+    """Applies the proposal. If the circuit checks find errors (checked again now: the schematic may have changed),
+    it is applied only when the person chose to anyway."""
     p = proposal(project)
     if not p:
         raise pj.Bad("There is no proposal to apply. Ask the AI first.")
+    progress("Checking the circuit")
+    p["checks"] = circuit.check_proposal(project, p["steps"])
+    errors = [x for x in p["checks"] if x["level"] == "error"]
+    if errors and not force:
+        config.atomic_write(proposal_file(project), json.dumps(p, ensure_ascii=False), 0o660)
+        raise pj.Bad(f"Not applied: the circuit checks found {len(errors)} error{'s' if len(errors) > 1 else ''}. "
+                     "Ask the AI to fix them, or apply anyway and fix them in KiCad.")
     with kc.busy(project):
         if not kc.files(project):
             progress("Starting the KiCad project")
