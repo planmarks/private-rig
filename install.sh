@@ -5,6 +5,9 @@
 #   sudo bash install.sh --lan   page also opens from other devices at home
 #   sudo bash install.sh --kicad also installs KiCad 10 for Engineering (about 1.5 GB)
 #   sudo bash install.sh --cad   also installs OpenSCAD, for Engineering's 3D models (about 30 MB)
+#   sudo bash install.sh --firmware[=esp32,stm32,pico,avr]
+#                                also installs PlatformIO and the tools of those chip families (all four: about 4 GB),
+#                                and lets Engineering use USB serial ports and debug probes
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -14,11 +17,15 @@ PERSON="${SUDO_USER:-}"
 HOST=127.0.0.1
 KICAD=
 CAD=
+FW=
 for a in "$@"; do
   case "$a" in
     --lan) HOST=0.0.0.0 ;;
     --kicad) KICAD=1 ;;
     --cad) CAD=1 ;;
+    --firmware) FW=esp32,stm32,pico,avr ;;
+    --firmware=*) FW="${a#--firmware=}"
+      echo "$FW" | grep -qE '^(esp32|stm32|pico|avr)(,(esp32|stm32|pico|avr))*$' || { echo "Chip families: esp32, stm32, pico, avr"; exit 1; } ;;
     *) echo "Unknown option: $a"; exit 1 ;;
   esac
 done
@@ -191,6 +198,60 @@ if [ "$FIRST" ]; then
 fi
 
 rm -f "$MARK"
+
+if [ "$FW" ]; then
+  echo "   Installing PlatformIO for firmware ($FW); the first time this downloads a lot"
+  [ -x "$D/pio/bin/pio" ] || python3 -m venv "$D/pio"
+  "$D/pio/bin/pip" install -q --disable-pip-version-check platformio==6.1.18
+  PIOCORE=/var/lib/local-engineering/platformio
+  install -d -o aieng -g aieng -m 0700 "$PIOCORE"
+  as_eng() { runuser -u aieng -- env HOME=/var/lib/local-engineering PLATFORMIO_CORE_DIR="$PIOCORE" \
+    PLATFORMIO_SETTING_ENABLE_TELEMETRY=no "$D/pio/bin/pio" "$@"; }
+  # one small build per board kind fetches its compiler, framework and upload tools (Engineering itself is offline)
+  for fam in ${FW//,/ }; do
+    case "$fam" in
+      esp32) SETS="espressif32:esp32dev:arduino espressif32:esp32-s3-devkitc-1:arduino espressif32:esp32-c3-devkitm-1:arduino espressif32:esp32dev:espidf"
+             TOOLS="platformio/tool-esptoolpy" ;;
+      stm32) SETS="ststm32:bluepill_f103c8:arduino ststm32:blackpill_f411ce:arduino"
+             TOOLS="platformio/tool-openocd platformio/tool-stm32duino platformio/tool-dfuutil" ;;
+      pico)  SETS="raspberrypi:pico:arduino"; TOOLS="platformio/tool-rp2040tools platformio/tool-openocd-rp2040" ;;
+      avr)   SETS="atmelavr:uno:arduino"; TOOLS="platformio/tool-avrdude" ;;
+    esac
+    for s in $SETS; do
+      IFS=: read -r P B F <<< "$s"
+      T="$(mktemp -d)"; mkdir -p "$T/src"
+      printf '[env:x]\nplatform = %s\nboard = %s\nframework = %s\n' "$P" "$B" "$F" > "$T/platformio.ini"
+      if [ "$F" = espidf ]; then
+        printf '#include <stdio.h>\nvoid app_main(void) { printf("ok\\n"); }\n' > "$T/src/main.c"
+      else
+        printf '#include <Arduino.h>\nvoid setup() {}\nvoid loop() {}\n' > "$T/src/main.cpp"
+      fi
+      chown -R aieng:aieng "$T"
+      echo "   $B ($F)"
+      as_eng run -d "$T" >/dev/null 2>&1 || echo "   The tools for $B did not install; try again later."
+      rm -rf "$T"
+    done
+    for t in $TOOLS; do as_eng pkg install -g -t "$t" >/dev/null 2>&1 || echo "   $t did not install."; done
+  done
+  # USB: the boards' and probes' device rules from PlatformIO, and a service setting that lets Engineering use only
+  # USB serial ports and USB devices (no other hardware)
+  RULES="$("$D/pio/bin/python" -c 'import os, platformio; print(os.path.join(os.path.dirname(platformio.__file__), "assets", "system", "99-platformio-udev.rules"))')"
+  if [ -f "$RULES" ]; then install -m 0644 "$RULES" /etc/udev/rules.d/99-platformio-udev.rules; udevadm control --reload-rules || true; udevadm trigger || true; fi
+  getent group plugdev >/dev/null || groupadd -r plugdev
+  install -d /etc/systemd/system/local-engineering.service.d
+  cat > /etc/systemd/system/local-engineering.service.d/firmware.conf <<'CONF'
+[Service]
+# Firmware: USB serial ports (boards) and USB devices (ST-Link and other probes) only
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=char-ttyUSB rw
+DeviceAllow=char-ttyACM rw
+DeviceAllow=char-usb_device rw
+SupplementaryGroups=dialout plugdev
+# compilers start many small programs
+TasksMax=256
+CONF
+fi
 
 echo "5. Starting the services"
 # a key so that only My Space can use the online check helper

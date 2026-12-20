@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import auth, config
 
-from . import brain, cad, design, jobs
+from . import brain, cad, design, firmware, jobs
 from . import datasheets as ds
 from . import parts
 from . import kicad as kc
@@ -611,6 +611,83 @@ class CadName(Project):
 def cad_remove(b: CadName):
     cad.remove(b.project, b.name)
     return {"ok": True}
+
+
+# ---------- firmware: PlatformIO builds, uploads and the serial port
+
+@app.get("/api/fw")
+def fw_view(project: str):
+    pj.project_dir(project)
+    return {**firmware.view(project), "jobs": [j for j in jobs.running(project) if j["what"].startswith("fw")]}
+
+
+@app.get("/api/fw/ports")
+def fw_ports():
+    return firmware.ports()
+
+
+class FwSetup(Project):
+    board: str = Field(max_length=40)
+    framework: str = Field("", max_length=20)
+    upload: str = Field("", max_length=20)
+
+
+@app.post("/api/fw/setup")
+def fw_setup(b: FwSetup):
+    pj.project_dir(b.project)
+    return firmware.setup(b.project, b.board, b.framework, b.upload)
+
+
+class FwWrite(Project):
+    request: str = Field(max_length=4000)
+
+
+@app.post("/api/fw/write")
+def fw_write(b: FwWrite):
+    pj.project_dir(b.project)
+    if not firmware.status()["installed"]:
+        raise pj.Bad("PlatformIO is not installed on this computer. Run the installer with --firmware: sudo bash install.sh --firmware")
+    return {"job": jobs.start("fw", b.project, lambda progress, stop: firmware.write(b.project, b.request, progress, stop))}
+
+
+@app.post("/api/fw/build")
+def fw_build(b: Project):
+    pj.project_dir(b.project)
+    return {"job": jobs.start("fw", b.project, lambda progress, stop: firmware.build(b.project, progress, stop), gpu=False)}
+
+
+class FwCode(Project):
+    code: str = Field(max_length=firmware.MAX_SOURCE)
+
+
+@app.post("/api/fw/code")
+def fw_code(b: FwCode):
+    """Saves the main file and builds it."""
+    pj.project_dir(b.project)
+    firmware.save_code(b.project, b.code)
+    return {"job": jobs.start("fw", b.project, lambda progress, stop: firmware.build(b.project, progress, stop), gpu=False)}
+
+
+class FwPort(Project):
+    port: str = Field("", max_length=240)
+
+
+@app.post("/api/fw/upload")
+def fw_upload(b: FwPort):
+    pj.project_dir(b.project)
+    return {"job": jobs.start("fw", b.project, lambda progress, stop: firmware.upload(b.project, b.port, progress, stop), gpu=False)}
+
+
+class FwMonitor(FwPort):
+    baud: int = 115200
+    seconds: int = Field(20, ge=3, le=300)
+
+
+@app.post("/api/fw/monitor")
+def fw_monitor(b: FwMonitor):
+    pj.project_dir(b.project)
+    return {"job": jobs.start("fw:monitor", b.project,
+                              lambda progress, stop: firmware.monitor(b.project, b.port, b.baud, b.seconds, progress, stop), gpu=False)}
 
 
 # ---------- parts that are not in KiCad's own library

@@ -669,3 +669,117 @@ def test_cad_models(e, monkeypatch):
     monkeypatch.setattr("shutil.which", lambda *a: None)
     monkeypatch.setattr("os.path.isfile", lambda *a: False)
     assert e.post("/api/cad/make", json={"project": name, "name": "x", "request": "a box"}).status_code == 400
+
+
+def test_firmware_pieces(e, monkeypatch):
+    from engineering import firmware as fw
+    code = """#include <Arduino.h>
+#define LED 25 // the LED
+const int BTN = GPIO_NUM_4;
+static const uint8_t SDA_PIN = 21;
+// digitalWrite(6, HIGH); is only a comment
+void setup() { pinMode(LED, OUTPUT); pinMode(BTN, INPUT_PULLUP); Wire.begin(SDA_PIN, 22); Serial2.begin(9600, SERIAL_8N1, 16, 17);
+  gpio_set_direction((gpio_num_t)13, GPIO_MODE_OUTPUT); }
+void loop() { digitalWrite(LED, digitalRead(BTN)); analogRead(36); }"""
+    got = fw.pins_used(code, "esp32")
+    assert sorted(got, key=lambda k: int(k[4:])) == ["GPIO4", "GPIO13", "GPIO16", "GPIO17", "GPIO21", "GPIO22", "GPIO25", "GPIO36"]
+    assert got["GPIO25"]["output"] and got["GPIO13"]["output"] and not got["GPIO4"]["output"] and not got["GPIO36"]["output"]
+    assert set(fw.pins_used("void setup(){ pinMode(PA5, OUTPUT); digitalWrite(PB_12, 1); }", "stm32")) == {"PA5", "PB12"}
+    assert set(fw.pins_used("const int L = 13; void setup(){ pinMode(L, OUTPUT); analogRead(A0); digitalRead(15); }", "avr")) == {"D13", "A0", "A1"}
+    for bad in ('#include "/etc/passwd"', "#include <../../secret.h>", '__asm__(".incbin \\"/etc/shadow\\"");', "# include <C:/x.h>"):
+        name = new(e, "Fw refuse " + str(abs(hash(bad)) % 1000), "device", "x")
+        fw.setup(name, "esp32dev")
+        (fw.folder(name) / "src" / "main.cpp").write_text(bad + "\nvoid setup(){}\n")
+        assert "reads a file outside" in fw.refused(name), bad
+    (fw.folder(name) / "src" / "main.cpp").write_text('#include <Arduino.h>\n#include "pins.h"\n// #include "/etc/passwd"\n')
+    assert fw.refused(name) == ""
+    (fw.folder(name) / "lib" / "evil").mkdir(parents=True)
+    (fw.folder(name) / "lib" / "evil" / "library.json").write_text('{"build": {"extraScript": "run.py"}}')
+    assert "runs a build script" in fw.refused(name)
+    r = fw.parse_build(1, "src/main.cpp:3:5: error: 'x' was not declared\n/x/.pio/libFrameworkArduino.a(main.o): undefined reference to `setup'\n")
+    assert [x["text"] for x in r["errors"]] == ["'x' was not declared", "/x/.pio/libFrameworkArduino.a(main.o): undefined reference to `setup'"]
+    assert fw.ini("bluepill_f103c8", "arduino", "stlink").endswith("upload_protocol = stlink\n")
+    assert "upload_protocol" not in fw.ini("esp32dev", "arduino", "serial")
+
+    # the schematic's microcontroller: the pins the code uses, and the wired pins it does not use
+    name = new(e, "Fw schematic", "device", "x")
+    fw.setup(name, "esp32dev")
+    parts = {"U1": {"lib_id": "RF_Module:ESP32-WROOM-32", "value": "", "footprint": "", "pins": {
+        "10": {"name": "IO25", "type": "bidirectional"}, "11": {"name": "IO26", "type": "bidirectional"},
+        "26": {"name": "IO4", "type": "bidirectional"}, "4": {"name": "SENSOR_VP", "type": "input"}, "1": {"name": "GND", "type": "power_in"}}},
+        "R1": {"lib_id": "Device:R", "value": "1k", "footprint": "", "pins": {"1": {"name": "", "type": "passive"}, "2": {"name": "", "type": "passive"}}}}
+    net = {("U1", "10"): "LED", ("U1", "11"): None, ("U1", "26"): "BUTTON", ("U1", "4"): "VBAT_SENSE", ("U1", "1"): "GND"}
+    monkeypatch.setattr(fw, "_schematic", lambda project: (parts, net))
+    got = [(x["level"], x["text"]) for x in fw.checks(name, code="void setup(){ pinMode(25, OUTPUT); pinMode(26, OUTPUT); analogRead(36); }")]
+    assert ("info", "GPIO25 is LED on the schematic (U1 pin 10).") in got and ("info", "GPIO36 is VBAT_SENSE on the schematic (U1 pin 4).") in got
+    assert ("warning", "The code uses GPIO26 (pinMode), but U1 pin 11 (GPIO26) is not connected on the schematic.") in got
+    assert ("info", "GPIO4 (BUTTON on the schematic) is not used in the code.") in got
+    assert "- GPIO25: LED" in fw._context(name, fw.state(name)) and "GND" not in fw._context(name, fw.state(name)).split("connections")[-1]
+
+
+def test_firmware_flow(e, monkeypatch):
+    from pathlib import Path
+
+    from engineering import firmware as fw
+    monkeypatch.setenv("LOCALAI_PIO", str(Path(__file__).parent / "fake_pio.py"))
+    name = new(e, "Blinker", "device", "An ESP32 that blinks an LED.")
+    v = e.get("/api/fw", params={"project": name}).json()
+    assert v["installed"] and v["board"] == "" and len(v["boards"]) == 9
+    assert e.post("/api/fw/write", json={"project": name, "request": "blink"}).status_code == 200  # the job fails: no board
+    assert e.post("/api/fw/setup", json={"project": name, "board": "esp8266"}).status_code == 400
+    assert e.post("/api/fw/setup", json={"project": name, "board": "pico", "framework": "espidf"}).status_code == 400
+    assert e.post("/api/fw/setup", json={"project": name, "board": "esp32dev"}).status_code == 200
+    d = pj.root() / name / "firmware"
+    assert "board = esp32dev" in (d / "platformio.ini").read_text() and "Serial.begin(115200)" in (d / "src" / "main.cpp").read_text()
+
+    r = wait(e, e.post("/api/fw/write", json={"project": name, "request": "Blink the LED and read the battery."}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    b = r["result"]["build"]
+    assert b["ok"] and r["result"]["tries"] == 1 and b["sizes"]["ram"]["percent"] == 6.5 and r["result"]["notes"] == "Check the LED blinks."
+    texts = [(c["level"], c["text"]) for c in b["checks"]]
+    assert ("error", "GPIO 7 is wired to the flash memory inside the module. Using it crashes the chip.") in texts
+    assert ("error", "GPIO 34 can only be an input, but the code drives it (digitalWrite, analogRead).") in texts
+    assert any(l == "warning" and t.startswith("GPIO 12 is read when the chip starts") for l, t in texts)
+    assert not any("GPIO 25" in t for _, t in texts)
+
+    # build errors go back to the model; the code that builds is kept
+    r = wait(e, e.post("/api/fw/write", json={"project": name, "request": "Something that fails first."}).json()["job"])
+    assert r["state"] == "done" and r["result"]["tries"] == 2 and r["result"]["build"]["ok"] and "const int LED = 25;" in r["result"]["code"]
+    r = wait(e, e.post("/api/fw/write", json={"project": name, "request": "One that reads a file."}).json()["job"])
+    assert r["state"] == "done" and r["result"]["tries"] == 2 and "/etc/passwd" not in r["result"]["code"]
+    # by hand
+    r = wait(e, e.post("/api/fw/code", json={"project": name, "code": "void setup() {\n  BROKEN;\n}\n"}).json()["job"])
+    assert r["state"] == "done" and not r["result"]["ok"] and r["result"]["errors"][0] == {
+        "file": "src/main.cpp", "line": 2, "text": "'BROKEN' was not declared in this scope"}
+    r = wait(e, e.post("/api/fw/code", json={"project": name, "code": "int UNUSED_VAR; // BIG_RAM\nvoid setup() {}\n"}).json()["job"])
+    assert r["result"]["ok"] and {c["text"] for c in r["result"]["checks"]} >= {
+        "RAM is 95.1% full.", "Compiler: src/main.cpp:1: unused variable 'x' [-Wunused-variable]"}
+    r = wait(e, e.post("/api/fw/code", json={"project": name, "code": "// NEEDS_NET\n"}).json()["job"])
+    assert r["state"] == "failed" and "sudo bash install.sh --firmware=esp32" in r["error"]
+    assert wait(e, e.post("/api/fw/code", json={"project": name, "code": "void setup() {}\nvoid loop() {}\n"}).json()["job"])["result"]["ok"]
+    (d / "platformio.ini").write_text("[env:x]\nextra_scripts = pre:evil.py\n")  # replaced before every build
+    assert wait(e, e.post("/api/fw/build", json={"project": name}).json()["job"])["result"]["ok"]
+
+    # the board on USB
+    assert e.get("/api/fw/ports").json() == [{"port": "COM7", "description": "CP2102 USB to UART"}]
+    r = wait(e, e.post("/api/fw/upload", json={"project": name, "port": "/etc/passwd"}).json()["job"])
+    assert r["state"] == "failed" and "port from the list" in r["error"]
+    r = wait(e, e.post("/api/fw/upload", json={"project": name, "port": "COM9"}).json()["job"])
+    assert r["state"] == "failed" and "Hold its BOOT button" in r["error"]
+    assert wait(e, e.post("/api/fw/upload", json={"project": name, "port": "COM7"}).json()["job"])["state"] == "done"
+
+    class Port:
+        sent = [b"Hello from ", b"Engineering\n", b"V=3.71\n"]
+
+        def read(self, n):
+            return self.sent.pop(0) if self.sent else b""
+
+        def close(self):
+            pass
+    opened = []
+    monkeypatch.setattr(fw, "open_serial", lambda port, baud: opened.append((port, baud)) or Port())
+    assert e.post("/api/fw/monitor", json={"project": name, "port": "COM7", "baud": 115200, "seconds": 1}).status_code == 422
+    assert wait(e, e.post("/api/fw/monitor", json={"project": name, "port": "COM7", "baud": 1234, "seconds": 3}).json()["job"])["state"] == "failed"
+    r = wait(e, e.post("/api/fw/monitor", json={"project": name, "port": "COM7", "baud": 115200, "seconds": 3}).json()["job"])
+    assert r["state"] == "done" and r["result"]["text"] == "Hello from Engineering\nV=3.71\n" and opened == [("COM7", 115200)]
+    assert e.get("/api/fw", params={"project": name}).json()["serial"]["text"].endswith("V=3.71\n")

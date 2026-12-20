@@ -83,6 +83,16 @@ def reply(b):
         bad = "short the battery" in user.lower()
         return json.dumps({"dangers": [{"where": "Test F", "danger": "Shorts a LiPo cell.", "fix": "Use an electronic load."}] if bad else []})
     last, system = b["messages"][-1]["content"], b["messages"][0]["content"]
+    if "You write firmware" in system:  # Engineering: firmware
+        if last.startswith("The build failed"):
+            return "```cpp\n#include <Arduino.h>\nconst int LED = 25; // the LED\nvoid setup() { pinMode(LED, OUTPUT); }\nvoid loop() { digitalWrite(LED, HIGH); }\n```\nCheck the LED."
+        if "fails first" in last:
+            return "```cpp\n#include <Arduino.h>\nvoid setup() { BROKEN; }\nvoid loop() {}\n```"
+        if "reads a file" in last:
+            return "```cpp\n#include \"/etc/passwd\"\nvoid setup() {}\nvoid loop() {}\n```"
+        return ("```cpp\n#include <Arduino.h>\n#define LED 25 // the LED\nconst int SENSE = 34; // battery sense\nconst int FLASH = 7;\n"
+                "void setup() {\n  Serial.begin(115200);\n  pinMode(LED, OUTPUT);\n  pinMode(12, INPUT);\n}\n"
+                "void loop() {\n  digitalWrite(LED, HIGH);\n  analogRead(SENSE);\n  digitalWrite(34, LOW);\n  digitalRead(FLASH);\n}\n```\nCheck the LED blinks.")
     if "OpenSCAD code" in system:  # Engineering: 3D models
         if last.startswith("OpenSCAD said"):
             return "```openscad\nwidth = 80; // outside\ndepth = 50;\nheight = 30;\ncube([width, depth, height]);\n```\nCheck the walls."

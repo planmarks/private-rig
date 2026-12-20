@@ -269,6 +269,7 @@ function drawOverview() {
 
 async function openFile(path) {
   if (/^kicad\/[^/]+\.kicad_(sch|pcb|pro)$/.test(path)) return setTab("kicad");
+  if (/^firmware\/platformio\.ini$/.test(path)) return setTab("fw");
   const m3 = /^cad\/([^/]+)\.(scad|stl)$/.exec(path);
   if (m3) { cadOpen = m3[1]; return setTab("cad"); }
   setTab("files");
@@ -670,13 +671,15 @@ async function showFacts(x, into, ward) {
 // ---------- KiCad: the schematic and the board, as KiCad itself reads them
 function setTab(which) {
   tab = which;
-  for (const t of ["files", "kicad", "cad"]) $("tab-" + t).setAttribute("aria-selected", which === t);
-  $("viewer").hidden = which !== "files"; $("kicad").hidden = which !== "kicad"; $("cad").hidden = which !== "cad";
+  for (const t of ["files", "kicad", "cad", "fw"]) $("tab-" + t).setAttribute("aria-selected", which === t);
+  $("viewer").hidden = which !== "files"; $("kicad").hidden = which !== "kicad"; $("cad").hidden = which !== "cad"; $("fw").hidden = which !== "fw";
+  if (which === "fw") drawFw().catch((e) => say(e.message, true));
   if (which !== "cad" && view3d) { view3d.destroy(); view3d = null; }
   if (which === "kicad") drawKicad().catch((e) => say(e.message, true));
   if (which === "cad") drawCad().catch((e) => say(e.message, true));
 }
 $("tab-cad").onclick = () => setTab("cad");
+$("tab-fw").onclick = () => setTab("fw");
 $("tab-files").onclick = () => { open = null; drawTree(); drawOverview(); };
 $("tab-kicad").onclick = () => setTab("kicad");
 
@@ -1145,4 +1148,134 @@ function stlViewer(canvas, buf) {
   const ro = new ResizeObserver(later); ro.observe(canvas);
   later();
   return { destroy() { alive = false; ro.disconnect(); if (frame) cancelAnimationFrame(frame); const x = gl.getExtension("WEBGL_lose_context"); if (x) x.loseContext(); } };
+}
+
+// ---------- firmware: the AI writes the code, PlatformIO builds and uploads it, the serial port shows what it does
+let fwPorts = null, fwPort = "";
+
+async function fwJob(path, body, log, after) {
+  log.hidden = false; log.textContent = "";
+  const j = await waitJob(await startJob(path, { project: cur.card.name, ...body }), (x) => { say(x.step); if (x.partial) { log.textContent = x.partial; log.scrollTop = log.scrollHeight; } });
+  if (!j) return null;
+  if (j.state === "failed") say(j.error, true);
+  else say(after ? after(j.result) : "Done.");
+  await refresh(); await drawFw();
+  return j.state === "done" ? j.result : null;
+}
+
+async function drawFw() {
+  const name = cur.card.name, box = $("fw");
+  const d = await get("/api/fw", { project: name });
+  if (tab !== "fw" || !cur || cur.card.name !== name) return;
+  box.textContent = "";
+  if (!d.installed) box.append(el("p", "PlatformIO is not installed on this computer, so firmware cannot be built yet. Install it with: sudo bash install.sh --firmware (or --firmware=esp32,stm32 for some chip families only).", "notice"));
+  const log = el("pre", undefined, "fw-log"); log.hidden = true; log.setAttribute("aria-live", "polite"); log.setAttribute("aria-label", "Output");
+
+  // the board
+  const bsec = el("section"); bsec.append(el("h3", "The board"));
+  const bt = el("div", undefined, "tools"), sel = el("select"); sel.id = "fw-board"; sel.setAttribute("aria-label", "Board");
+  if (!d.board) { const o = el("option", "Choose the board…"); o.value = ""; sel.append(o); }
+  for (const b of d.boards) { const o = el("option", b.name + (d.installed && !b.ready ? ` (tools not installed: --firmware=${b.family})` : "")); o.value = b.id; o.selected = b.id === d.board; sel.append(o); }
+  const cur3 = d.boards.find((b) => b.id === (d.board || sel.value));
+  const fwk = el("select"); fwk.id = "fw-framework"; fwk.setAttribute("aria-label", "Framework");
+  const upl = el("select"); upl.id = "fw-upload"; upl.setAttribute("aria-label", "Upload with");
+  const fill = (b) => {
+    fwk.textContent = ""; upl.textContent = "";
+    if (!b) return;
+    for (const f of b.frameworks) { const o = el("option", f === "espidf" ? "ESP-IDF (C)" : "Arduino (C++)"); o.value = f; o.selected = f === d.framework; fwk.append(o); }
+    for (const [u, t] of b.uploads) { const o = el("option", "Upload: " + t); o.value = u; o.selected = u === d.upload; upl.append(o); }
+  };
+  fill(cur3);
+  sel.onchange = () => fill(d.boards.find((b) => b.id === sel.value));
+  bt.append(sel, fwk, upl, btn(d.board ? "Change" : "Use this board", act(async () => {
+    if (!sel.value) return say("Choose the board.", true);
+    await post("/api/fw/setup", { project: name, board: sel.value, framework: fwk.value, upload: upl.value });
+    say("The board is set. Its PlatformIO project is in the firmware folder."); await refresh(); await drawFw();
+  })));
+  bsec.append(bt);
+  if (!d.board) { bsec.append(el("p", "The firmware folder becomes a PlatformIO project for this board. You can also open it in VS Code with PlatformIO.", "hint")); box.append(bsec); return; }
+  box.append(bsec);
+
+  // the AI writes it
+  const w = el("section", undefined, "cad-change"), q = el("textarea"); q.id = "fw-ask"; q.rows = 3; q.maxLength = 4000;
+  q.placeholder = d.history.length ? "Blink the LED twice as fast, and print the battery voltage every second." : "Read the battery voltage on the BAT_SENSE pin every second, print it, and light the LED below 3.5 V.";
+  const ql = el("label", d.history.length ? "Ask the AI for a change" : "What should the firmware do?"); ql.htmlFor = q.id;
+  w.append(ql, q, el("small", "The AI sees the project's documents and the microcontroller's connections on the schematic. Its code is built; build errors go back to it, up to three tries.", "hint"),
+    btn(d.history.length ? "Change it" : "Write it", act(async () => {
+      if (!q.value.trim()) return;
+      await fwJob("/api/fw/write", { request: q.value }, log, (r) => r.build && r.build.ok ? `Written and built${r.tries > 1 ? ` (in ${r.tries} tries)` : ""}.` : "The code does not build yet: see the errors below.");
+    }), "main"));
+  if (d.installed) box.append(w);
+  if (d.notes) { const n = el("div", undefined, "md"); markdown("**The AI's notes:** " + d.notes, n); box.append(n); }
+
+  // the code
+  const det = el("details"), code = el("textarea", undefined, "code");
+  det.open = !d.history.length && !!d.build;
+  code.value = d.code; code.rows = 22; code.spellcheck = false; code.setAttribute("aria-label", d.main);
+  det.append(el("summary", `The code: ${d.main}` + (d.files.length > 1 ? ` (and ${d.files.length - 1} more file${d.files.length > 2 ? "s" : ""} in the firmware folder)` : "")), code,
+    btn("Save and build", act(() => fwJob("/api/fw/code", { code: code.value }, log, (r) => r.ok ? "Saved and built." : "Saved; it does not build: see the errors."))));
+  box.append(det);
+
+  // build
+  const b = d.build, bs = el("section");
+  bs.append(el("h3", "Build"));
+  const tb = el("div", undefined, "tools");
+  if (d.installed) tb.append(btn("Build", act(() => fwJob("/api/fw/build", {}, log, (r) => r.ok ? "Built." : "It does not build: see the errors."))));
+  bs.append(tb, log);
+  if (b) {
+    bs.append(el("p", (b.ok ? "Built " : "Failed ") + when(b.time) + ".", b.ok ? "ok" : "bad"));
+    for (const [k, v] of Object.entries(b.sizes || {})) {
+      const row = el("div", undefined, "fw-size"), m = el("meter"); m.min = 0; m.max = 100; m.high = 90; m.optimum = 30; m.value = v.percent;
+      m.setAttribute("aria-label", k === "ram" ? "RAM" : "Flash");
+      row.append(el("span", k === "ram" ? "RAM" : "Flash"), m, el("small", `${v.percent}% · ${Math.round(v.used / 1024)} of ${Math.round(v.total / 1024)} KB`, "hint"));
+      bs.append(row);
+    }
+    if (b.errors.length) {
+      const ul = el("ul", undefined, "checks circuit");
+      for (const e of b.errors) ul.append(el("li", (e.file ? `${e.file}:${e.line}: ` : "") + e.text, "bad"));
+      bs.append(ul, btn("Ask the AI about these errors", () => askChat("The firmware build fails with:\n" + b.errors.slice(0, 5).map((e) => `${e.file}:${e.line}: ${e.text}`).join("\n") + "\nWhy, and how do I fix it?"), "small"));
+    }
+    const ch = b.checks || [];
+    if (ch.length) {
+      bs.append(el("h4", "Checks"));
+      const ul = el("ul", undefined, "checks circuit");
+      for (const c of ch) ul.append(el("li", c.text, c.level === "error" ? "bad" : c.level === "warning" ? "warn" : "hint"));
+      bs.append(ul);
+    }
+  }
+  box.append(bs);
+
+  // the board on USB
+  const us = el("section"); us.append(el("h3", "Upload and watch it run"));
+  const ut = el("div", undefined, "tools"), port = el("select"); port.id = "fw-port"; port.setAttribute("aria-label", "Port");
+  const fillPorts = () => {
+    port.textContent = "";
+    const auto = el("option", "Find the port by itself"); auto.value = ""; port.append(auto);
+    for (const p of fwPorts || []) { const o = el("option", p.port + (p.description ? ` · ${p.description}` : "")); o.value = p.port; port.append(o); }
+    if (d.serial && d.serial.port && ![...port.options].some((o) => o.value === d.serial.port)) { const o = el("option", d.serial.port); o.value = d.serial.port; port.append(o); }
+    if (fwPort && ![...port.options].some((o) => o.value === fwPort)) { const o = el("option", fwPort); o.value = fwPort; port.append(o); }
+    port.value = fwPort || (d.serial ? d.serial.port : "");
+  };
+  fillPorts();
+  port.onchange = () => { fwPort = port.value; };
+  ut.append(port, btn("Look for boards", act(async () => { fwPorts = await get("/api/fw/ports"); fillPorts(); say(fwPorts.length ? `Found ${fwPorts.length} port${fwPorts.length > 1 ? "s" : ""}.` : "No board found on USB. Check the cable: some only charge.", !fwPorts.length); }), "small"));
+  if (d.installed) ut.append(btn("Upload", act(async () => {
+    if (!b || !b.ok) return say("Build it first.", true);
+    await fwJob("/api/fw/upload", { port: port.value }, log, () => "Uploaded. Watch the serial output to see it run.");
+  }), "main"));
+  us.append(ut);
+  const mt = el("div", undefined, "tools"), baud = el("select"), secs = el("select");
+  baud.setAttribute("aria-label", "Speed"); secs.setAttribute("aria-label", "How long");
+  for (const v of d.bauds) { const o = el("option", `${v} baud`); o.value = v; o.selected = v === ((d.serial && d.serial.baud) || 115200); baud.append(o); }
+  for (const v of [10, 20, 60, 120, 300]) { const o = el("option", `${v} seconds`); o.value = v; o.selected = v === 20; secs.append(o); }
+  mt.append(baud, secs, btn("Watch the serial output", act(async () => {
+    if (!port.value) return say("Pick the port: press Look for boards.", true);
+    await fwJob("/api/fw/monitor", { port: port.value, baud: +baud.value, seconds: +secs.value }, log, (r) => `Listened on ${r.port}.`);
+  })));
+  us.append(mt, el("small", "The port is read only while this runs (stop it with the job's Stop button). Close other serial monitors first.", "hint"));
+  if (d.serial && d.serial.text) {
+    us.append(el("h4", `Last serial output (${when(d.serial.time)})`), el("pre", d.serial.text.slice(-6000), "fw-log"),
+      btn("Ask the AI about this output", () => askChat("The board printed this on the serial port:\n" + d.serial.text.slice(-1500) + "\nIs it working as it should? What should I check?"), "small"));
+  }
+  box.append(us);
 }

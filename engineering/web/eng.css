@@ -91,3 +91,6 @@ ul.facts li { padding:2px 0; overflow-wrap:anywhere; } ul.facts small { display:
 .cad-params label { display:block; font-size:.82rem; overflow-wrap:anywhere; } .cad-params input:not([type=checkbox]) { width:100%; }
 .cad-new, .cad-change, .cad-params { display:grid; gap:6px; margin-top:14px; } .cad-new > button, .cad-change > button, .cad-params > button, details > button { justify-self:start; } .cad-new textarea, .cad-change textarea { width:100%; }
 textarea.code { width:100%; font-family:ui-monospace, Consolas, monospace; font-size:.85rem; margin:6px 0; }
+pre.fw-log { max-height:320px; overflow:auto; background:var(--solid); border:1px solid var(--line); border-radius:10px; padding:8px 10px; font-size:.8rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+.fw-size { display:flex; align-items:center; gap:10px; margin:4px 0; } .fw-size span { width:44px; } .fw-size meter { flex:1; max-width:320px; height:14px; }
+#fw section { margin-bottom:16px; }

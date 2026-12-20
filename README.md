@@ -126,7 +126,25 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
   - For a device with a KiCad board, the AI is told the board's size and mounting holes.
   - Pick the model for 3D in Settings ("3D models: OpenSCAD code"). Ubuntu's OpenSCAD (2021) can take minutes for
     rounded shapes; newer OpenSCAD versions are used with their much faster engine automatically.
-- Later: firmware, scanning, PCB debugging, renders.
+- **Firmware** (install PlatformIO with `sudo bash install.sh --firmware`, or `--firmware=esp32,stm32` for some chip
+  families: esp32, stm32, pico, avr; all four take about 4 GB): in a project's Firmware tab, choose the board (ESP32,
+  ESP32-S3, ESP32-C3, STM32 Blue Pill, Black Pill, Nucleo-F401RE, Raspberry Pi Pico, Arduino Uno or Nano). The
+  `firmware/` folder becomes a PlatformIO project you can also open in VS Code.
+  - Describe what the firmware should do. The AI writes it from the project's documents and the microcontroller's
+    connections on the schematic. It is built; build errors go back to the AI, up to three tries. Or edit the code and
+    press Save and build.
+  - Every build is checked, whoever wrote the code: each pin the code uses against the schematic (and the wired pins
+    it does not use), the ESP32 family's flash, input-only and start-up pins, RAM and flash use, and the compiler's
+    warnings.
+  - Upload over USB (or an ST-Link for STM32), then watch what the board prints on the serial port, and ask the AI
+    about it.
+  - Engineering has no internet, so only the libraries that come with each framework (Arduino, ESP-IDF) can be used.
+    This program writes `platformio.ini` itself before every build (changes there are replaced), and code that
+    includes files from outside the firmware folder, or libraries that run build scripts, are not built.
+  - With `--firmware`, Engineering may use USB serial ports and USB devices (for probes), and nothing else of the
+    hardware.
+  - Not yet: step-by-step debugging with breakpoints, Raspberry Pi (Linux) programs.
+- Later: scanning, PCB debugging, renders.
 
 ## Obsidian (on Linux)
 
@@ -596,6 +614,8 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
   EasyEDA for the part. Claude Code, if you use it on a project, is online and sends what it reads to Anthropic.
 - KiCad (`--kicad`) is installed from the KiCad team's package source on Launchpad (ppa:kicad/kicad-10.0-releases).
 - OpenSCAD (`--cad`) is installed from Ubuntu's own packages. It runs offline.
+- PlatformIO (`--firmware`) is installed from PyPI, and the chip tools it needs from PlatformIO's registry, while the
+  installer runs. Building and uploading are offline after that.
 - Home: My Space talks only to the one Home Assistant address you allow with `local-ai-home`, on your home network.
 
 ## Add your own library files
