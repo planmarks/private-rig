@@ -9,6 +9,8 @@ from pathlib import Path
 
 import yaml
 
+from . import avatar
+
 WORKSPACE = Path(os.environ.get("LOCALAI_WORKSPACE", "/srv/ai-workspace"))
 LIBRARY = Path(os.environ.get("LOCALAI_LIBRARY", "/srv/ai-library"))
 STATE = Path(os.environ.get("LOCALAI_STATE", "/var/lib/local-ai"))
@@ -49,6 +51,7 @@ SERVICES = {
 DEFAULTS["tickers"] = []
 DEFAULTS["speech"] = {"model": "small", "language": "", "preview": "small"}  # speech to text: a Whisper model, and the language ("" = detect)
 DEFAULTS["voice"] = {"model": "int8", "voice": "af_heart", "speed": 1.0}  # reading answers aloud: a Kokoro model, voice and speed
+DEFAULTS["avatar"] = dict(avatar.DEFAULTS)  # the avatar's look and behaviour (app/avatar.py)
 DEFAULTS["search"] = {
     "mode": "switch",
     "order": list(SERVICES),
@@ -123,6 +126,7 @@ def load() -> dict:
     s["tickers"] = saved.get("tickers", [])
     s["speech"].update({k: v for k, v in (saved.get("speech") or {}).items() if k in s["speech"] and isinstance(v, str)})
     s["voice"].update({k: v for k, v in (saved.get("voice") or {}).items() if k in s["voice"] and isinstance(v, (str, int, float))})
+    s["avatar"] = avatar.clean(saved.get("avatar") if isinstance(saved.get("avatar"), dict) else {})
     new, old = s["search"], saved.get("search", {})
     if old:
         new["mode"] = "together" if old.get("mode") == "together" else "switch"

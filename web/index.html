@@ -161,8 +161,7 @@
         <button id="av-listen" type="button" class="main" aria-pressed="false">Start listening</button>
         <button id="av-quiet" type="button" hidden>Stop talking</button>
         <meter id="av-level" min="0" max="1" aria-label="Microphone level" hidden></meter>
-        <label class="av-field">Voice <select id="av-voice"></select></label>
-        <label class="av-field">Figure <select id="av-figure"></select></label>
+        <button id="av-settings" type="button">Avatar settings</button>
       </div>
       <p id="av-note" class="hint" role="status"></p>
     </div>
@@ -263,9 +262,47 @@
     <div id="space-models"></div>
     </div>
 
-    <div class="panel" id="voice-panel">
-    <h2>Reading answers aloud</h2>
-    <p class="hint">The speaker button next to Rec turns it on and off. Kokoro runs on this computer; the text is not sent anywhere.</p>
+    <div class="panel" id="avatar-panel">
+    <h2>Avatar</h2>
+    <p class="hint">The face on the home screen's Avatar view: how it looks, how it behaves, how it listens and how it speaks.
+      Changes save by themselves and apply on every device.</p>
+    <div id="avp">
+      <div id="avp-stage"><canvas id="avp-canvas" role="img" aria-label="A preview of the avatar"></canvas></div>
+      <div id="avp-try">
+        <label class="av-field">Show a feeling <select id="avp-feeling"></select></label>
+        <div class="pair"><button id="avp-feel" type="button">Show</button><button id="avp-gesture" type="button">Nod</button><button id="avp-say" type="button">Speak a sample</button></div>
+      </div>
+    </div>
+
+    <h3>Look</h3>
+    <div class="tool"><label for="avs-figure">Figure</label><select id="avs-figure"></select></div>
+    <div class="tool" id="avs-parts"><label for="avs-head">Head and body</label>
+      <span class="pair"><select id="avs-head" aria-label="Head"></select><select id="avs-body" aria-label="Body"></select></span></div>
+    <div class="tool"><label for="avs-spikiness">Spikes <b id="avs-spikiness-n"></b></label><input id="avs-spikiness" type="range" min="0" max="1" step="0.05"></div>
+    <div class="tool"><label for="avs-turn">Colours <b id="avs-turn-n"></b></label><input id="avs-turn" type="range" min="-180" max="180" step="5"></div>
+    <div class="tool"><label for="avs-tint-on">Lean towards one colour</label>
+      <span class="pair"><input id="avs-tint-on" type="checkbox"><input id="avs-tint" type="color" value="#3b6cff" aria-label="The colour"></span></div>
+    <div class="tool"><label for="avs-framing">Show</label><select id="avs-framing">
+      <option value="bust">Head and shoulders</option><option value="face">The face only</option></select></div>
+
+    <h3>Behaviour</h3>
+    <div class="tool"><label for="avs-mood">Mood when nothing happens</label><select id="avs-mood"></select></div>
+    <div class="tool"><label for="avs-hearing">When it hears your question</label><select id="avs-hearing"></select></div>
+    <div class="tool"><label for="avs-answering">When it answers</label><select id="avs-answering"></select></div>
+    <div class="tool"><label for="avs-failing">When something goes wrong</label><select id="avs-failing"></select></div>
+    <label class="check"><input id="avs-gestures" type="checkbox"> Nods when an answer arrives</label>
+    <label class="check"><input id="avs-ball" type="checkbox"> Gathers into a ball while it works on an answer</label>
+    <label class="check"><input id="avs-follow" type="checkbox"> Its eyes follow the mouse</label>
+
+    <h3>Listening</h3>
+    <div class="tool"><label for="avs-pause">Pause that ends what you say <b id="avs-pause-n"></b></label><input id="avs-pause" type="range" min="0.6" max="4" step="0.1"></div>
+    <div class="tool"><label for="avs-sensitivity">Sensitivity <b id="avs-sensitivity-n"></b></label><input id="avs-sensitivity" type="range" min="0" max="1" step="0.05"></div>
+    <label class="check"><input id="avs-autolisten" type="checkbox"> Start listening when the Avatar view opens (on this computer only)</label>
+    <p class="hint">A longer pause suits slow speech; higher sensitivity hears quiet speech but also more noise. Speech is
+      written down by Whisper: its model and language are chosen in Tools → Transcribe.</p>
+
+    <h3>Voice</h3>
+    <p class="hint">The answers the avatar speaks, and the speaker button next to Rec. Kokoro runs on this computer; the text is not sent anywhere.</p>
     <div class="tool"><label for="vo-model">Voice model</label><select id="vo-model"></select></div>
     <div class="tool"><label for="vo-voice">Voice</label><select id="vo-voice"></select></div>
     <div class="tool"><label for="vo-speed">Speed <b id="vo-speed-n"></b></label><input id="vo-speed" type="range" step="0.05"></div>
@@ -273,6 +310,9 @@
     <p id="vo-state" class="hint" role="status"></p>
     <p class="hint">Kokoro speaks English, Spanish, French, Hindi, Italian and Portuguese. It cannot speak Estonian: an answer in
       another language is read with the chosen voice's sounds, which is hard to follow.</p>
+
+    <div class="pair"><button id="avs-reset" type="button">Back to the usual avatar</button></div>
+    <p id="avs-state" class="hint" role="status"></p>
     </div>
 
     <div class="panel" id="alert-panel">

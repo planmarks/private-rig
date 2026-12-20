@@ -353,3 +353,13 @@ body.wide main { max-width:1500px; }
   #avatar { grid-template-columns:1fr; grid-template-areas:"stage" "talk" "tools" "note"; }
   #av-stage { height:38vh; min-height:220px; } #av-talk { height:auto; min-height:0; max-height:none; overflow:visible; }
 }
+/* Options → Avatar */
+#avatar-panel { scroll-margin-top:96px; } #avatar-panel h3 { margin:22px 0 4px; }
+#avp { display:grid; grid-template-columns:minmax(180px, 260px) 1fr; gap:16px; align-items:center; margin:8px 0 4px; }
+#avp-stage { position:relative; height:280px; border-radius:20px; background:color-mix(in srgb, var(--ink) 5%, transparent); }
+#avp-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+#avp-try { display:flex; flex-direction:column; gap:10px; align-items:flex-start; }
+#avp-try .pair { flex-wrap:wrap; }
+.tool .pair select { min-width:0; max-width:none; width:auto; }
+.tool input[type=color] { width:52px; height:36px; padding:2px; min-height:0; }
+@media (max-width: 760px) { #avp { grid-template-columns:1fr; } }

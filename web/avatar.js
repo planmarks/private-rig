@@ -8,7 +8,9 @@ const AV = {
   on: false, visi: null, view: null, raf: 0, activity: "", busy: false, // busy: from your words until the answer
   listening: false, mic: null, utter: null, pre: [], floor: 0.02, writing: false, quietUntil: 0,
   ctx: null, analyser: null, wave: null,
+  cfg: null,  // the settings from Options → Avatar, kept on the computer
 };
+const AVP = { visi: null, view: null, raf: 0, activity: "", timer: 0 };  // the preview in Options
 const AV_OK = !!window.VisiCore;
 const AV_SECOND = 4;  // the microphone hands over sound 4 times a second
 const AV_JUNK = /^(you|thank you\.?|thanks for watching[.!]?|\.+|\[.*\]|\(.*\))$/i;  // what Whisper hears in plain noise
@@ -28,29 +30,49 @@ function avSet(on, keep = true) {
 }
 $("dash-switch").onclick = () => { avSound(); avSet(!AV.on); };
 
-function avFigure() {
-  const all = AV_OK ? VisiCore.FIGURE_NAMES : [];
-  let f = "";
-  try { f = localStorage.getItem("av-figure") || ""; } catch { /* default */ }
-  return all.includes(f) ? f : all[0] === undefined ? "" : all.includes("visitor") ? "visitor" : all[0];
+// ---------- the settings, and a face made from them
+const AV_DEFAULTS = { figure: "visitor", head: "capsule", body: "slight", spikiness: 0.3, turn: 0, tint: "", framing: "bust", mood: "calm",
+  hearing: "curious", answering: "warm", failing: "deflated", gestures: true, ball: true, follow: true, pause: 1.5, sensitivity: 0.6, autolisten: false };
+const avCfg = () => AV.cfg || AV_DEFAULTS;
+async function avLoad() {
+  try { AV.cfg = (await api("/api/avatar")).settings; } catch { /* the usual avatar */ }
+  return avCfg();
+}
+function avMake(c) {
+  const colours = {};
+  if (c.turn) colours.turn = c.turn;
+  if (c.tint) colours.tint = c.tint;
+  return VisiCore.createVisi({
+    ...(c.figure === "custom" ? { head: c.head, body: c.body } : { figure: c.figure }),
+    restingMood: c.mood, spikiness: c.spikiness, ballWhileWorking: c.ball, followPointer: c.follow,
+    ...(Object.keys(colours).length ? { colours } : {}),
+  });
+}
+function avDraw(canvas, visi, c) {  // null when this browser cannot draw it
+  try { return VisiCore.mount(canvas, visi, { framing: c.framing }); } catch { return null; }
+}
+function avRebuild() {  // after a change of settings: a new face with them
+  if (!AV.visi) return;
+  AV.view?.destroy(); AV.view = null;
+  AV.visi = avMake(avCfg()); AV.activity = "";
+  if (AV.on) AV.view = avDraw($("av-canvas"), AV.visi, avCfg());
 }
 
-function avShow() {
+async function avShow() {
   if (!AV_OK) { avNote("The avatar could not load in this browser."); return; }
-  if (!AV.visi) {
-    AV.visi = VisiCore.createVisi({ figure: avFigure(), restingMood: "calm", followPointer: true });
-    $("av-figure").replaceChildren(...VisiCore.FIGURE_NAMES.map((n) => Object.assign(el("option", n[0].toUpperCase() + n.slice(1)), { value: n })));
-    $("av-figure").value = avFigure();
-  }
+  const c = await avLoad();
+  if (!AV.on) return;
+  if (!AV.visi) AV.visi = avMake(c);
   if (!AV.view) {
-    try { AV.view = VisiCore.mount($("av-canvas"), AV.visi, { framing: "bust" }); }
-    catch { avNote("This browser cannot draw the avatar (it needs WebGL). Listening and speaking still work."); }
+    AV.view = avDraw($("av-canvas"), AV.visi, c);
+    if (!AV.view) avNote("This browser cannot draw the avatar (it needs WebGL). Listening and speaking still work.");
   }
-  avVoices();
+  api("/api/voice/prepare", {}).catch(() => {});  // the voice loads now, so the first answer is spoken sooner
   if (!(SP_MIC_OK && LOCAL)) avNote(SP_NO_MIC + " Type below instead; the answers are still spoken.");
   cancelAnimationFrame(AV.raf);
   AV.raf = requestAnimationFrame(avTick);
   avState(AV.listening ? "Listening" : "Press Start listening, or type below.");
+  if (c.autolisten && SP_MIC_OK && LOCAL && !AV.listening && !$("chat").hidden) avListen(true);
 }
 function avHide() {
   cancelAnimationFrame(AV.raf);
@@ -76,7 +98,7 @@ function avTick() {
     AV.visi.voice(avLoudness());
   } else {
     AV.visi.voice(null);
-    avDo(AV.busy || AV.writing || talking ? "think" : AV.utter ? "listen" : AV.listening ? "listen" : "idle");
+    avDo(AV.busy ? (avCfg().ball ? "work" : "think") : AV.writing || talking ? "think" : AV.utter || AV.listening ? "listen" : "idle");
   }
 }
 
@@ -100,6 +122,11 @@ function avLoudness() {
   return Math.min(1, Math.sqrt(sum / AV.wave.length) * 5);
 }
 
+function avFeel(when, hold) {
+  const f = avCfg()[when];
+  if (f) AV.visi?.feel(f, { hold });
+}
+
 // ---------- speech bubbles
 function avBubble(who, text, cls = "") {
   const b = el("div", undefined, `av-bubble ${who} ${cls}`.trim());
@@ -113,21 +140,21 @@ function avBubble(who, text, cls = "") {
 document.addEventListener("chat-asked", (e) => {
   avBubble("me", e.detail);
   AV.busy = true;
-  AV.visi?.feel("curious", { hold: 2 });
+  avFeel("hearing", 2);
   avState("Thinking");
 });
 document.addEventListener("chat-step", (e) => { if (AV.busy) avState(e.detail); });
 document.addEventListener("chat-answer", (e) => {
   AV.busy = false;
   avBubble("ai", e.detail || "(No answer.)");
-  AV.visi?.feel("warm", { hold: 3 });
-  AV.visi?.accent("soft-nod");
+  avFeel("answering", 3);
+  if (avCfg().gestures) AV.visi?.accent("soft-nod");
   avState(AV.listening ? "Listening" : "");
 });
 document.addEventListener("chat-error", (e) => {
   AV.busy = false;
   avBubble("ai", e.detail, "error");
-  AV.visi?.feel("deflated", { hold: 2 });
+  avFeel("failing", 2);
   avState(AV.listening ? "Listening" : "");
 });
 document.addEventListener("chat-space", () => {
@@ -167,7 +194,7 @@ function avHeard(pcm, level) {
   if (!pcm.byteLength) return;
   // while it thinks, writes or speaks, what the microphone hears is not a new question
   if (AV.busy || AV.writing || avTalking() || performance.now() < AV.quietUntil) { AV.utter = null; AV.pre = []; return; }
-  const loud = level > Math.max(0.06, AV.floor * 3);
+  const loud = level > Math.max(0.12 - 0.1 * avCfg().sensitivity, AV.floor * 3);
   if (!AV.utter) {
     AV.floor = 0.9 * AV.floor + 0.1 * Math.min(level, 0.2);  // how loud the room is
     AV.pre.push(pcm);
@@ -178,7 +205,7 @@ function avHeard(pcm, level) {
   const u = AV.utter;
   u.chunks.push(pcm);
   if (loud) { u.loud++; u.quiet = 0; } else u.quiet++;
-  if (u.quiet >= 1.5 * AV_SECOND || u.chunks.length >= 30 * AV_SECOND) {  // a pause of 1.5 s ends it; 30 s at most
+  if (u.quiet >= avCfg().pause * AV_SECOND || u.chunks.length >= 30 * AV_SECOND) {  // a pause ends it; 30 s at most
     AV.utter = null;
     if (u.loud >= 2) avWrite(u.chunks); else avState("Listening");  // a click or a cough is not speech
   }
@@ -203,36 +230,111 @@ async function avWrite(chunks) {
   $("ask").requestSubmit();
 }
 
-// ---------- the voice and the figure
-async function avVoices() {
-  let s;
-  try { s = await api("/api/voice"); } catch { return; }
-  const pick = $("av-voice");
-  pick.replaceChildren(...Object.entries(s.voices).map(([lang, list]) => {
-    const g = el("optgroup");
-    g.label = lang;
-    g.append(...list.map((v) => Object.assign(el("option", v.label), { value: v.id })));
-    return g;
-  }));
-  pick.value = s.voice;
-  pick.onchange = async () => {
-    try {
-      await api("/api/voice/settings", { model: s.model, voice: pick.value, speed: s.speed });
-      if (typeof voOptions === "function" && !$("options").hidden) voOptions();
-      avSound();
-      voStop();
-      const my = VO.n;
-      voPlay(await voPiece("", pick.value), my);  // a short sample of the new voice
-    } catch (e) { avNote(e.message); }
-  };
-  if (!s.models.find((m) => m.id === s.model)?.ready) avNote("The voice downloads the first time it speaks, about 140 MB, once.");
-  api("/api/voice/prepare", {}).catch(() => {});  // the voice loads now, so the first answer is spoken sooner
+$("av-settings").onclick = () => { AV.goSettings = true; $("to-options").click(); };
+
+// ---------- Options → Avatar: the form and a live preview
+const AV_NAME = (n) => n[0].toUpperCase() + n.slice(1).replace(/-/g, " ");
+const avOpt = (v, t) => Object.assign(el("option", t), { value: v });
+const AVS_RANGES = { spikiness: (v) => Math.round(v * 100) + " %", turn: (v) => (v > 0 ? "+" : "") + v + "°",
+  pause: (v) => Number(v).toFixed(1) + " s", sensitivity: (v) => Math.round(v * 100) + " %" };
+const AVS_FEELINGS = ["mood", "hearing", "answering", "failing"];
+const AVS_CHECKS = ["gestures", "ball", "follow", "autolisten"];
+
+function avFormFill(c) {
+  if (!$("avs-figure").options.length) {  // the choices, once
+    $("avs-figure").append(...VisiCore.FIGURE_NAMES.map((n) => avOpt(n, AV_NAME(n))), avOpt("custom", "My own: choose the head and body"));
+    $("avs-head").append(...AV_HEADS.map((n) => avOpt(n, AV_NAME(n) + " head")));
+    $("avs-body").append(...AV_BODIES.map((n) => avOpt(n, AV_NAME(n) + " body")));
+    for (const k of AVS_FEELINGS) $("avs-" + k).append(...(k === "mood" ? [] : [avOpt("", "Nothing")]), ...VisiCore.FEELING_NAMES.map((n) => avOpt(n, AV_NAME(n))));
+    $("avp-feeling").append(...VisiCore.FEELING_NAMES.map((n) => avOpt(n, AV_NAME(n))));
+  }
+  for (const k of ["figure", "head", "body", "framing", ...AVS_FEELINGS]) $("avs-" + k).value = c[k];
+  for (const k of Object.keys(AVS_RANGES)) $("avs-" + k).value = c[k];
+  for (const k of AVS_CHECKS) $("avs-" + k).checked = c[k];
+  $("avs-tint-on").checked = !!c.tint;
+  if (c.tint) $("avs-tint").value = c.tint;
+  avFormShow();
 }
-$("av-figure").onchange = () => {
-  const f = $("av-figure").value;
-  try { localStorage.setItem("av-figure", f); } catch { /* not remembered */ }
-  AV.visi?.character({ figure: f });
+function avFormShow() {  // the numbers next to the sliders, and what can be chosen now
+  for (const [k, f] of Object.entries(AVS_RANGES)) $(`avs-${k}-n`).textContent = f(Number($("avs-" + k).value));
+  const own = $("avs-figure").value === "custom";
+  $("avs-head").disabled = $("avs-body").disabled = !own;
+  $("avs-tint").disabled = !$("avs-tint-on").checked;
+}
+function avFormRead() {
+  const c = { ...avCfg() };
+  for (const k of ["figure", "head", "body", "framing", ...AVS_FEELINGS]) c[k] = $("avs-" + k).value;
+  for (const k of Object.keys(AVS_RANGES)) c[k] = Number($("avs-" + k).value);
+  for (const k of AVS_CHECKS) c[k] = $("avs-" + k).checked;
+  c.tint = $("avs-tint-on").checked ? $("avs-tint").value : "";
+  if (c.figure !== "custom" && AV_FIGURE_PARTS[c.figure]) [c.head, c.body] = AV_FIGURE_PARTS[c.figure];
+  return c;
+}
+// a named figure is a head on a body: choosing "My own" starts from the figure shown
+const AV_FIGURE_PARTS = { keeper: ["small", "mountain"], visitor: ["capsule", "slight"], sprout: ["big", "slight"], sentinel: ["block", "square"],
+  lantern: ["pebble", "column"], flame: ["drop", "taper"], warden: ["dome", "square"] };
+const AV_HEADS = ["small", "capsule", "big", "block", "pebble", "drop", "dome", "loaf"];
+const AV_BODIES = ["mountain", "column", "square", "longneck", "slight", "shrug", "taper"];
+
+function avFormChanged() {
+  const c = avFormRead();
+  if (c.figure !== "custom") { $("avs-head").value = c.head; $("avs-body").value = c.body; }
+  avFormShow();
+  AV.cfg = c;
+  avPreview(c);
+  avRebuild();
+  clearTimeout(AVP.timer);
+  AVP.timer = setTimeout(async () => {  // saved a moment after the last change
+    try { AV.cfg = (await api("/api/avatar", c)).settings; $("avs-state").textContent = "Saved."; }
+    catch (e) { $("avs-state").textContent = e.message; }
+  }, 400);
+}
+for (const k of ["figure", "head", "body", "framing", "tint-on", "tint", ...AVS_FEELINGS, ...AVS_CHECKS, ...Object.keys(AVS_RANGES)]) {
+  $("avs-" + k).addEventListener(k in AVS_RANGES || k === "tint" ? "input" : "change", avFormChanged);
+}
+$("avs-reset").onclick = async () => {
+  try { AV.cfg = (await api("/api/avatar", { reset: true })).settings; } catch (e) { $("avs-state").textContent = e.message; return; }
+  avFormFill(AV.cfg); avPreview(AV.cfg); avRebuild();
+  $("avs-state").textContent = "Back to the usual avatar.";
 };
+
+function avPreview(c) {
+  AVP.view?.destroy();
+  AVP.visi = avMake(c); AVP.activity = "";
+  AVP.view = avDraw($("avp-canvas"), AVP.visi, c);
+  cancelAnimationFrame(AVP.raf);
+  AVP.raf = requestAnimationFrame(avPreviewTick);
+}
+function avPreviewTick() {
+  if ($("options").hidden) { AVP.view?.destroy(); AVP.view = null; AVP.visi = null; return; }  // Options closed: stop drawing
+  AVP.raf = requestAnimationFrame(avPreviewTick);
+  const talking = !VO.audio.paused, a = talking ? "speak" : "idle";
+  if (a !== AVP.activity) { AVP.activity = a; AVP.visi[a](); }
+  AVP.visi.voice(talking ? avLoudness() : null);
+}
+$("avp-feel").onclick = () => AVP.visi?.feel($("avp-feeling").value, { hold: 3 });
+$("avp-gesture").onclick = () => AVP.visi?.accent("soft-nod");
+$("avp-say").onclick = async () => {
+  avSound();
+  voStop();
+  const my = VO.n;
+  try { await voPlay(await voPiece("", $("vo-voice").value), my); } catch (e) { $("avs-state").textContent = e.message; }
+};
+$("vo-try").addEventListener("click", avSound);  // the preview moves with "Try this voice" too
+
+// called when Options opens
+async function avOptions() {
+  if (!AV_OK) { $("avs-state").textContent = "The avatar could not load in this browser."; return; }
+  const c = await avLoad();
+  avFormFill(c);
+  avPreview(c);
+  if (!AVP.view) $("avs-state").textContent = "This browser cannot draw the avatar (it needs WebGL).";
+  if (AV.goSettings) {  // from the Avatar settings button; the panels above fill in a moment later, so once more then
+    AV.goSettings = false;
+    const go = () => { if (!$("options").hidden) $("avatar-panel").scrollIntoView({ block: "start" }); };
+    go(); setTimeout(go, 700);
+  }
+}
 
 // the view chosen last time; the face itself is drawn only once the chat page shows
 try { if (localStorage.getItem("dash") === "avatar") avSet(true, false); } catch { /* the dashboard */ }

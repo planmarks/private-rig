@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import activity, auth, chats, config, docs, geonews, jobs, library, llm, places, router, search, speech, status, thumbs, tickers, voice, weather, wiki
+from . import activity, auth, avatar, chats, config, docs, geonews, jobs, library, llm, places, router, search, speech, status, thumbs, tickers, voice, weather, wiki
 from . import netguard
 from .netguard import FetchError
 
@@ -742,6 +742,28 @@ async def speech_live_audio(i: str, req: Request):
 @app.get("/api/speech/live/{i}")
 def speech_live_text(i: str):
     return _speech(speech.live_text, i)
+
+
+# ---------- the avatar's settings (Options → Avatar)
+
+@app.get("/api/avatar")
+def avatar_settings():
+    return {"settings": config.load()["avatar"], "defaults": avatar.DEFAULTS}
+
+
+@app.post("/api/avatar")
+async def avatar_save(req: Request):
+    try:
+        given = await req.json()
+    except ValueError:
+        raise HTTPException(400, "That input was not accepted.")
+    if not isinstance(given, dict) or len(given) > 40:
+        raise HTTPException(400, "That input was not accepted.")
+    if given.get("reset") is True:
+        s = config.update(lambda s: s.update(avatar=dict(avatar.DEFAULTS)))
+    else:
+        s = config.update(lambda s: s.update(avatar=avatar.clean(given, s["avatar"])))
+    return {"settings": s["avatar"], "defaults": avatar.DEFAULTS}
 
 
 # ---------- reading answers aloud (Kokoro)

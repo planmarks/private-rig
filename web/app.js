@@ -1066,6 +1066,7 @@ const loadOptions = act(async () => {
   spaceModels();
   optSpeech();
   if (typeof voOptions === "function") voOptions();
+  if (typeof avOptions === "function") avOptions();
   const hw = o.hardware;
   const vram = Math.max(0, ...(hw?.cards || []).map((c) => c.gb));
   optVram = vram;

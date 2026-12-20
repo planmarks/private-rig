@@ -719,7 +719,7 @@ on each device. Sending a new message, pressing Rec or starting a new chat stops
 
 - It uses **Kokoro**, which runs on the computer. The first time, it downloads the voice model and the voices once (about
   140 MB for the small model).
-- In **Options → Reading answers aloud** choose the model (small, medium or full), the voice and the speed. **Try this
+- In **Options → Avatar → Voice** choose the model (small, medium or full), the voice and the speed. **Try this
   voice** plays a short sample.
 - Voices: American and British English, Spanish, French, Hindi, Italian and Portuguese. Heart and Bella are the best.
   Kokoro cannot speak Estonian, so answers in Estonian are hard to follow when read aloud.
@@ -733,8 +733,16 @@ The switch at the top of the home screen changes between the **Dashboard** (cloc
 
 - Press **Start listening** and talk. When you pause for about 1.5 seconds, Whisper writes down what you said and it goes
   through the same chat as the message box, so tools, Auto and commands work the same. Typing below works too.
-- The answer is spoken with the Kokoro voice chosen next to the face (the same setting as in Options), and the face moves
-  with the voice. Your words and the answers show as speech bubbles. **Stop talking** cuts the voice short.
+- The answer is spoken with the chosen Kokoro voice, and the face moves with the voice. Your words and the answers show
+  as speech bubbles. **Stop talking** cuts the voice short.
+- **Avatar settings** (or Options → Avatar), with a live preview that can show each feeling and speak a sample:
+  - Look: one of 7 figures, or your own head (8 kinds) and body (7 kinds); spikes; colours turned round the colour wheel
+    and leaning towards one colour; head and shoulders or the face only.
+  - Behaviour: the mood when nothing happens, the feeling it shows when it hears you, when it answers and when something
+    goes wrong; nodding at answers; gathering into a ball while it works; eyes following the mouse.
+  - Listening: how long a pause ends what you say, how quiet speech it hears, and whether it starts listening by itself.
+  - Voice: the Kokoro model, voice and speed (the same voice reads answers when the speaker button is on).
+  - The settings are kept on the computer, so every device shows the same avatar.
 - While it thinks or speaks it does not listen, so it does not hear itself. Ask the next question after it has finished.
 - The microphone works only on the computer that runs Local AI (browsers allow it only on localhost). From other devices
   the avatar still answers typed questions aloud.

@@ -124,3 +124,26 @@ def test_page_has_the_avatar():
     a = out.get("/avatar.js")
     assert a.status_code == 200 and "avSpeaks" in a.text and "/api/speech/once" in a.text
     assert "avSpeaks" in out.get("/voice.js").text and 'tell("answer"' in out.get("/app.js").text
+
+
+def test_avatar_settings(client):
+    from app import avatar
+    d = client.get("/api/avatar").json()
+    assert d["settings"] == avatar.DEFAULTS == d["defaults"]
+    s = client.post("/api/avatar", json={"figure": "custom", "head": "loaf", "body": "shrug", "turn": 400, "tint": "#FFAA00",
+                                         "pause": 0.1, "gestures": "yes", "mood": "furious", "hearing": "", "evil": 1}).json()["settings"]
+    assert (s["figure"], s["head"], s["body"], s["turn"], s["tint"], s["pause"]) == ("custom", "loaf", "shrug", 180, "#ffaa00", 0.6)
+    assert s["gestures"] is True and s["mood"] == "calm" and s["hearing"] == "" and "evil" not in s
+    assert client.get("/api/avatar").json()["settings"] == s  # kept on the computer
+    s = client.post("/api/avatar", json={"figure": "warden", "head": "loaf", "tint": "red"}).json()["settings"]
+    assert (s["head"], s["body"], s["tint"]) == ("dome", "square", "#ffaa00")  # a named figure fixes its head and body
+    assert client.post("/api/avatar", json={"reset": True}).json()["settings"] == avatar.DEFAULTS
+    assert client.post("/api/avatar", json=[1]).status_code == 400
+    assert client.post("/api/avatar", content=b"x", headers={"content-type": "application/json"}).status_code == 400
+    page = client.get("/").text
+    assert 'id="avatar-panel"' in page and 'id="vo-voice"' in page and 'id="voice-panel"' not in page
+    assert page.index('id="avatar-panel"') < page.index('id="vo-voice"') < page.index('id="avs-reset"')  # the voice is part of it
+    # the names match the face's own
+    v = client.get("/visi.js").text
+    for n in [*avatar.FIGURES, *avatar.HEADS, *avatar.BODIES, *avatar.FEELINGS]:
+        assert f'"{n}"' in v or f"{n}:" in v, n
