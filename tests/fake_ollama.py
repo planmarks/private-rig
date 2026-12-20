@@ -5,6 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODELS = {"qwen3.5:4b": 3_300_000_000, "big:8b": 4_800_000_000}
+LAST_USER = []  # what the tests' programs last asked
 
 
 def reply(b):
@@ -83,6 +84,9 @@ def reply(b):
         bad = "short the battery" in user.lower()
         return json.dumps({"dangers": [{"where": "Test F", "danger": "Shorts a LiPo cell.", "fix": "Use an electronic load."}] if bad else []})
     last, system = b["messages"][-1]["content"], b["messages"][0]["content"]
+    LAST_USER[:] = LAST_USER[-9:] + [last]
+    if "You help debug microcontroller firmware" in system:  # Engineering: debugging
+        return "**Most likely:** `p` is a null pointer, so writing through it crashes. Point it at a real `int` first."
     if "You write firmware" in system:  # Engineering: firmware
         if last.startswith("The build failed"):
             return "```cpp\n#include <Arduino.h>\nconst int LED = 25; // the LED\nvoid setup() { pinMode(LED, OUTPUT); }\nvoid loop() { digitalWrite(LED, HIGH); }\n```\nCheck the LED."

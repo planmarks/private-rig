@@ -127,7 +127,7 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
   - Pick the model for 3D in Settings ("3D models: OpenSCAD code"). Ubuntu's OpenSCAD (2021) can take minutes for
     rounded shapes; newer OpenSCAD versions are used with their much faster engine automatically.
 - **Firmware** (install PlatformIO with `sudo bash install.sh --firmware`, or `--firmware=esp32,stm32` for some chip
-  families: esp32, stm32, pico, avr; all four take about 4 GB): in a project's Firmware tab, choose the board (ESP32,
+  families: esp32, stm32, pico, avr; all four, with their debuggers, take about 5 GB): in a project's Firmware tab, choose the board (ESP32,
   ESP32-S3, ESP32-C3, STM32 Blue Pill, Black Pill, Nucleo-F401RE, Raspberry Pi Pico, Arduino Uno or Nano). The
   `firmware/` folder becomes a PlatformIO project you can also open in VS Code.
   - Describe what the firmware should do. The AI writes it from the project's documents and the microcontroller's
@@ -143,7 +143,16 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
     includes files from outside the firmware folder, or libraries that run build scripts, are not built.
   - With `--firmware`, Engineering may use USB serial ports and USB devices (for probes), and nothing else of the
     hardware.
-  - Not yet: step-by-step debugging with breakpoints, Raspberry Pi (Linux) programs.
+  - **Debug** (in the Firmware tab): with a debug probe, step through the code on the chip. Press a line number for
+    a breakpoint, then Start debugging: a debug build is loaded and stops at the start of the program. Continue,
+    Pause, Step over, into and out; the call stack, the variables and the expressions you watch are shown, and the
+    AI can say why it stopped there. Probes: ESP-PROG for the ESP32 DevKit (it takes GPIO 12–15), the chip's own USB
+    for ESP32-S3 and C3 (or an ESP-PROG), an ST-Link for STM32, a Raspberry Pi Debug Probe for the Pico. Chips have
+    few breakpoints (ESP32: 2). Upload again afterwards: the debug build is slower. Not for the Arduino Uno and Nano.
+  - **Crashes, without a probe**: when an ESP32 crashes ("Guru Meditation Error", a stack overflow, the watchdog, a
+    brownout), the serial output shows it. The Debug section says what kind of crash it is, turns the backtrace into
+    functions and lines of your code (from the last build), and the AI explains it.
+  - Not yet: Raspberry Pi (Linux) programs.
 - **Scan** (the Scan page at the top): measure a real part from photos.
   - Print the scan sheet (Get the scan sheet) at 100%, actual size: its check line must measure 100 mm. Lay the part
     between the four black squares and photograph it from straight above, the whole sheet in the picture. Put the

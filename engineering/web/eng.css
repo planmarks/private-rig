@@ -99,3 +99,20 @@ figure.scan-photo ul { margin:4px 0; padding-left:1.2em; } figure.scan-photo .wa
 .scan-size { font-size:1.1rem; font-weight:600; } #scan-h { width:110px; flex:none; }
 .scan-use { display:grid; gap:6px; max-width:520px; } .scan-use > button { justify-self:start; } .scan-use textarea { width:100%; }
 ul.scan-list li { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:3px 0; }
+ol.dbg-code { list-style:none; margin:6px 0; padding:0; max-height:420px; overflow:auto; background:var(--solid); border:1px solid var(--line); border-radius:10px; font-family:ui-monospace, Consolas, monospace; font-size:.82rem; }
+ol.dbg-code li { display:flex; align-items:flex-start; white-space:pre; } ol.dbg-code code { background:none; padding:1px 8px; }
+ol.dbg-code button.gutter { flex:none; width:52px; text-align:right; padding:1px 8px 1px 18px; border:0; border-radius:0; background:transparent; color:var(--muted, #999); font:inherit; cursor:pointer; position:relative; }
+ol.dbg-code button.gutter:hover { background:var(--field); }
+ol.dbg-code li.bp button.gutter::before { content:""; position:absolute; left:5px; top:50%; width:9px; height:9px; margin-top:-4.5px; border-radius:50%; background:var(--bad); }
+ol.dbg-code li.here { background:rgba(217,164,65,.22); } ol.dbg-code li.here code::before { content:"▶ "; color:#d9a441; }
+.dbg-state { margin:8px 0 4px; } .dbg-controls { margin-bottom:8px; }
+.dbg-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; }
+ol.dbg-frames { padding-left:1.4em; margin:4px 0; } ol.dbg-frames li { padding:2px 0; overflow-wrap:anywhere; } ol.dbg-frames code { display:block; font-size:.8rem; }
+ol.dbg-frames button.link { background:none; border:0; padding:0; color:inherit; text-align:left; cursor:pointer; text-decoration:underline dotted; font:inherit; }
+ol.dbg-frames button[aria-current] { font-weight:700; text-decoration:none; }
+table.dbg-vars { width:100%; font-family:ui-monospace, Consolas, monospace; font-size:.82rem; } table.dbg-vars td { padding:2px 6px; overflow-wrap:anywhere; vertical-align:top; }
+.dbg-watch { margin-top:10px; } .dbg-watch label { display:block; font-size:.85rem; margin-bottom:3px; } #dbg-w { flex:1; min-width:220px; }
+ul.dbg-watches { font-family:ui-monospace, Consolas, monospace; font-size:.82rem; padding-left:1.2em; }
+.warn { color:#d9a441; }
+ol.dbg-code button.gutter, ol.dbg-code code { min-height:0; height:auto; line-height:1.55; margin:0; box-shadow:none; }
+ol.dbg-code button.gutter:focus-visible { outline:2px solid var(--main); outline-offset:-2px; }

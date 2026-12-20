@@ -910,3 +910,129 @@ def test_scan_real_photo():
     assert abs(r["size"][0] - 60) < 0.8 and abs(r["size"][1] - 40) < 0.8 and abs(abs(r["angle"]) - 20) < 2
     assert len(r["holes"]) == 1 and abs(r["holes"][0]["d"] - 10) < 0.8 and r["holes"][0]["round"]
     assert r["error_mm"] < 0.5 and r["overlay"].startswith(b"\x89PNG")
+
+
+def test_debug_pieces():
+    from engineering import debug as dbg
+    r = dbg.parse_mi('12^done,stack=[frame={level="0",func="loop",file="src/main.cpp",line="9"},frame={level="1",func="loopTask"}]')
+    assert r[0] == 12 and r[1] == "^" and r[2] == "done" and [f["func"] for f in r[3]["stack"]] == ["loop", "loopTask"]
+    r = dbg.parse_mi('*stopped,reason="breakpoint-hit",frame={func="setup",args=[{name="x",value="1"}],line="3"},thread-id="1"')
+    assert r[2] == "stopped" and r[3]["frame"]["args"][0]["value"] == "1" and r[3]["thread-id"] == "1"
+    assert dbg.parse_mi('~"Reading \\"x\\"\\n"') == (None, "~", 'Reading "x"\n', {})
+    assert dbg.parse_mi('3^done,variables=[{name="m",value="0x3f \\"hi\\""}]')[3]["variables"][0]["value"] == '0x3f "hi"'
+    assert dbg.parse_mi("(gdb)") is None and dbg.parse_mi("Processing esp32dev (platform: espressif32)") is None
+    assert dbg.parse_mi('^done,bkpt={number="1"},bkpt={number="2"}')[3]["bkpt"] == [{"number": "1"}, {"number": "2"}]
+    for ok in ("count", "sensor.value", "p->next->v", "buf[3]", "a + b * 2", "x == 0x10", "arr[i]"):
+        assert dbg.EXPR.match(ok), ok
+    for bad in ('$_shell("id")', "foo()", '"x"', "a; b", "system(1)", "x = 5;", "`id`"):
+        assert not dbg.EXPR.match(bad) or "$" in bad, bad
+    text = ("boot\nGuru Meditation Error: Core  1 panic'ed (LoadProhibited). Exception was unhandled.\n"
+            "EXCVADDR: 0x00000000\nBacktrace: 0x400d1f2a:0x3ffb1f60 0x400d2a1b:0x3ffb1f80 0x400e0000:0x3ffb1fa0\n\nELF file SHA256: 0\n")
+    c = dbg.find_crash(text)
+    assert c["reason"].startswith("Core  1 panic'ed (LoadProhibited)") and "NULL" in c["explained"]
+    assert c["addresses"] == ["0x400d1f2a", "0x400d2a1b", "0x400e0000"]
+    c = dbg.find_crash("Guru Meditation Error: Core  0 panic'ed (Load access fault). Exception was unhandled.\n"
+                       "MEPC    : 0x42000abc  RA      : 0x42000def  SP      : 0x3fc8f000\n")
+    assert c["addresses"] == ["0x42000abc", "0x42000def"] and "pointer" in c["explained"]
+    assert "stack" in dbg.find_crash("***ERROR*** A stack overflow in task loopTask has been detected.\n")["explained"]
+    assert dbg.find_crash("Brownout detector was triggered\n")["explained"].startswith("The supply voltage")
+    assert dbg.find_crash("V=3.71\nV=3.70\n") is None
+
+
+def test_debug_flow(e, monkeypatch):
+    from pathlib import Path
+
+    from engineering import debug as dbg
+    from engineering import firmware as fw
+    monkeypatch.setenv("LOCALAI_PIO", str(Path(__file__).parent / "fake_pio.py"))
+    monkeypatch.setenv("LOCALAI_ADDR2LINE", str(Path(__file__).parent / "fake_addr2line.py"))
+    name = new(e, "Debugged", "device", "An ESP32 that counts.")
+    other = new(e, "Debugged too", "device", "x")
+    assert e.post("/api/fw/setup", json={"project": name, "board": "esp32dev"}).status_code == 200
+    code = "#include <Arduino.h>\nint count = 0;\nvoid setup() {\n  Serial.begin(115200);\n}\nvoid loop() {\n  count++;\n  delay(10);\n  Serial.println(count);\n}\n"
+    assert wait(e, e.post("/api/fw/code", json={"project": name, "code": code}).json()["job"])["result"]["ok"]
+    v = e.get("/api/fw/debug", params={"project": name}).json()
+    assert v["probes"] == [["esp-prog", "ESP-PROG (JTAG)"]] and v["limit"] == 2 and v["session"] is None and "GPIO 12" in v["wiring"]["esp-prog"]
+    assert e.post("/api/fw/debug/probe", json={"project": name, "probe": "stlink"}).status_code == 400
+    # breakpoints before the session: kept, checked
+    assert e.post("/api/fw/debug/break", json={"project": name, "file": "src/main.cpp", "line": 7}).json()["breakpoints"] == [{"file": "src/main.cpp", "line": 7}]
+    for bad in ({"file": "../platformio.ini", "line": 1}, {"file": "src/main.cpp", "line": 99}, {"file": "/etc/passwd", "line": 1}):
+        assert e.post("/api/fw/debug/break", json={"project": name, **bad}).status_code == 400
+    assert e.post("/api/fw/debug/break", json={"project": name, "file": "src/main.cpp", "line": 9}).status_code == 200
+    r = e.post("/api/fw/debug/break", json={"project": name, "file": "src/main.cpp", "line": 10})
+    assert r.status_code == 400 and "only 2 breakpoints" in r.json()["detail"]
+    assert e.post("/api/fw/debug/watch", json={"project": name, "watches": ['$_shell("id")']}).status_code == 400
+    assert e.post("/api/fw/debug/watch", json={"project": name, "watches": ["count", "nope"]}).json()["watches"] == ["count", "nope"]
+    assert e.post("/api/fw/debug/act", json={"project": name, "what": "next"}).status_code == 400  # not running
+
+    try:
+        r = wait(e, e.post("/api/fw/debug/start", json={"project": name}).json()["job"])
+        assert r["state"] == "done", r["error"]
+        assert "debug_tool = esp-prog" in (fw.folder(name) / "platformio.ini").read_text()
+        s = r["result"]["session"]
+        assert s["state"] == "stopped" and s["frame"]["line"] == 3 and s["reason"] == "breakpoint-hit"
+        assert [f["file"] for f in s["at"]["frames"]] == ["src/main.cpp", ""] and s["at"]["frames"][1]["name"] == "main.cpp"
+        assert s["at"]["variables"][1] == {"name": "msg", "type": "const char *", "value": '0x3f400120 "hi"', "arg": False}
+        assert s["at"]["variables"][2]["value"] == "{…}"
+        assert s["at"]["watches"] == [{"expr": "count", "value": "42"}, {"expr": "nope", "value": 'No symbol "nope" in current context.', "bad": True}]
+        assert "Reading symbols" in s["console"]
+        # another project cannot start while this one runs
+        assert e.post("/api/fw/setup", json={"project": other, "board": "esp32dev"}).status_code == 200
+        assert e.get("/api/fw/debug", params={"project": other}).json()["elsewhere"] == name
+        assert wait(e, e.post("/api/fw/debug/start", json={"project": other}).json()["job"])["state"] == "failed"
+
+        s = e.post("/api/fw/debug/act", json={"project": name, "what": "next"}).json()["session"]
+        assert s["state"] == "stopped" and s["frame"]["line"] == 4 and s["reason"] == "end-stepping-range"
+        s = e.post("/api/fw/debug/act", json={"project": name, "what": "continue"}).json()["session"]
+        assert s["frame"]["line"] == 7 and s["reason"] == "breakpoint-hit" and s["at"]["variables"][0]["value"] == "70"
+        # a breakpoint changed while stopped; continue with none left runs until paused
+        for ln in (7, 9):
+            e.post("/api/fw/debug/break", json={"project": name, "file": "src/main.cpp", "line": ln})
+        s = e.post("/api/fw/debug/act", json={"project": name, "what": "continue"}).json()["session"]
+        assert s["state"] == "running" and "at" not in s
+        assert e.post("/api/fw/debug/act", json={"project": name, "what": "step"}).status_code == 400
+        assert e.post("/api/fw/debug/break", json={"project": name, "file": "src/main.cpp", "line": 7}).status_code == 400
+        s = e.post("/api/fw/debug/act", json={"project": name, "what": "pause"}).json()["session"]
+        assert s["state"] == "stopped" and s["signal"] == "Interrupt" and s["frame"]["line"] == 9
+        s = e.post("/api/fw/debug/act", json={"project": name, "what": "frame", "level": 1}).json()["session"]
+        assert s["at"]["level"] == 1
+        r = wait(e, e.post("/api/fw/debug/explain", json={"project": name, "what": "stop"}).json()["job"])
+        assert r["state"] == "done" and r["result"]["text"]
+        asked = fake_ollama_last()
+        assert "Call stack:" in asked and "loopTask" in asked and "count (int) = 90" in asked and ">    9   Serial.println(count);" in asked
+        s = e.post("/api/fw/debug/act", json={"project": name, "what": "end"}).json()["session"]
+        assert s is None or s["state"] == "ended"
+    finally:
+        dbg.act(name, "end")
+    # no probe
+    assert wait(e, e.post("/api/fw/code", json={"project": name, "code": code + "// NO_PROBE\n"}).json()["job"])["result"]["ok"]
+    r = wait(e, e.post("/api/fw/debug/start", json={"project": name}).json()["job"])
+    assert r["state"] == "failed" and "probe was not found" in r["error"]
+
+    # a crash in the serial output, decoded with the last build
+    elf = fw.folder(name) / ".pio" / "build" / "esp32dev" / "firmware.elf"
+    elf.parent.mkdir(parents=True, exist_ok=True)
+    elf.write_bytes(b"\x7fELF")
+    (fw.folder(name) / "src" / "main.cpp").write_text("#include <Arduino.h>\nint *p = nullptr;\n\nvoid crashMe(int *q) {\n  *q = 1;\n}\n\nvoid loop() {\n  crashMe(p);\n}\n")
+    fw._keep(name, uploaded=fw.state(name)["build"]["time"] + 5, serial={"port": "COM7", "baud": 115200, "time": 1, "text":
+             "count 1\nGuru Meditation Error: Core  1 panic'ed (StoreProhibited). Exception was unhandled.\n"
+             "Backtrace: 0x400d1f2a:0x3ffb1f60 0x400d2a1b:0x3ffb1f80 0x400e0000:0x3ffb1fa0 0x40088888:0x3ffb1fc0\n"})
+    c = e.get("/api/fw/debug", params={"project": name}).json()["crash"]
+    assert c["reason"].endswith("(StoreProhibited). Exception was unhandled.") and not c["stale"]
+    assert [(f["func"], f["file"], f["line"], f["code"]) for f in c["frames"][:2]] == [
+        ("crashMe(int*)", "src/main.cpp", 5, "*q = 1;"), ("loop()", "src/main.cpp", 9, "crashMe(p);")]
+    assert c["frames"][2]["file"] == "" and c["frames"][2]["name"] == "main.cpp" and c["frames"][3]["func"] == "?? ??:0"
+    r = wait(e, e.post("/api/fw/debug/explain", json={"project": name, "what": "crash"}).json()["job"])
+    assert r["state"] == "done"
+    asked = fake_ollama_last()
+    assert "The board crashed: Core  1 panic'ed (StoreProhibited)" in asked and "crashMe(int*) at src/main.cpp:5  *q = 1;" in asked
+    assert e.get("/api/fw/debug", params={"project": name}).json()["explained"]["what"] == "crash"
+    # an Arduino Uno has no probe here
+    assert e.post("/api/fw/setup", json={"project": other, "board": "uno"}).status_code == 200
+    assert e.get("/api/fw/debug", params={"project": other}).json()["probes"] == []
+    assert wait(e, e.post("/api/fw/debug/start", json={"project": other}).json()["job"])["state"] == "failed"
+
+
+def fake_ollama_last():
+    import fake_ollama
+    return fake_ollama.LAST_USER[-1]

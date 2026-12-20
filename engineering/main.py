@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from app import auth, config
 
 from . import brain, cad, design, firmware, jobs, scan
+from . import debug as dbg
 from . import datasheets as ds
 from . import parts
 from . import kicad as kc
@@ -688,6 +689,72 @@ def fw_monitor(b: FwMonitor):
     pj.project_dir(b.project)
     return {"job": jobs.start("fw:monitor", b.project,
                               lambda progress, stop: firmware.monitor(b.project, b.port, b.baud, b.seconds, progress, stop), gpu=False)}
+
+
+# ---------- debugging: with a probe, and crashes from the serial output
+
+@app.get("/api/fw/debug")
+def fw_debug(project: str):
+    pj.project_dir(project)
+    return dbg.view(project)
+
+
+class DbgProbe(Project):
+    probe: str = Field(max_length=20)
+
+
+class DbgBreak(Project):
+    file: str = Field(max_length=300)
+    line: int
+
+
+class DbgWatch(Project):
+    watches: list[str] = Field(max_length=10)
+
+
+class DbgAct(Project):
+    what: str = Field(max_length=10)
+    level: int = 0
+
+
+class DbgExplain(Project):
+    what: str = Field(max_length=10)
+    question: str = Field("", max_length=1000)
+
+
+@app.post("/api/fw/debug/probe")
+def fw_debug_probe(b: DbgProbe):
+    return dbg.set_probe(b.project, b.probe)
+
+
+@app.post("/api/fw/debug/break")
+def fw_debug_break(b: DbgBreak):
+    return dbg.toggle_break(b.project, b.file, b.line)
+
+
+@app.post("/api/fw/debug/watch")
+def fw_debug_watch(b: DbgWatch):
+    return dbg.set_watches(b.project, b.watches)
+
+
+@app.post("/api/fw/debug/start")
+def fw_debug_start(b: Project):
+    pj.project_dir(b.project)
+    if not firmware.status()["installed"]:
+        raise pj.Bad("PlatformIO is not installed on this computer. Run the installer with --firmware: sudo bash install.sh --firmware")
+    return {"job": jobs.start("fw", b.project, lambda progress, stop: dbg.start(b.project, progress, stop), gpu=False)}
+
+
+@app.post("/api/fw/debug/act")
+def fw_debug_act(b: DbgAct):
+    pj.project_dir(b.project)
+    return dbg.act(b.project, b.what, b.level)
+
+
+@app.post("/api/fw/debug/explain")
+def fw_debug_explain(b: DbgExplain):
+    pj.project_dir(b.project)
+    return {"job": jobs.start("fw:explain", b.project, lambda progress, stop: dbg.explain(b.project, b.what, b.question, progress, stop))}
 
 
 # ---------- parts that are not in KiCad's own library

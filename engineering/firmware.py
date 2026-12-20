@@ -143,14 +143,24 @@ def main_file(project):
     return f"src/main.{'c' if s.get('framework') == 'espidf' else 'cpp'}"
 
 
-def ini(board, framework, upload):
+DEBUG_TOOLS = ("esp-prog", "esp-builtin", "stlink", "cmsis-dap")
+
+
+def ini(board, framework, upload, probe=""):
     name, platform, *_ = BOARDS[board]
     lines = ["; Made by Engineering: changes here are replaced. Choose the board in the Firmware tab.",
              f"[env:{board}]", f"platform = {platform}", f"board = {board}", f"framework = {framework}",
              "monitor_speed = 115200"]
     if upload != BOARDS[board][4][0] or BOARDS[board][3] == "stm32":
         lines.append(f"upload_protocol = {upload}")
+    if probe in DEBUG_TOOLS:
+        lines += [f"debug_tool = {probe}", f"debug_init_break = tbreak {'app_main' if framework == 'espidf' else 'setup'}"]
     return "\n".join(lines) + "\n"
+
+
+def write_ini(project):
+    s = state(project)
+    config.atomic_write(folder(project) / "platformio.ini", ini(s["board"], s["framework"], s["upload"], s.get("probe", "")), 0o660)
 
 
 STARTERS = {
@@ -176,8 +186,10 @@ def setup(project, board, framework="", upload=""):
     d = folder(project)
     for sub in ("src", "include", "lib"):
         (d / sub).mkdir(parents=True, exist_ok=True)
-    config.atomic_write(d / "platformio.ini", ini(board, framework, upload), 0o660)
-    _keep(project, board=board, framework=framework, upload=upload)
+    probe = old.get("probe", "") if old.get("board") == board else ""
+    config.atomic_write(d / "platformio.ini", ini(board, framework, upload, probe), 0o660)
+    _keep(project, board=board, framework=framework, upload=upload, probe=probe,
+          **({} if old.get("board") == board else {"breakpoints": []}))
     main = d / main_file(project)
     if old.get("framework") and old["framework"] != framework:
         prev = d / f"src/main.{'c' if old['framework'] == 'espidf' else 'cpp'}"
@@ -266,7 +278,7 @@ def build(project, progress=lambda *a, **k: None, stop=lambda: False):
     if why:
         raise pj.Bad(why)
     # platformio.ini is always this program's: written again before every build
-    config.atomic_write(folder(project) / "platformio.ini", ini(s["board"], s["framework"], s["upload"]), 0o660)
+    write_ini(project)
     progress("Building (the first build of a board takes a few minutes)")
     lines = []
 

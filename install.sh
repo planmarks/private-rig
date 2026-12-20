@@ -6,7 +6,7 @@
 #   sudo bash install.sh --kicad also installs KiCad 10 for Engineering (about 1.5 GB)
 #   sudo bash install.sh --cad   also installs OpenSCAD, for Engineering's 3D models (about 30 MB)
 #   sudo bash install.sh --firmware[=esp32,stm32,pico,avr]
-#                                also installs PlatformIO and the tools of those chip families (all four: about 4 GB),
+#                                also installs PlatformIO, the tools and debuggers of those chip families (all four: about 5 GB),
 #                                and lets Engineering use USB serial ports and debug probes
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
@@ -229,6 +229,15 @@ if [ "$FW" ]; then
       chown -R aieng:aieng "$T"
       echo "   $B ($F)"
       as_eng run -d "$T" >/dev/null 2>&1 || echo "   The tools for $B did not install; try again later."
+      # a debug build with the board's probe fetches its GDB and OpenOCD too
+      case "$B" in
+        esp32dev) DT=esp-prog ;; esp32-s3-devkitc-1|esp32-c3-devkitm-1) DT=esp-builtin ;;
+        bluepill_f103c8|blackpill_f411ce) DT=stlink ;; pico) DT=cmsis-dap ;; *) DT= ;;
+      esac
+      if [ "$DT" ]; then
+        printf 'debug_tool = %s\n' "$DT" >> "$T/platformio.ini"
+        as_eng run -d "$T" -t __debug >/dev/null 2>&1 || echo "   The debugging tools for $B did not install; try again later."
+      fi
       rm -rf "$T"
     done
     for t in $TOOLS; do as_eng pkg install -g -t "$t" >/dev/null 2>&1 || echo "   $t did not install."; done

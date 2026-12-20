@@ -1279,6 +1279,158 @@ async function drawFw() {
       btn("Ask the AI about this output", () => askChat("The board printed this on the serial port:\n" + d.serial.text.slice(-1500) + "\nIs it working as it should? What should I check?"), "small"));
   }
   box.append(us);
+  const dbox = el("section"); dbox.id = "fw-debug";
+  box.append(dbox);
+  await drawDebug(d);
+}
+
+// ---------- debugging: step through the code with a probe; crashes read from the serial output
+let dbgTimer = 0;
+async function drawDebug(fwd) {
+  clearTimeout(dbgTimer);
+  const name = cur.card.name, box = $("fw-debug");
+  if (!box) return;
+  const d = await get("/api/fw/debug", { project: name });
+  if (tab !== "fw" || !cur || cur.card.name !== name || !$("fw-debug")) return;
+  box.textContent = "";
+  box.append(el("h3", "Debug"));
+  const again = () => drawDebug(fwd).catch((e) => say(e.message, true));
+  const doit = (fn) => act(async () => { await fn(); await again(); });
+  const explainJob = async (what, question) => {
+    const out = el("div", undefined, "md notice"); box.append(out);
+    const j = await waitJob(await startJob("/api/fw/debug/explain", { project: name, what, question: question || "" }),
+      (x) => { say(x.step); if (x.partial) { out.textContent = ""; markdown(x.partial, out); } });
+    if (j && j.state === "failed") say(j.error, true); else if (j) say("");
+    await again();
+  };
+
+  // a crash in the last serial output
+  const c = d.crash;
+  if (c) {
+    const cs = el("div", undefined, "notice");
+    cs.append(el("h4", "The board crashed: " + c.reason));
+    if (c.explained) cs.append(el("p", c.explained));
+    if (c.frames && c.frames.length) {
+      const ol = el("ol", undefined, "dbg-frames");
+      for (const f of c.frames) {
+        const li = el("li"); li.append(el("strong", f.func), el("span", f.file || f.name ? ` · ${f.file || f.name}:${f.line}` : ""));
+        if (f.code) li.append(el("code", f.code));
+        if (!f.file) li.className = "hint";
+        ol.append(li);
+      }
+      cs.append(el("p", "Where it was (the latest call first):", "hint"), ol);
+      if (c.stale) cs.append(el("p", "The code was built again after this upload, so these lines may not match what ran. Upload, crash it again, and read it again.", "warn"));
+    } else if (c.addresses.length) cs.append(el("p", "The backtrace could not be turned into lines: build the firmware that crashed, then look again.", "hint"));
+    cs.append(btn("Ask the AI about the crash", act(() => explainJob("crash")), "small"));
+    box.append(cs);
+  }
+
+  if (!d.probes.length) {
+    box.append(el("p", "Step-by-step debugging needs a debug probe, and is not set up here for this board. Use the serial output: print what the code does, and crashes are read from it.", "hint"));
+    if (d.explained) { const n = el("div", undefined, "md"); markdown(d.explained.text, n); box.append(n); }
+    return;
+  }
+  const s = d.session, live = s && s.state !== "ended";
+  // the probe
+  const pt = el("div", undefined, "tools"), ps = el("select"); ps.setAttribute("aria-label", "Debug probe");
+  for (const [k, t] of d.probes) { const o = el("option", "Probe: " + t); o.value = k; o.selected = k === (d.probe || d.probes[0][0]); ps.append(o); }
+  ps.disabled = !!live;
+  ps.onchange = doit(() => post("/api/fw/debug/probe", { project: name, probe: ps.value }));
+  pt.append(ps);
+  if (!live) pt.append(btn("Start debugging", act(async () => {
+    if (d.elsewhere) return say(`Debugging is running for ${d.elsewhere}. Stop it there first.`, true);
+    const log = el("pre", undefined, "fw-log"); box.append(log);
+    const j = await waitJob(await startJob("/api/fw/debug/start", { project: name }), (x) => { say(x.step); if (x.partial) { log.textContent = x.partial; log.scrollTop = log.scrollHeight; } });
+    if (j && j.state === "failed") say(j.error, true);
+    else if (j) say(j.result.problems && j.result.problems.length ? "Started; some breakpoints were not set: " + j.result.problems.join("; ") : "Stopped at the start of the program. Set breakpoints by clicking line numbers, then Continue.", !!(j.result.problems || []).length);
+    await again();
+  }), "main"));
+  box.append(pt);
+  const wire = d.wiring[ps.value];
+  if (wire) box.append(el("small", "Wiring: " + wire, "hint"));
+  box.append(el("small", ` This chip has ${d.limit} breakpoints. Debugging loads a slower debug build; upload again afterwards.`, "hint"));
+
+  // where it is
+  const at = s && s.at, top = at && at.frames.find((f) => f.file);
+  if (live) {
+    const st = el("p", undefined, "dbg-state");
+    if (s.state === "running") st.append(el("strong", "Running…"));
+    else if (s.state === "starting") st.append(el("strong", "Starting…"));
+    else st.append(el("strong", "Stopped"), el("span", (s.frame ? ` in ${s.frame.func} at ${s.frame.file || s.frame.name}:${s.frame.line}` : "") + (s.reason ? ` (${s.reason.replace(/-/g, " ")}${s.signal ? ": " + s.signal : ""})` : "")));
+    const ct = el("div", undefined, "tools dbg-controls"), stopped = s.state === "stopped";
+    const step = (what, label, key) => { const b = btn(label, doit(() => post("/api/fw/debug/act", { project: name, what })), "small"); b.disabled = !stopped; if (key) b.title = key; return b; };
+    const pause = btn("Pause", doit(() => post("/api/fw/debug/act", { project: name, what: "pause" })), "small"); pause.disabled = s.state !== "running";
+    ct.append(step("continue", "Continue"), pause, step("next", "Step over"), step("step", "Step into"), step("finish", "Step out"),
+      btn("Stop debugging", doit(() => post("/api/fw/debug/act", { project: name, what: "end" })), "small danger"));
+    box.append(st, ct);
+  } else if (s && s.state === "ended" && s.log.length) {
+    box.append(el("p", "The debugger has ended.", "hint"));
+  }
+
+  // the code, with breakpoints in the line numbers
+  if (fwd.code) {
+    const lines = fwd.code.split("\n").slice(0, 3000), list = el("ol", undefined, "dbg-code");
+    list.setAttribute("aria-label", `${fwd.main}: press a line number to set or remove a breakpoint`);
+    const marks = new Set(d.breakpoints.filter((b) => b.file === fwd.main).map((b) => b.line));
+    lines.forEach((text, i) => {
+      const n = i + 1, li = el("li"), g = btn(String(n), doit(() => post("/api/fw/debug/break", { project: name, file: fwd.main, line: n })), "gutter");
+      g.setAttribute("aria-label", `${marks.has(n) ? "Remove the breakpoint at" : "Set a breakpoint at"} line ${n}`); g.setAttribute("aria-pressed", marks.has(n));
+      if (marks.has(n)) li.classList.add("bp");
+      if (top && top.file === fwd.main && top.line === n && s.state === "stopped") { li.classList.add("here"); li.setAttribute("aria-current", "step"); }
+      li.append(g, el("code", text || " "));
+      list.append(li);
+    });
+    const det = el("details"); det.open = true;
+    det.append(el("summary", `${fwd.main} · breakpoints: ${d.breakpoints.length ? d.breakpoints.map((b) => `${b.file === fwd.main ? "" : b.file + ":"}${b.line}`).join(", ") : "none (press a line number)"}`), list);
+    box.append(det);
+    const here = list.querySelector(".here");
+    if (here) requestAnimationFrame(() => { list.scrollTop = Math.max(0, here.offsetTop - list.clientHeight / 2); });
+  }
+
+  // the stack, the variables, the watches
+  if (at) {
+    const grid = el("div", undefined, "dbg-grid"), sk = el("div"), vs = el("div");
+    sk.append(el("h4", "Call stack"));
+    const ol = el("ol", undefined, "dbg-frames");
+    for (const f of at.frames) {
+      const li = el("li"), b = btn(`${f.func} · ${f.file || f.name || f.addr}${f.line ? ":" + f.line : ""}`, doit(() => post("/api/fw/debug/act", { project: name, what: "frame", level: f.level })), "link");
+      if (f.level === at.level) b.setAttribute("aria-current", "true");
+      if (!f.file) li.className = "hint";
+      li.append(b); ol.append(li);
+    }
+    sk.append(ol);
+    vs.append(el("h4", "Variables"));
+    if (at.variables.length) {
+      const t = el("table", undefined, "dbg-vars");
+      for (const v of at.variables) { const tr = el("tr"); tr.append(el("td", v.name), el("td", v.value), el("td", v.type, "hint")); t.append(tr); }
+      vs.append(t);
+    } else vs.append(el("p", "None here.", "hint"));
+    grid.append(sk, vs);
+    box.append(grid);
+  }
+  const wf = el("form", undefined, "dbg-watch"), wi = el("input"), wl = el("label", "Watch (names, fields, indexes; separate with commas)");
+  wi.id = "dbg-w"; wi.maxLength = 600; wi.value = d.watches.join(", "); wi.placeholder = "count, sensor.value, buf[0]"; wl.htmlFor = wi.id;
+  const wb = btn("Watch", null, "small"); wb.type = "submit";
+  wf.addEventListener("submit", (ev) => ev.preventDefault());
+  wf.onsubmit = doit(() => post("/api/fw/debug/watch", { project: name, watches: wi.value.split(",").map((x) => x.trim()).filter(Boolean) }));
+  wf.append(wl, el("div", undefined, "tools"));
+  wf.lastChild.append(wi, wb);
+  box.append(wf);
+  if (at && at.watches.length) {
+    const ul = el("ul", undefined, "dbg-watches");
+    for (const w of at.watches) { const li = el("li"); li.append(el("code", w.expr), el("span", " = " + w.value, w.bad ? "bad" : "")); ul.append(li); }
+    box.append(ul);
+  }
+  if (live && s.state === "stopped") box.append(btn("Ask the AI why it stopped here", act(() => explainJob("stop")), "small"));
+  if (live && (s.console || s.log.length)) {
+    const det = el("details"); det.append(el("summary", "What GDB and the probe said"), el("pre", (s.log.slice(-30).join("\n") + "\n" + s.console).trim(), "fw-log"));
+    box.append(det);
+  }
+  if (d.explained) {
+    const n = el("div", undefined, "md notice"); n.append(el("h4", d.explained.what === "crash" ? "The AI on the crash" : "The AI on where it stopped"));
+    markdown(d.explained.text, n); box.append(n);
+  }
+  if (live && (s.state === "running" || s.state === "starting")) dbgTimer = setTimeout(again, 1500);
 }
 
 // ---------- Scan: photos of a part on the printed sheet, measured
