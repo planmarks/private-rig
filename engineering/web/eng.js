@@ -672,8 +672,10 @@ async function showFacts(x, into, ward) {
 // ---------- KiCad: the schematic and the board, as KiCad itself reads them
 function setTab(which) {
   tab = which;
-  for (const t of ["files", "kicad", "cad", "fw"]) $("tab-" + t).setAttribute("aria-selected", which === t);
+  for (const t of ["files", "kicad", "cad", "fw", "art"]) $("tab-" + t).setAttribute("aria-selected", which === t);
   $("viewer").hidden = which !== "files"; $("kicad").hidden = which !== "kicad"; $("cad").hidden = which !== "cad"; $("fw").hidden = which !== "fw";
+  $("art").hidden = which !== "art";
+  if (which === "art") drawArt().catch((e) => say(e.message, true));
   if (which === "fw") drawFw().catch((e) => say(e.message, true));
   if (which !== "cad" && view3d) { view3d.destroy(); view3d = null; }
   if (which === "kicad") drawKicad().catch((e) => say(e.message, true));
@@ -1008,6 +1010,23 @@ async function drawModel(box, project, name, installed) {
     sec.append(el("p", `Size ${mm(x.size)} · ${x.volume} cm³ (about ${Math.round(x.volume * 1.24)} g of PLA if solid) · ${x.triangles} triangles · ` + (x.closed ? "closed surface" : `${x.open_edges} open edges`), "hint"));
     sec.append(el("small", "Drag to turn it, scroll to zoom, double-click to reset. The grid is 10 mm.", "hint"));
   }
+  if (m.has_stl) {
+    const rt = el("div", undefined, "tools cad-render"), colour = el("input"), cl = el("label", "Colour"), bg = el("select"), grid = el("input"), gl2 = el("label", "Grid");
+    colour.type = "color"; colour.id = "cad-colour"; colour.value = cadColour; cl.htmlFor = colour.id;
+    colour.oninput = () => { cadColour = colour.value; if (view3d && view3d.colour) view3d.colour(colour.value); };
+    for (const [v, t] of [["white", "White background"], ["dark", "Dark background"], ["clear", "No background"]]) { const o = el("option", t); o.value = v; bg.append(o); }
+    bg.setAttribute("aria-label", "Background for the picture");
+    grid.type = "checkbox"; grid.id = "cad-grid"; gl2.htmlFor = grid.id;
+    const shot = () => view3d && view3d.snapshot ? view3d.snapshot(bg.value, grid.checked) : "";
+    rt.append(cl, colour, bg, grid, gl2,
+      btn("Save as a picture", act(async () => {
+        const png = shot(); if (!png) return;
+        const r = await post("/api/art/render", { project, png, source: `3D model ${name}` });
+        say(`Saved ${r.name} in the project's art folder.`); await refresh();
+      }), "small"),
+      btn("Make it look real…", () => { artStart = { png: shot(), from: name }; setTab("art"); }, "small"));
+    sec.append(rt);
+  }
   if (m.stale) sec.append(el("p", "The code changed since the STL was made (it was edited in the Files tab).", "notice"));
   const warn = [...(m.checks || []), ...(m.warnings || [])];
   if (warn.length) { const ul = el("ul", undefined, "checks circuit"); for (const w of warn) ul.append(el("li", w, "warn")); sec.append(ul); }
@@ -1067,10 +1086,11 @@ async function drawModel(box, project, name, installed) {
   box.append(sec);
   if (m.has_stl) {
     const buf = await (await call("/api/cad/stl?" + new URLSearchParams({ project, name }))).arrayBuffer();
-    if (cadOpen === name && tab === "cad") { if (view3d) view3d.destroy(); view3d = stlViewer(cv, buf); }
+    if (cadOpen === name && tab === "cad") { if (view3d) view3d.destroy(); view3d = stlViewer(cv, buf); view3d.colour && view3d.colour(cadColour); }
   } else wrap.append(el("p", "No STL yet.", "hint"));
 }
 
+let cadColour = "#6ba8f2", artStart = null;
 // A small WebGL viewer for binary STL files: drag to turn, wheel to zoom, Z is up (as in OpenSCAD and slicers).
 function stlViewer(canvas, buf) {
   const gl = canvas.getContext("webgl", { antialias: true });
@@ -1096,7 +1116,7 @@ function stlViewer(canvas, buf) {
   const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
   const program = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); return p; };
   const solid = program("attribute vec3 p; attribute vec3 q; uniform mat4 m; uniform mat4 v; varying vec3 nn; void main(){ nn = (v * vec4(q, 0.0)).xyz; gl_Position = m * vec4(p, 1.0); }",
-    "precision mediump float; varying vec3 nn; void main(){ vec3 n = normalize(nn); if (!gl_FrontFacing) n = -n; float d = max(dot(n, normalize(vec3(0.4, 0.5, 0.8))), 0.0); float b = max(dot(n, normalize(vec3(-0.6, -0.2, 0.3))), 0.0); vec3 col = vec3(0.42, 0.66, 0.95) * (0.28 + 0.62 * d + 0.18 * b); gl_FragColor = vec4(col, 1.0); }");
+    "precision mediump float; uniform vec3 base; varying vec3 nn; void main(){ vec3 n = normalize(nn); if (!gl_FrontFacing) n = -n; float d = max(dot(n, normalize(vec3(0.4, 0.5, 0.8))), 0.0); float b = max(dot(n, normalize(vec3(-0.6, -0.2, 0.3))), 0.0); vec3 h = normalize(normalize(vec3(0.4, 0.5, 0.8)) + vec3(0.0, 0.0, 1.0)); float sp = pow(max(dot(n, h), 0.0), 40.0) * 0.25; vec3 col = base * (0.28 + 0.62 * d + 0.18 * b) + vec3(sp); gl_FragColor = vec4(col, 1.0); }");
   const flat = program("attribute vec3 p; uniform mat4 m; void main(){ gl_Position = m * vec4(p, 1.0); }",
     "precision mediump float; uniform vec4 k; void main(){ gl_FragColor = k; }");
   const buffer = (data) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
@@ -1107,15 +1127,16 @@ function stlViewer(canvas, buf) {
   const move = (x, y, z) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
   const persp = (f, a, near, far) => { const t = 1 / Math.tan(f / 2); return new Float32Array([t / a, 0, 0, 0, 0, t, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]); };
   const home = { yaw: -0.6, pitch: 1.05, zoom: 1 };
-  let { yaw, pitch, zoom } = home, frame = 0, drag = null, alive = true;
+  let { yaw, pitch, zoom } = home, frame = 0, drag = null, alive = true, base = [0.42, 0.66, 0.95], look = null;
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  function draw() {
+  function draw(size) {
     frame = 0;
     if (!alive) return;
-    const w = Math.round(canvas.clientWidth * devicePixelRatio), h = Math.round(canvas.clientHeight * devicePixelRatio);
+    const w = size ? size[0] : Math.round(canvas.clientWidth * devicePixelRatio), h = size ? size[1] : Math.round(canvas.clientHeight * devicePixelRatio);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     gl.viewport(0, 0, w, h);
-    gl.clearColor(...(dark ? [0.07, 0.08, 0.11, 1] : [0.95, 0.96, 0.98, 1])); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+    const bgc = look ? look.bg : (dark ? [0.07, 0.08, 0.11, 1] : [0.95, 0.96, 0.98, 1]);
+    gl.clearColor(...bgc); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
     const dist = r * 3.2 / zoom;
     const view = mul(move(0, 0, -dist), mul(rotX(-pitch), mul(rotZ(yaw), move(-c[0], -c[1], -c[2]))));
     const mvp = mul(persp(0.6, w / Math.max(1, h), dist / 50, dist + r * 4), view);
@@ -1123,15 +1144,17 @@ function stlViewer(canvas, buf) {
     gl.uniformMatrix4fv(gl.getUniformLocation(flat, "m"), false, mvp);
     gl.uniform4fv(gl.getUniformLocation(flat, "k"), dark ? [0.35, 0.38, 0.45, 1] : [0.75, 0.78, 0.84, 1]);
     const fp = gl.getAttribLocation(flat, "p"); gl.bindBuffer(gl.ARRAY_BUFFER, bg); gl.enableVertexAttribArray(fp); gl.vertexAttribPointer(fp, 3, gl.FLOAT, false, 0, 0);
-    gl.drawArrays(gl.LINES, 0, g.length / 3); gl.disableVertexAttribArray(fp);
+    if (!look || look.grid) gl.drawArrays(gl.LINES, 0, g.length / 3);
+    gl.disableVertexAttribArray(fp);
     gl.useProgram(solid);
+    gl.uniform3fv(gl.getUniformLocation(solid, "base"), base);
     gl.uniformMatrix4fv(gl.getUniformLocation(solid, "m"), false, mvp); gl.uniformMatrix4fv(gl.getUniformLocation(solid, "v"), false, view);
     const sp = gl.getAttribLocation(solid, "p"), sq = gl.getAttribLocation(solid, "q");
     gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.enableVertexAttribArray(sp); gl.vertexAttribPointer(sp, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, bn); gl.enableVertexAttribArray(sq); gl.vertexAttribPointer(sq, 3, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, n * 3); gl.disableVertexAttribArray(sp); gl.disableVertexAttribArray(sq);
   }
-  const later = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  const later = () => { if (!frame) frame = requestAnimationFrame(() => draw()); };
   const turn = (dx, dy) => { yaw += dx; pitch = Math.min(Math.PI, Math.max(0, pitch + dy)); later(); };
   const zoomBy = (f) => { zoom = Math.min(20, Math.max(0.2, zoom * f)); later(); };
   canvas.onpointerdown = (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); };
@@ -1148,7 +1171,19 @@ function stlViewer(canvas, buf) {
   };
   const ro = new ResizeObserver(later); ro.observe(canvas);
   later();
-  return { destroy() { alive = false; ro.disconnect(); if (frame) cancelAnimationFrame(frame); const x = gl.getExtension("WEBGL_lose_context"); if (x) x.loseContext(); } };
+  const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255);
+  return {
+    colour(c) { base = hex(c); later(); },
+    // a picture of the view as it is now: background "white", "dark" or "clear", 1024 px on its long side
+    snapshot(bg, grid) {
+      look = { bg: bg === "clear" ? [0, 0, 0, 0] : bg === "dark" ? [0.07, 0.08, 0.11, 1] : [1, 1, 1, 1], grid };
+      const a = canvas.clientWidth / Math.max(1, canvas.clientHeight), w = a >= 1 ? 1024 : Math.round(1024 * a), h = a >= 1 ? Math.round(1024 / a) : 1024;
+      draw([w, h]);
+      const url = canvas.toDataURL("image/png");
+      look = null; draw();
+      return url;
+    },
+    destroy() { alive = false; ro.disconnect(); if (frame) cancelAnimationFrame(frame); const x = gl.getExtension("WEBGL_lose_context"); if (x) x.loseContext(); } };
 }
 
 // ---------- firmware: the AI writes the code, PlatformIO builds and uploads it, the serial port shows what it does
@@ -1542,4 +1577,119 @@ async function drawOneScan(s, box, ward, haveCad) {
   });
   f.append(nl, nm, list, kd, dl, ds, go);
   box.append(f, el("p", "A new name makes a new project; the name of a project there is adds the scan to it.", "hint"));
+}
+
+// ---------- Art: logos (SVG), pictures and mockups (the image model), renders of the 3D models
+$("tab-art").onclick = () => setTab("art");
+const artPics = new Map();
+async function artUrl(project, x) {
+  const key = `${project}/${x.name}/${x.time}`;
+  if (!artPics.has(key)) artPics.set(key, URL.createObjectURL(await (await call("/api/art/file?" + new URLSearchParams({ project, name: x.name }))).blob()));
+  return artPics.get(key);
+}
+function download(url, name) { const a = el("a"); a.href = url; a.download = name; a.click(); }
+async function svgToPng(url, px) {
+  const img = new Image(); img.src = url; await img.decode();
+  const c = document.createElement("canvas"), a = (img.naturalWidth || 512) / (img.naturalHeight || 512);
+  c.width = a >= 1 ? px : Math.round(px * a); c.height = a >= 1 ? Math.round(px / a) : px;
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/png");
+}
+async function artJob(path, body, log, after) {
+  log.hidden = false; log.textContent = "";
+  const j = await waitJob(await startJob(path, { project: cur.card.name, ...body }), (x) => { say(x.step); if (x.partial) log.textContent = x.partial; });
+  log.hidden = true;
+  if (!j) return null;
+  if (j.state === "failed") say(j.error, true); else say(after(j.result));
+  await refresh(); await drawArt();
+  return j.state === "done" ? j.result : null;
+}
+async function drawArt() {
+  const name = cur.card.name, box = $("art");
+  const d = await get("/api/art", { project: name });
+  if (tab !== "art" || !cur || cur.card.name !== name) return;
+  box.textContent = "";
+  const log = el("pre", undefined, "fw-log"); log.hidden = true;
+
+  // logos
+  const ls = el("section", undefined, "cad-change"), lq = el("textarea"), ll = el("label", "Logo: what should it show? (optional)"), cnt = el("select");
+  lq.id = "art-logo"; lq.rows = 2; lq.maxLength = 2000; ll.htmlFor = lq.id;
+  lq.placeholder = `A simple mark for ${name}: a battery and a leaf, green and dark grey, with the name under it.`;
+  for (const n of [1, 2, 3]) { const o = el("option", n === 1 ? "1 logo" : `${n} logos, each a different idea`); o.value = n; cnt.append(o); }
+  cnt.setAttribute("aria-label", "How many logos");
+  const lt = el("div", undefined, "tools");
+  lt.append(cnt, btn("Draw logos", act(() => artJob("/api/art/logo", { request: lq.value, count: +cnt.value }, log, (r) => `Drew ${r.made.join(", ")}.`)), "main"));
+  ls.append(el("h3", "Logo"), el("p", "The AI draws the logo as SVG: sharp at any size and the name spelled right. You can download it as SVG or PNG, or edit the SVG.", "hint"), ll, lq, lt);
+  box.append(ls);
+
+  // pictures
+  const ps = el("section", undefined, "cad-change"), pq = el("textarea"), pl = el("label", "Picture: what should it show?");
+  pq.id = "art-pic"; pq.rows = 3; pq.maxLength = 2000; pl.htmlFor = pq.id;
+  pq.placeholder = "The device on a wooden workbench, soft daylight, product photo.";
+  ps.append(el("h3", "Pictures and mockups"));
+  const im = d.images || {};
+  if (!im.ready) ps.append(el("p", im.problem || `The image model is not installed${im.missing ? ` (${im.missing})` : ""}. Install it on this computer with: sudo bash install.sh --images`, "notice"));
+  else ps.append(el("p", `${im.model}. A picture takes about 1–3 minutes on this graphics card; the chat models are set aside meanwhile.`, "hint"));
+  const size = el("select"); size.setAttribute("aria-label", "Size");
+  for (const v of d.sizes) { const o = el("option", v.replace("x", " × ") + " px"); o.value = v; size.append(o); }
+  const en = el("input"), enl = el("label", "Let the AI add the project's details to the description"); en.type = "checkbox"; en.checked = true; en.id = "art-enrich"; enl.htmlFor = en.id;
+  const seed = el("input"), sl = el("label", "Seed (empty: new each time)"); seed.id = "art-seed"; seed.inputMode = "numeric"; seed.maxLength = 10; sl.htmlFor = seed.id;
+  ps.append(pl, pq);
+  let strength = null;
+  if (artStart && artStart.png) {
+    const st = el("div", undefined, "art-start"), th = el("img"); th.src = artStart.png; th.alt = `Starting picture: the 3D model ${artStart.from}`;
+    strength = el("input"); strength.type = "range"; strength.min = 0.3; strength.max = 0.9; strength.step = 0.05; strength.value = 0.65; strength.id = "art-strength";
+    const stl = el("label", "How much it may change the shape (left: keep the render, right: free)"); stl.htmlFor = strength.id;
+    st.append(th, el("div"));
+    st.lastChild.append(el("strong", `Starting from the 3D model ${artStart.from}`), stl, strength, btn("Do not start from it", () => { artStart = null; drawArt(); }, "small"));
+    ps.append(st);
+    if (!pq.value) pq.value = "A realistic product photo of this device, matte plastic, studio light, plain background.";
+  }
+  const pt = el("div", undefined, "tools");
+  pt.append(size, btn(artStart ? "Make it look real" : "Draw the picture", act(async () => {
+    if (pq.value.trim().length < 3) return say("Describe the picture.", true);
+    const body = { request: pq.value, size: size.value, enrich: en.checked, seed: seed.value.trim() ? +seed.value : -1 };
+    if (artStart) Object.assign(body, { start: artStart.png, strength: +strength.value });
+    const r = await artJob("/api/art/picture", body, log, (x) => `Drew ${x.name}${x.seconds ? ` in ${x.seconds} s` : ""}.`);
+    if (r) artStart = null;
+  }), "main"));
+  const opts = el("div", undefined, "tools"); opts.append(en, enl);
+  const so = el("div", undefined, "tools"); so.append(sl, seed);
+  if (im.ready) ps.append(opts, so, pt);
+  ps.append(el("small", "Tip: in the 3D models tab, “Make it look real…” starts a picture from a model's render, so the shape stays close to your design.", "hint"));
+  box.append(ps, log);
+
+  // what the project has
+  box.append(el("h3", "In this project"));
+  if (!d.items.length) { box.append(el("p", "Nothing yet. Logos, pictures and saved renders are kept in the project's art folder.", "hint")); return; }
+  const grid = el("div", undefined, "art-grid");
+  for (const x of d.items) {
+    const card = el("figure", undefined, "art-card"), img = el("img"), cap = el("figcaption"), t = el("div", undefined, "tools");
+    img.alt = `${x.kind}: ${x.request || x.name}`; img.loading = "lazy";
+    artUrl(name, x).then((u) => { img.src = u; }).catch(() => {});
+    cap.append(el("strong", x.name), el("small", ` · ${x.kind} · ${when(x.time)}`, "hint"));
+    if (x.request) cap.append(el("p", x.request, "hint"));
+    if (x.notes) cap.append(el("p", x.notes, "hint"));
+    if (x.prompt && x.prompt !== x.request) { const det = el("details"); det.append(el("summary", "The description the image model got"), el("p", x.prompt + (x.seed != null ? ` (seed ${x.seed})` : ""))); cap.append(det); }
+    t.append(btn("Download", act(async () => download(await artUrl(name, x), x.name)), "small"));
+    if (x.name.endsWith(".svg")) {
+      t.append(btn("PNG 1024 px", act(async () => download(await svgToPng(await artUrl(name, x), 1024), x.name.replace(/\.svg$/, ".png"))), "small"),
+        btn("Edit SVG", act(async () => {
+          const text = await (await call("/api/art/file?" + new URLSearchParams({ project: name, name: x.name }))).text();
+          const f = el("div", undefined, "cad-change"), ta = el("textarea", undefined, "code"); ta.value = text; ta.rows = 14; ta.spellcheck = false; ta.setAttribute("aria-label", `SVG of ${x.name}`);
+          f.append(ta, btn("Save the SVG", act(async () => { await post("/api/art/svg", { project: name, name: x.name, svg: ta.value }); artPics.clear(); say("Saved (cleaned of anything but drawing)."); await drawArt(); }), "small"));
+          card.append(f); ta.focus();
+        }), "small"));
+    } else if (x.kind === "picture" || x.kind === "mockup") {
+      t.append(btn("Again", () => { pq.value = x.request; pq.focus(); pq.scrollIntoView({ block: "center" }); }, "small"));
+    }
+    t.append(btn("Delete", act(async () => {
+      if (!(await question({ title: `Delete ${x.name}?`, text: "A copy is kept in the project's .eng/versions folder.", ok: "Delete", danger: true }))) return;
+      await post("/api/art/remove", { project: name, name: x.name }); await refresh(); await drawArt();
+    }), "small danger"));
+    cap.append(t);
+    card.append(img, cap);
+    grid.append(card);
+  }
+  box.append(grid);
 }

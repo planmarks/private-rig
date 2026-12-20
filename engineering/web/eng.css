@@ -116,3 +116,11 @@ ul.dbg-watches { font-family:ui-monospace, Consolas, monospace; font-size:.82rem
 .warn { color:#d9a441; }
 ol.dbg-code button.gutter, ol.dbg-code code { min-height:0; height:auto; line-height:1.55; margin:0; box-shadow:none; }
 ol.dbg-code button.gutter:focus-visible { outline:2px solid var(--main); outline-offset:-2px; }
+.cad-render { align-items:center; margin:6px 0; } .cad-render input[type=color] { width:44px; height:32px; padding:2px; flex:none; }
+.art-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:14px; }
+.art-card { margin:0; border:1px solid var(--line); border-radius:14px; padding:8px; background:var(--card); }
+.art-card img { width:100%; aspect-ratio:1; object-fit:contain; border-radius:10px; background:repeating-conic-gradient(#e6e8ee 0 25%, #fff 0 50%) 0 0 / 20px 20px; }
+.art-card figcaption { font-size:.85rem; overflow-wrap:anywhere; } .art-card p { margin:3px 0; }
+.art-start { display:flex; gap:12px; align-items:flex-start; margin:8px 0; } .art-start img { width:140px; border-radius:10px; border:1px solid var(--line); background:#fff; }
+.art-start > div { display:grid; gap:4px; } .art-start input[type=range] { width:100%; max-width:320px; }
+.cad-render select { width:auto; flex:none; }

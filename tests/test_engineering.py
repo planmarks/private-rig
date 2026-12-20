@@ -1042,3 +1042,123 @@ def test_debug_flow(e, monkeypatch):
 def fake_ollama_last():
     import fake_ollama
     return fake_ollama.LAST_USER[-1]
+
+
+def test_art_svg_cleaning():
+    from engineering import art
+    from engineering import projects as pj
+    bad = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="50" onload="x()">'
+           '<script>alert(1)</script><foreignObject><div>x</div></foreignObject><!-- note -->'
+           '<g onclick="y()"><rect width="10" height="10" fill="url(#g)" style="fill:red"/><circle r="3" style="background:url(http://x)"/></g>'
+           '<use xlink:href="#g"/><use href="http://evil/#x"/><image href="data:image/png;base64,AAAA"/>'
+           '<linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></svg>')
+    out, dropped = art.clean_svg(bad)
+    for gone in ("script", "foreignObject", "onload", "onclick", "image", "http://x", "evil", "alert", "note"):
+        assert gone not in out, gone
+    assert 'fill="url(#g)"' in out and 'style="fill:red"' in out and 'href="#g"' in out and 'viewBox="0 0 100 50"' in out
+    assert {"script", "foreignObject", "onload", "onclick", "image", "style", "href"} <= set(dropped)
+    for worse in ('<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg>&x;</svg>', "<svg><rect", "<html/>", "<svg/>"):
+        try:
+            art.clean_svg(worse)
+            raise AssertionError(worse)
+        except pj.Bad:
+            pass
+    assert art.svg_in("Idea:\n```svg\n<svg/>\n```\nA circle.") == ("<svg/>", "A circle.")
+    for n in ("../x.svg", "a/b.png", "x.html", ".hidden.png"):
+        try:
+            art.check_name(n)
+            raise AssertionError(n)
+        except pj.Bad:
+            pass
+
+
+def test_art_flow(e, monkeypatch, tmp_path):
+    import base64
+    import io
+    import json
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+    from PIL import Image
+
+    import fake_ollama
+    from app import images
+    from engineering import art
+    name = new(e, "Charger art", "device", "A USB-C charger for one LiPo cell.")
+    # no image helper running
+    monkeypatch.setattr(art, "IMAGES", "http://127.0.0.1:9")
+    v = e.get("/api/art", params={"project": name}).json()
+    assert v["items"] == [] and v["images"]["ready"] is False and "--images" in v["images"]["problem"]
+
+    r = wait(e, e.post("/api/art/logo", json={"project": name, "request": "A leaf. It fails first.", "count": 2}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    assert r["result"]["made"] == ["logo-1.svg", "logo-2.svg"]
+    svg = e.get("/api/art/file", params={"project": name, "name": "logo-1.svg"})
+    assert svg.headers["content-type"].startswith("image/svg+xml") and "sandbox" in svg.headers["content-security-policy"]
+    for gone in ("onload", "<script", "alert", "example.com", "evil", "javascript"):
+        assert gone not in svg.text, gone
+    assert "<circle" in svg.text and ">Leaf</text>" in svg.text and 'href="#a"' in svg.text
+    assert "Make it clearly different from these ideas: A leaf in a circle." in fake_ollama.LAST_USER[-2]
+    items = e.get("/api/art", params={"project": name}).json()["items"]
+    assert {x["name"]: x["notes"] for x in items}["logo-1.svg"] == "A leaf in a circle."
+    assert e.post("/api/art/svg", json={"project": name, "name": "logo-1.svg", "svg": '<svg viewBox="0 0 1 1"><rect width="1" height="1" onclick="x()"/></svg>'}).status_code == 200
+    assert "onclick" not in e.get("/api/art/file", params={"project": name, "name": "logo-1.svg"}).text
+    assert e.post("/api/art/svg", json={"project": name, "name": "logo-1.svg", "svg": "<svg><rect"}).status_code == 400
+    assert e.get("/api/art/file", params={"project": name, "name": "../.eng/project.json"}).status_code == 400
+
+    # a render from the 3D tab
+    png = io.BytesIO()
+    Image.new("RGB", (64, 48), (200, 200, 200)).save(png, "PNG")
+    b64 = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()
+    assert e.post("/api/art/render", json={"project": name, "png": base64.b64encode(b"GIF89a").decode()}).status_code == 400
+    r = e.post("/api/art/render", json={"project": name, "png": b64, "source": "3D model box"}).json()
+    assert r["name"] == "render-1.png" and (pj.root() / name / "art" / "render-1.png").read_bytes() == png.getvalue()
+
+    # pictures through the image helper (here in this process), with the stand-in sd-cli
+    home = tmp_path / "sd"
+    (home / "models").mkdir(parents=True)
+    log = tmp_path / "sd.log"
+    monkeypatch.setattr(images, "HOME", home)
+    monkeypatch.setenv("LOCALAI_SD", str(Path(__file__).parent / "fake_sd.py"))
+    monkeypatch.setenv("LOCALAI_SD_LOG", str(log))
+    monkeypatch.setenv("LOCALAI_IMAGES_KEY", "k" * 40)
+    images._help.clear()
+    helper = TestClient(images.app)
+    assert helper.post("/status", json={}).status_code == 403
+    hk = {"x-images-key": "k" * 40}
+    assert helper.post("/status", json={}, headers=hk).json()["missing"] == "z_image_turbo-Q4_K.gguf, ae.safetensors, Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+
+    def via_helper(path, body, timeout=30):
+        r = helper.post(path, json=body, headers=hk)
+        if r.status_code != 200:
+            raise art.Trouble(r.json()["detail"])
+        return r.json()
+    monkeypatch.setattr(art, "ask_helper", via_helper)
+    r = wait(e, e.post("/api/art/picture", json={"project": name, "request": "On a workbench"}).json()["job"])
+    assert r["state"] == "failed" and "sudo bash install.sh --images" in r["error"]
+    for f in images.MODELS.values():
+        (home / "models" / f).write_bytes(b"x")
+    assert e.get("/api/art", params={"project": name}).json()["images"]["ready"]
+    assert e.post("/api/art/picture", json={"project": name, "request": "x y z", "size": "640x480"}).status_code == 400
+    fake_ollama.UNLOADED.clear()
+    r = wait(e, e.post("/api/art/picture", json={"project": name, "request": "On a workbench", "size": "1024x768", "seed": 7}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    assert r["result"]["name"] == "picture-1.png" and fake_ollama.UNLOADED  # Ollama let go of its models first
+    with Image.open(pj.root() / name / "art" / "picture-1.png") as im:
+        assert im.size == (1024, 768)
+    args = json.loads(log.read_text().splitlines()[-1])
+    assert args[args.index("-p") + 1].startswith("A small green battery charger on a wooden workbench")
+    assert args[args.index("--seed") + 1] == "7" and "--offload-to-cpu" in args and "--init-img" not in args
+    x = next(i for i in e.get("/api/art", params={"project": name}).json()["items"] if i["name"] == "picture-1.png")
+    assert x["request"] == "On a workbench" and x["seed"] == 7 and x["prompt"].startswith("A small green")
+    # from the render, with my words only
+    r = wait(e, e.post("/api/art/picture", json={"project": name, "request": "Make it real", "enrich": False, "start": b64, "strength": 0.7}).json()["job"])
+    assert r["state"] == "done" and r["result"]["name"] == "mockup-1.png"
+    args = json.loads(log.read_text().splitlines()[-1])
+    assert args[args.index("-p") + 1] == "Make it real" and args[args.index("--strength") + 1] == "0.70"
+    r = wait(e, e.post("/api/art/picture", json={"project": name, "request": "Make it real", "start": "AAAA"}).json()["job"])
+    assert r["state"] == "failed" and "must be a PNG" in r["error"]
+    r = wait(e, e.post("/api/art/picture", json={"project": name, "request": "OUT OF MEMORY please", "enrich": False}).json()["job"])
+    assert r["state"] == "failed" and "ran out of memory" in r["error"]
+    assert e.post("/api/art/remove", json={"project": name, "name": "picture-1.png"}).json()["items"][0]["name"] != "picture-1.png"
+    assert not (pj.root() / name / "art" / "picture-1.png").exists()

@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODELS = {"qwen3.5:4b": 3_300_000_000, "big:8b": 4_800_000_000}
 LAST_USER = []  # what the tests' programs last asked
+UNLOADED = []
 
 
 def reply(b):
@@ -85,6 +86,15 @@ def reply(b):
         return json.dumps({"dangers": [{"where": "Test F", "danger": "Shorts a LiPo cell.", "fix": "Use an electronic load."}] if bad else []})
     last, system = b["messages"][-1]["content"], b["messages"][0]["content"]
     LAST_USER[:] = LAST_USER[-9:] + [last]
+    if "You design simple, strong logos as SVG" in system:  # Engineering: logos
+        if "fails first" in last and "Give the whole SVG again" not in last:
+            return "Here it is: <svg><rect"
+        return ('```svg\n<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                'viewBox="0 0 512 512" onload="alert(1)"><script>alert(2)</script><circle cx="256" cy="256" r="200" fill="#2e7d32"/>'
+                '<image href="https://example.com/x.png" width="10" height="10"/><use xlink:href="#a"/><a href="javascript:alert(3)"><rect width="1" height="1"/></a>'
+                '<text x="256" y="300" font-family="sans-serif" style="fill:url(https://evil/x)" text-anchor="middle">Leaf</text></svg>\n```\nA leaf in a circle.')
+    if "You write descriptions for an image model" in system:  # Engineering: picture descriptions
+        return "A small green battery charger on a wooden workbench, soft daylight, product photo."
     if "You help debug microcontroller firmware" in system:  # Engineering: debugging
         return "**Most likely:** `p` is a null pointer, so writing through it crashes. Point it at a real `int` first."
     if "You write firmware" in system:  # Engineering: firmware
@@ -150,6 +160,9 @@ class H(BaseHTTPRequestHandler):
             MODELS[b["model"]] = 1_900_000_000
             return self._send([{"status": "pulling x", "total": 10, "completed": i} for i in (1, 5, 10)]
                               + [{"status": "success"}])
+        if self.path == "/api/generate" and b.get("keep_alive") == 0:  # let go of a model
+            UNLOADED.append(b["model"])
+            return self._send([{"done": True}])
         if b["model"] not in MODELS:
             return self._send([{"error": "model not found"}], 404)
         r = reply(b)

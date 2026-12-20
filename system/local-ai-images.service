@@ -1,0 +1,59 @@
+[Unit]
+Description=Local AI: image helper (pictures for Engineering; graphics card, no files, no internet)
+After=network.target ollama.service
+
+[Service]
+# its own user; it reads only the image model (in /opt/local-ai/sd) and writes nothing that lasts
+User=aiimg
+Group=aiimg
+SupplementaryGroups=video render
+UMask=0077
+WorkingDirectory=/opt/local-ai
+ExecStart=/opt/local-ai/venv/bin/uvicorn app.images:app --host 127.0.0.1 --port 8084 --no-server-header --no-access-log
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=HOME=/var/lib/local-ai-images
+StateDirectory=local-ai-images
+StateDirectoryMode=0700
+# the key that only Engineering knows
+LoadCredential=images-key:/etc/local-ai/images.key
+
+# Only the computer itself (Engineering asks; Ollama is told to let go of its models)
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1 ::1
+ProtectSystem=strict
+InaccessiblePaths=-/srv/ai-workspace -/srv/ai-library -/var/lib/local-ai -/var/lib/local-private -/var/lib/local-engineering -/var/lib/local-ai-check -/etc/local-ai
+ProtectHome=yes
+PrivateTmp=yes
+# the graphics card only (Vulkan on the NVIDIA driver), no other hardware
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=/dev/nvidiactl rw
+DeviceAllow=/dev/nvidia0 rw
+DeviceAllow=/dev/nvidia-uvm rw
+DeviceAllow=/dev/nvidia-uvm-tools rw
+DeviceAllow=/dev/nvidia-modeset rw
+DeviceAllow=char-drm rw
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# the model needs about 6.5 GB while a picture is made; nothing stays loaded between pictures
+MemoryMax=7G
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

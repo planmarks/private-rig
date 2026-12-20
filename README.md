@@ -166,7 +166,19 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
     height you can set to what calipers say. Press Read for the vision model to describe the photos.
   - Light parts on white paper are hard to see: put dark paper under them. Shapes that are not flat (a curved top,
     side holes) are not measured; the model is only the outline.
-- Later: PCB debugging, renders.
+- **Art** (a project's Art tab): logos, pictures and renders, kept in the project's `art/` folder.
+  - Logos: the AI draws them as SVG, so they are sharp at any size and the name is spelled right. Up to three
+    different ideas at once. Download as SVG or PNG, or edit the SVG. Every SVG is cleaned before it is kept: only
+    drawing, no scripts, links, outside pictures or fonts.
+  - Renders: in the 3D models tab, choose the colour and background, then Save as a picture.
+  - Pictures and mockups (install with `sudo bash install.sh --images`, about 6.7 GB): Z-Image Turbo (4-bit) through
+    stable-diffusion.cpp. Describe the picture; the AI can add the project's details to the description. "Make it
+    look real…" in the 3D models tab starts from a render, so the shape stays close to the design. On the GTX 1650 a
+    picture takes about 1–3 minutes, and the chat models are set aside meanwhile (the model needs about 6.5 GB of
+    memory while it draws, so nothing else large can run then).
+  - The pictures are made by a helper of its own, `local-ai-images` (port 8084, this computer only): it has the
+    graphics card and the model, but no files and no internet, and only Engineering may use it.
+- Later: PCB debugging (when the hardware is here).
 
 ## Obsidian (on Linux)
 
@@ -596,6 +608,7 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | Shared KiCad libraries | `/srv/ai-workspace/engineering/Libraries` (the list of added parts in `/var/lib/local-engineering/kicad-parts.json`) |
 | Engineering password, settings, Library index | `/var/lib/local-engineering` |
 | Scans (photos and sizes, before they go into a project) | `/var/lib/local-engineering/scans` |
+| Image model (stable-diffusion.cpp and Z-Image Turbo) | `/opt/local-ai/sd` |
 | Program | `/opt/local-ai` |
 | Settings, password, search key | `/var/lib/local-ai` |
 | Password vault (encrypted), Incognito results | `knowledge/me/.password-vault`, `knowledge/me/.incognito.json` |
@@ -639,6 +652,9 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - OpenSCAD (`--cad`) is installed from Ubuntu's own packages. It runs offline.
 - PlatformIO (`--firmware`) is installed from PyPI, and the chip tools it needs from PlatformIO's registry, while the
   installer runs. Building and uploading are offline after that.
+- The image model (`--images`): stable-diffusion.cpp from its GitHub release, and the Z-Image Turbo files from
+  Hugging Face (leejet, Comfy-Org, unsloth), each checked against its published SHA-256, while the installer runs.
+  Making pictures is offline after that.
 - Home: My Space talks only to the one Home Assistant address you allow with `local-ai-home`, on your home network.
 
 ## Add your own library files

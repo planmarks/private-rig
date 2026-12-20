@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from app import auth, config
 
 from . import brain, cad, design, firmware, jobs, scan
+from . import art
 from . import debug as dbg
 from . import datasheets as ds
 from . import parts
@@ -61,8 +62,9 @@ async def guard(req: Request, call_next):
             if not req.headers.get("content-type", "").startswith("application/json"):
                 return JSONResponse({"detail": "JSON only"}, 415)
     r = await call_next(req)
-    r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                                            "img-src blob: data:; frame-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    if "Content-Security-Policy" not in r.headers:  # a file may bring a stricter one (art: sandbox)
+        r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                                                "img-src blob: data:; frame-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
     r.headers["Cache-Control"] = "no-store"
@@ -755,6 +757,79 @@ def fw_debug_act(b: DbgAct):
 def fw_debug_explain(b: DbgExplain):
     pj.project_dir(b.project)
     return {"job": jobs.start("fw:explain", b.project, lambda progress, stop: dbg.explain(b.project, b.what, b.question, progress, stop))}
+
+
+# ---------- art: logos, pictures, renders
+
+@app.get("/api/art")
+def art_view(project: str):
+    pj.project_dir(project)
+    return art.view(project)
+
+
+@app.get("/api/art/file")
+def art_file(project: str, name: str):
+    p = art.file(project, name)
+    return FileResponse(p, media_type="image/svg+xml" if p.suffix == ".svg" else "image/png",
+                        headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+
+
+class ArtLogo(Project):
+    request: str = Field("", max_length=2000)
+    count: int = Field(1, ge=1, le=3)
+
+
+class ArtPicture(Project):
+    request: str = Field(max_length=2000)
+    size: str = Field("768x768", max_length=12)
+    enrich: bool = True
+    seed: int = Field(-1, ge=-1, le=2**31 - 1)
+    start: str = Field("", max_length=2_900_000)
+    strength: float = Field(0.6, ge=0.2, le=0.95)
+
+
+class ArtName(Project):
+    name: str = Field(max_length=90)
+
+
+class ArtSvg(ArtName):
+    svg: str = Field(max_length=300_000)
+
+
+class ArtPng(Project):
+    png: str = Field(max_length=2_900_000)
+    source: str = Field("", max_length=200)
+
+
+@app.post("/api/art/logo")
+def art_logo(b: ArtLogo):
+    pj.project_dir(b.project)
+    return {"job": jobs.start("art", b.project, lambda progress, stop: art.logos(b.project, b.request, b.count, progress, stop))}
+
+
+@app.post("/api/art/picture")
+def art_picture(b: ArtPicture):
+    pj.project_dir(b.project)
+    if b.size not in art.SIZES:
+        raise pj.Bad("Choose a size from the list.")
+    return {"job": jobs.start("art", b.project, lambda progress, stop: art.picture(
+        b.project, b.request, progress, stop, b.size, b.enrich, b.seed, b.start, b.strength))}
+
+
+@app.post("/api/art/svg")
+def art_svg(b: ArtSvg):
+    return art.save_svg(b.project, b.name, b.svg)
+
+
+@app.post("/api/art/render")
+def art_render(b: ArtPng):
+    return art.save_png(b.project, b.png, "render", b.source)
+
+
+@app.post("/api/art/remove")
+def art_remove(b: ArtName):
+    art.remove(b.project, b.name)
+    return art.view(b.project)
 
 
 # ---------- parts that are not in KiCad's own library

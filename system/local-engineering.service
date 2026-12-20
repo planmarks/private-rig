@@ -18,6 +18,8 @@ Environment=HOME=/var/lib/local-engineering
 LoadCredential=engineering-key:/etc/local-ai/engineering.key
 # the key for the online check helper, which downloads datasheets (only when asked; Engineering has no internet)
 LoadCredential=check-key:/etc/local-ai/check.key
+# the key for the image helper (pictures for the Art tab; installed with --images)
+LoadCredential=images-key:/etc/local-ai/images.key
 
 # Projects only: this program can only talk to the computer itself (Ollama and My Space).
 IPAddressDeny=any

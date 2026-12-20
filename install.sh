@@ -8,6 +8,8 @@
 #   sudo bash install.sh --firmware[=esp32,stm32,pico,avr]
 #                                also installs PlatformIO, the tools and debuggers of those chip families (all four: about 5 GB),
 #                                and lets Engineering use USB serial ports and debug probes
+#   sudo bash install.sh --images also installs the image helper for Engineering's Art tab: stable-diffusion.cpp
+#                                (Vulkan) and the Z-Image Turbo model, 4-bit (about 6.7 GB)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -18,12 +20,14 @@ HOST=127.0.0.1
 KICAD=
 CAD=
 FW=
+IMAGES=
 for a in "$@"; do
   case "$a" in
     --lan) HOST=0.0.0.0 ;;
     --kicad) KICAD=1 ;;
     --cad) CAD=1 ;;
     --firmware) FW=esp32,stm32,pico,avr ;;
+    --images) IMAGES=1 ;;
     --firmware=*) FW="${a#--firmware=}"
       echo "$FW" | grep -qE '^(esp32|stm32|pico|avr)(,(esp32|stm32|pico|avr))*$' || { echo "Chip families: esp32, stm32, pico, avr"; exit 1; } ;;
     *) echo "Unknown option: $a"; exit 1 ;;
@@ -90,6 +94,7 @@ id aiprivate >/dev/null 2>&1 || useradd --system -g aiprivate --home-dir /nonexi
 id aicheck >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/local-ai-check --shell /usr/sbin/nologin aicheck
 # Engineering: its projects and the Library to read, no private files and no internet
 id aieng >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin aieng
+id aiimg >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/local-ai-images --shell /usr/sbin/nologin aiimg
 W=/srv/ai-workspace
 for d in "" digests research; do
   install -d -o "$PERSON" -g aiworkspace -m 2770 "$W/$d"
@@ -262,6 +267,45 @@ TasksMax=256
 CONF
 fi
 
+if [ "$IMAGES" ]; then
+  echo "   Installing the image helper (stable-diffusion.cpp and Z-Image Turbo); about 6.7 GB the first time"
+  [ "$(uname -m)" = x86_64 ] || { echo "The image model is only set up here for x86_64 computers."; exit 1; }
+  apt-get install -y -q unzip libvulkan1 vulkan-tools >/dev/null
+  SDTAG=master-1278-f5917dd
+  SDZIP=sd-master-f5917dd-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip
+  SDSUM=428d3af2dd36176cfc1201e48bbeda56a3cf86f67bf5a2b02e23abfa270a8974
+  install -d -m 0755 "$D/sd" "$D/sd/models"
+  if [ "$(cat "$D/sd/version" 2>/dev/null)" != "$SDTAG" ]; then
+    T="$(mktemp -d)"
+    curl -fsSL --retry 3 -o "$T/sd.zip" "https://github.com/leejet/stable-diffusion.cpp/releases/download/$SDTAG/$SDZIP"
+    echo "$SDSUM  $T/sd.zip" | sha256sum -c --quiet || { echo "The stable-diffusion.cpp download did not match its checksum."; exit 1; }
+    unzip -q "$T/sd.zip" -d "$T/x"
+    BIN="$(find "$T/x" -type f -name sd-cli | head -1)"
+    [ "$BIN" ] || { echo "sd-cli was not in the stable-diffusion.cpp download."; exit 1; }
+    find "$D/sd" -maxdepth 1 -type f ! -name version -delete
+    cp -a "$(dirname "$BIN")"/. "$D/sd/"
+    chmod 0755 "$D/sd/sd-cli"
+    echo "$SDTAG" > "$D/sd/version"
+    rm -rf "$T"
+  fi
+  # the model files, each checked against its published SHA-256
+  get_model() {  # name, url, sha256
+    local f="$D/sd/models/$1"
+    [ -f "$f.ok" ] && [ -f "$f" ] && return 0
+    echo "   $1"
+    curl -fL --retry 3 -C - -o "$f.part" "$2" || { echo "$1 did not download; run the installer again to go on."; exit 1; }
+    echo "$3  $f.part" | sha256sum -c --quiet || { rm -f "$f.part"; echo "$1 did not match its checksum; run the installer again."; exit 1; }
+    mv "$f.part" "$f"; touch "$f.ok"; chmod 0644 "$f"
+  }
+  get_model z_image_turbo-Q4_K.gguf https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/main/z_image_turbo-Q4_K.gguf \
+    14b375ab4f226bc5378f68f37e899ef3c2242b8541e61e2bc1aff40976086fbd
+  get_model ae.safetensors https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors \
+    afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38
+  get_model Qwen3-4B-Instruct-2507-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf \
+    3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+  getent group render >/dev/null || groupadd -r render
+fi
+
 echo "5. Starting the services"
 # a key so that only My Space can use the online check helper
 install -d -o root -g root -m 0700 /etc/local-ai
@@ -271,6 +315,9 @@ chmod 0600 /etc/local-ai/check.key
 # and one so that only Engineering can ask My Space for passages
 if [ ! -s /etc/local-ai/engineering.key ]; then (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > /etc/local-ai/engineering.key); fi
 chmod 0600 /etc/local-ai/engineering.key
+# and one so that only Engineering can ask the image helper for pictures
+if [ ! -s /etc/local-ai/images.key ]; then (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > /etc/local-ai/images.key); fi
+chmod 0600 /etc/local-ai/images.key
 sed "s/@HOST@/$HOST/" system/local-ai.service > /etc/systemd/system/local-ai.service
 install -m 0755 system/local-ai-home /usr/local/sbin/local-ai-home  # lets My Space reach Home Assistant, see the README
 cp system/local-private.service system/local-engineering.service system/local-ai-check.service system/local-ai-gpu.service system/local-ai-stop.service system/local-ai-stop.path /etc/systemd/system/
@@ -278,6 +325,12 @@ rm -f /var/lib/local-ai/stop-request
 systemctl daemon-reload
 systemctl enable -q local-ai local-private local-engineering local-ai-check local-ai-gpu local-ai-stop.path
 systemctl restart local-ai local-private local-engineering local-ai-check local-ai-gpu local-ai-stop.path
+if [ -x "$D/sd/sd-cli" ]; then  # the image helper, once installed with --images
+  cp system/local-ai-images.service /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable -q local-ai-images
+  systemctl restart local-ai-images
+fi
 if [ "$HOST" = 0.0.0.0 ] && command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   echo "Your firewall is on. To let home devices in, run this with your own network range:"
   echo "  sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp"
