@@ -153,7 +153,10 @@ def tree(project):
             out.append({"path": n if rel == "." else f"{rel}/{n}", "folder": False, "size": st.st_size, "time": st.st_mtime})
         if len(out) > MOST:
             break
-    return sorted(out[:MOST], key=lambda x: (x["path"].count("/"), not x["folder"], x["path"].lower()))
+    def order(x):  # folders first at each level, and what is in a folder right after it
+        parts = x["path"].split("/")
+        return [(i == len(parts) - 1 and not x["folder"], p.lower()) for i, p in enumerate(parts)]
+    return sorted(out[:MOST], key=order)
 
 
 def read(project, path):

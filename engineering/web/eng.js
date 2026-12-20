@@ -7,7 +7,7 @@ const when = (t) => new Date(t * 1000).toLocaleString("en-GB", { day: "2-digit",
 const size = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
 const ext = (p) => (p.includes(".") ? p.split(".").pop().toLowerCase() : "");
 const IMAGES = ["png", "jpg", "jpeg", "webp"];
-let token = "", kinds = {}, cur = null, open = null, poll = 0, chatJob = "", watched = new Set();
+let token = "", kinds = {}, cur = null, open = null, poll = 0, chatJob = "", watched = new Set(), tab = "files", kc = null, kcPic = "";
 try { token = sessionStorage.getItem("eng") || ""; } catch { /* stays empty */ }
 
 async function call(path, o = {}) {
@@ -103,6 +103,12 @@ function question({ title, text = "", fields = [], ok = "OK", danger = false }) 
     const l = el("label", f.label); const i = el(f.rows ? "textarea" : "input");
     i.id = "ask-" + f.key; l.htmlFor = i.id; if (f.rows) i.rows = f.rows; i.value = f.value || ""; i.maxLength = f.max || 2000;
     if (f.hint) i.placeholder = f.hint;
+    if (f.check) {
+      const c = el("input"); c.type = "checkbox"; c.id = i.id; c.checked = !!f.value;
+      const row = el("label", undefined, "check"); row.htmlFor = c.id; row.append(c, " ", el("strong", f.label));
+      if (f.note) row.append(el("small", " " + f.note, "hint"));
+      got[f.key] = c; $("ask-body").append(row); continue;
+    }
     if (f.options) { const s = el("select"); s.id = i.id; for (const [v, t] of f.options) { const o = el("option", t); o.value = v; s.append(o); } s.value = f.value || f.options[0][0]; got[f.key] = s; $("ask-body").append(l, s); continue; }
     got[f.key] = i; $("ask-body").append(l, i);
   }
@@ -111,7 +117,7 @@ function question({ title, text = "", fields = [], ok = "OK", danger = false }) 
     let yes = false;
     $("ask-form").onsubmit = () => { yes = true; };
     $("ask-cancel").onclick = () => $("ask-dialog").close();
-    $("ask-dialog").onclose = () => done(yes ? Object.fromEntries(Object.entries(got).map(([k, i]) => [k, i.value])) : null);
+    $("ask-dialog").onclose = () => done(yes ? Object.fromEntries(Object.entries(got).map(([k, i]) => [k, i.type === "checkbox" ? i.checked : i.value])) : null);
     $("ask-dialog").showModal();
     (Object.values(got)[0] || $("ask-ok")).focus();
   });
@@ -207,7 +213,7 @@ async function openProject(name) {
   drawJobs(d.jobs);
   for (const j of d.jobs) watched.add(j.id);
   await loadProjects();
-  if (!same) { open = null; say(""); drawOverview(); loadChat(); }
+  if (!same) { open = null; kcPic = ""; say(""); setTab("files"); drawOverview(); loadChat(); }
   else if (open && !d.files.some((f) => f.path === open.path)) { open = null; drawOverview(); }
   if (d.jobs.length) watch();
 }
@@ -230,6 +236,7 @@ function drawTree() {
 }
 
 function drawOverview() {
+  setTab("files");
   const v = $("viewer"); v.textContent = "";
   v.append(el("h2", "About this project"));
   const desc = el("div", undefined, "md"); markdown(cur.card.description || "No description yet.", desc); v.append(desc);
@@ -238,14 +245,28 @@ function drawOverview() {
     const li = el("li");
     if (have.has(n)) li.append(btn(n, act(() => openFile(n)), "link"), cur.hand.includes(n) ? el("small", " changed by hand, kept", "hint") : "");
     else li.append(el("span", n + " ", "hint"), el("small", "not written yet", "hint"));
+    const why = cur.plan.docs.find((d) => d.name === n);
+    if (why) li.append(" ", el("small", why.by === "owner" ? "· your choice" : why.why ? "· " + why.why : "", "hint"),
+      " ", btn("Not needed", act(async () => { await post("/api/project/plan", { name: cur.card.name, doc: n, needed: false }); await refresh(); drawOverview(); }), "small"));
     docs.append(li);
   }
   v.append(el("h3", "Documentation"), docs);
+  const opt = el("ul", undefined, "plain docs");
+  for (const x of cur.plan.docs.filter((d) => !d.needed)) {
+    const li = el("li");
+    li.append(el("span", x.name + " ", "hint"), el("small", "not needed" + (x.why ? ": " + x.why : x.by === "usual" ? " (usual for this kind; not decided yet)" : ""), "hint"),
+      " ", btn("Write it after all", act(async () => { await post("/api/project/plan", { name: cur.card.name, doc: x.name, needed: true }); await refresh(); drawOverview(); }), "small"));
+    opt.append(li);
+  }
+  if (opt.children.length) v.append(el("h3", "Left out"), opt);
+  if (cur.plan.stale) v.append(el("p", "Which documents this project needs is decided again when the documentation is written next.", "hint"));
   if (cur.unread.length) v.append(el("p", `${cur.unread.length} added file${cur.unread.length > 1 ? "s are" : " is"} not read yet. Write the documentation, or use Add files, to read them.`, "hint"));
   v.append(el("p", `Created ${when(cur.card.created)}.`, "hint"));
 }
 
 async function openFile(path) {
+  if (/^kicad\/[^/]+\.kicad_(sch|pcb|pro)$/.test(path)) return setTab("kicad");
+  setTab("files");
   const f = await get("/api/file", { project: cur.card.name, path });
   open = f; drawTree(); say("");
   const v = $("viewer"); v.textContent = "";
@@ -325,9 +346,20 @@ $("new-file").onclick = act(async () => {
 
 // ---------- the project's own buttons
 $("p-docs").onclick = act(async () => {
+  const name = cur.card.name;
+  if (cur.plan.stale) {  // first the AI decides which documents the project needs, so the person can see and change that
+    const j = await waitJob(await startJob("/api/plan", { project: name }), (x) => say(x.step));
+    say("");
+    if (!j || j.state !== "done") { if (j) say(j.error, true); return; }
+    await refresh();
+  }
   const hand = cur.hand.length ? ` Files you changed yourself are kept: ${cur.hand.join(", ")}.` : "";
-  if (!(await question({ title: "Write the documentation?", text: "The AI reads the description, the added files and the chat, and writes each file in turn. On a small computer this takes several minutes." + hand, ok: "Write it" }))) return;
-  await startJob("/api/docs", { project: cur.card.name });
+  const a = await question({ title: "Write the documentation?",
+    text: `Always written: README, TECHNICAL, ROADMAP, BOM, TESTING, OPEN_QUESTIONS and CLAUDE.md. The AI decided on the others below; change any you like. On a small computer this takes several minutes.` + hand,
+    fields: cur.plan.docs.map((x) => ({ key: x.name, label: x.name, check: true, value: x.needed, note: x.by === "owner" ? "(your choice)" : x.why })), ok: "Write it" });
+  if (!a) return;
+  for (const x of cur.plan.docs) if (a[x.name] !== x.needed) await post("/api/project/plan", { name, doc: x.name, needed: a[x.name] });
+  await startJob("/api/docs", { project: name });
 });
 $("p-edit").onclick = act(async () => {
   const a = await question({ title: "Edit the description", fields: [
@@ -375,10 +407,10 @@ function watch() {
         const j = await get("/api/job", { id: i }).catch(() => null);
         if (!j || j.what === "chat") continue;
         if (j.state === "failed") say(j.error, true);
-        else if (j.what === "docs") say(`Written: ${j.result.written.join(", ") || "nothing"}.` + (j.result.kept.length ? ` Kept as you changed them: ${j.result.kept.join(", ")}.` : ""));
+        else if (j.what === "docs") say(`Written: ${j.result.written.join(", ") || "nothing"}.` + (j.result.kept.length ? ` Kept as you changed them: ${j.result.kept.join(", ")}.` : "") + (j.result.skipped.length ? ` Not needed: ${j.result.skipped.join(", ")}.` : ""));
         else if (j.what === "read") say(`Read ${j.result.read} file${j.result.read === 1 ? "" : "s"}.` + (j.result.pictures_waiting ? ` ${j.result.pictures_waiting} picture${j.result.pictures_waiting > 1 ? "s wait" : " waits"} for a picture model: pick one in Settings.` : ""));
       }
-      if (!open) drawOverview();
+      if (!open && tab === "files") drawOverview();
     }
     if (d.jobs.length) watch();
   }, 1500);
@@ -507,3 +539,190 @@ async function drawSettings() {
 }
 
 if (token) opened().catch(() => signedOut()); else signedOut();
+
+// ---------- KiCad: the schematic and the board, as KiCad itself reads them
+function setTab(which) {
+  tab = which;
+  $("tab-files").setAttribute("aria-selected", which === "files"); $("tab-kicad").setAttribute("aria-selected", which === "kicad");
+  $("viewer").hidden = which !== "files"; $("kicad").hidden = which !== "kicad";
+  if (which === "kicad") drawKicad().catch((e) => say(e.message, true));
+}
+$("tab-files").onclick = () => { open = null; drawTree(); drawOverview(); };
+$("tab-kicad").onclick = () => setTab("kicad");
+
+async function kcJob(path, body, after) {
+  const j = await waitJob(await startJob(path, { project: cur.card.name, ...body }), (x) => say(x.step));
+  if (!j) return null;
+  if (j.state === "failed") { say(j.error, true); await drawKicad(); return null; }
+  say(after ? after(j.result) : "Done.");
+  await drawKicad();
+  return j.result;
+}
+const problemList = (list) => {
+  const ul = el("ul", undefined, "plain problems");
+  for (const p of list.slice(0, 60)) {
+    const li = el("li"); li.append(el("span", p.severity, "sev " + p.severity), " " + p.text);
+    if (p.where.length) li.append(el("small", " · " + p.where.join("; "), "hint"));
+    ul.append(li);
+  }
+  if (list.length > 60) ul.append(el("li", `and ${list.length - 60} more`, "hint"));
+  return ul;
+};
+function askChat(text) { $("chat-q").value = text; $("chat-q").focus(); $("eng-chat").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+
+async function drawKicad() {
+  const name = cur.card.name;
+  kc = await get("/api/kicad", { project: name });
+  if (tab !== "kicad" || !cur || cur.card.name !== name) return;
+  const box = $("kicad"); box.textContent = "";
+  const st = kc.status;
+  if (!st.installed) {
+    box.append(el("h2", "KiCad"), el("p", "KiCad is not installed on this computer. Install it with Local AI's installer (it downloads about 1.5 GB):"),
+      el("pre", "sudo bash install.sh --kicad"), el("p", "Then reload this page.", "hint"));
+    return;
+  }
+  const head = el("div", undefined, "file-head");
+  head.append(el("h2", "KiCad"), el("small", `KiCad ${st.version}` + (st.board ? "" : " · boards cannot be made here (no pcbnew)"), "hint"));
+  box.append(head);
+  if (!kc.library) {
+    const p = el("p", "KiCad's parts library is not indexed yet. The AI needs it to choose parts; it takes about a minute, once.", "hint");
+    box.append(p, btn("Index the library", act(async () => {
+      const j = await waitJob((await post("/api/kicad/library", {})).job, (x) => say(x.step));
+      say(j && j.state === "done" ? "The library is indexed." : j ? j.error : "", j && j.state === "failed"); drawKicad();
+    }), "main"));
+  }
+  if (!kc.files) {
+    box.append(el("p", "This project has no KiCad project yet. Start an empty one and draw in KiCad yourself, or let the AI propose a schematic from the documentation (ELECTRONICS.md and BOM.csv). You see the proposal before anything is drawn."));
+    const t = el("div", undefined, "tools");
+    t.append(btn("Let the AI propose the schematic", act(() => kcJob("/api/kicad/draft", { request: "" }, () => "The proposal is ready: look at it below.")), "main"),
+      btn("Start an empty KiCad project", act(async () => { await post("/api/kicad/start", { project: name }); await refresh(); drawKicad(); })));
+    box.append(t);
+    drawProposal(box);
+    return;
+  }
+  box.append(el("p", `Open ${kc.files.pro} in KiCad to work on it yourself. Close the schematic or board in KiCad before the AI changes it.`, "hint"));
+  if (kc.open.length) box.append(el("p", `Open in KiCad now: ${kc.open.join(", ")}. The AI will not change these until you close them.`, "error"));
+  if (kc.problem) box.append(el("p", kc.problem, "error"));
+  if (kc.changes && kc.changes.length) {
+    const c = el("div", undefined, "notice");
+    c.append(el("h3", "Changed in KiCad since the AI last worked on it"));
+    const ul = el("ul"); for (const x of kc.changes) ul.append(el("li", x)); c.append(ul);
+    c.append(el("p", "The AI sees these changes in the chat and in its next proposal.", "hint"), btn("Noted", act(async () => { await post("/api/kicad/seen", { project: name }); drawKicad(); }), "small"));
+    box.append(c);
+  }
+  drawProposal(box);
+
+  // ask the AI
+  const ask = el("div", undefined, "ask-ai");
+  const ta = el("textarea"); ta.id = "kc-ask"; ta.rows = 2; ta.maxLength = 4000; ta.placeholder = "For example: add a status LED on STAT with a 1k resistor to VBUS";
+  const lab = el("label", "Ask the AI to change the schematic"); lab.htmlFor = ta.id;
+  const t = el("div", undefined, "tools");
+  t.append(btn("Propose the change", act(async () => { if (!ta.value.trim()) return ta.focus(); await kcJob("/api/kicad/draft", { request: ta.value }, () => "The proposal is ready: look at it above."); })),
+    btn("Complete it from the documentation", act(() => kcJob("/api/kicad/draft", { request: "" }, () => "The proposal is ready: look at it above."))),
+    btn("Undo the last change", act(async () => {
+      if (!(await question({ title: "Undo the last change to the schematic?", text: "The schematic goes back to the copy kept before the last change. Changes you made in KiCad since then are lost.", ok: "Undo", danger: true }))) return;
+      await post("/api/kicad/undo", { project: name }); say("The schematic is back to its earlier version."); drawKicad();
+    }), "small"));
+  ask.append(lab, ta, t); box.append(ask);
+
+  // the schematic
+  box.append(el("h3", `Schematic · ${kc.parts.length} parts`));
+  const pic = el("div", undefined, "kc-pic");
+  pic.append(btn(kcPic ? "Draw it again" : "Show the schematic", act(async () => {
+    const r = await call("/api/kicad/preview?" + new URLSearchParams({ project: name }));
+    if (kcPic) URL.revokeObjectURL(kcPic);
+    kcPic = URL.createObjectURL(await r.blob()); drawKicad();
+  }), "small"));
+  if (kcPic) { const im = el("img", undefined, "sch"); im.src = kcPic; im.alt = "The schematic, drawn by KiCad"; pic.append(im); }
+  box.append(pic);
+  if (kc.parts.length) {
+    const rows = [["Part", "Value", "Footprint", "Datasheet"]];
+    const t2 = el("table"), tr = el("tr");
+    for (const h of rows[0]) tr.append(el("th", h)); t2.append(tr);
+    for (const p of kc.parts) {
+      const r = el("tr");
+      r.append(el("td", p.ref), el("td", p.value), el("td", p.footprint || "none yet", p.footprint ? "" : "hint"));
+      const ds = el("td");
+      if (/^https?:\/\//.test(p.datasheet)) ds.append(btn("Get it", act(() => kcJob("/api/kicad/datasheet", { url: p.datasheet, name: p.value || p.ref }, (x) => `Saved ${x.path}. The AI can read it now.`)), "small"));
+      else ds.append(el("span", "—", "hint"));
+      r.append(ds); t2.append(r);
+    }
+    const w = el("div", undefined, "table-wrap"); w.append(t2); box.append(w);
+    const nets = el("details"); nets.append(el("summary", `${kc.nets.length} nets`));
+    const ul = el("ul", undefined, "plain small-list");
+    for (const n of kc.nets) ul.append(el("li", `${n.name}: ${n.nodes.map((x) => x[0] + ":" + x[1]).join(", ")}`));
+    nets.append(ul); box.append(nets);
+  }
+  const erc = kc.checks.erc;
+  const t3 = el("div", undefined, "tools");
+  t3.append(btn("Check the schematic (ERC)", act(() => kcJob("/api/kicad/check", { what: "erc" }, (x) => `${x.problems.length} problems found.`))));
+  if (erc && erc.problems.length) t3.append(btn("Ask the AI about these", () => askChat("KiCad's schematic check found these problems. Which matter, and how do I fix them?"), "small"));
+  box.append(t3);
+  if (erc) box.append(el("p", `Checked ${when(erc.time)}: ${erc.problems.length ? `${erc.errors} errors, ${erc.problems.length - erc.errors} warnings.` : "no problems."}`, "hint"), problemList(erc.problems));
+
+  // the board
+  const b = kc.board;
+  box.append(el("h3", "Board"));
+  if (b && !b.error) box.append(el("p", `${b.footprints.length} footprints, ${b.tracks} tracks, ${b.vias} vias, ${b.copper_layers} copper layers` + (b.size ? `, ${b.size[0]} × ${b.size[1]} mm.` : ", no outline yet.")));
+  else if (b && b.error) box.append(el("p", b.error, "error"));
+  else box.append(el("p", "No board yet. Make it from the schematic: the parts are placed beside each other with their connections; you place and route them in KiCad.", "hint"));
+  const t4 = el("div", undefined, "tools");
+  if (st.board) t4.append(btn(b ? "Update the board from the schematic" : "Make the board from the schematic", act(() => kcJob("/api/kicad/board", {}, (x) =>
+    [x.added.length ? `Added ${x.added.join(", ")}.` : "", x.updated.length ? `Changed: ${x.updated.join("; ")}.` : "", x.removed.length ? `Taken off: ${x.removed.join(", ")}.` : "",
+      x.missing.length ? `Not placed: ${x.missing.join("; ")}.` : "", `${x.drc.unrouted} connections still to route.`].filter(Boolean).join(" ")))));
+  if (b) t4.append(btn("Check the board (DRC)", act(() => kcJob("/api/kicad/check", { what: "drc" }, (x) => `${x.problems.length + x.parity.length} problems, ${x.unrouted} connections not routed.`))));
+  box.append(t4);
+  const drc = kc.checks.drc;
+  if (drc && b) {
+    box.append(el("p", `Checked ${when(drc.time)}: ${drc.problems.length + drc.parity.length} problems, ${drc.unrouted} connections not routed.`, "hint"), problemList([...drc.parity, ...drc.problems]));
+    if (drc.problems.length + drc.parity.length) box.append(btn("Ask the AI about these", () => askChat("KiCad's board check found these problems. Which matter, and how do I fix them?"), "small"));
+  }
+
+  // files for making it
+  box.append(el("h3", "Files for ordering and building"));
+  box.append(el("p", "Schematic PDF, BOM, netlist" + (b ? ", and for the board the Gerber and drill files in one zip (what PCB makers ask for), the placement file and a picture." : ".") + " They go to kicad/out.", "hint"));
+  box.append(btn("Make the files", act(() => kcJob("/api/kicad/outputs", {}, (x) => `Made ${x.made.length} files in kicad/out.` + (x.failed.length ? ` Not made: ${x.failed.join("; ")}` : "")))));
+
+  // the library
+  box.append(el("h3", "KiCad's library"));
+  const sr = el("div", undefined, "tools"), q = el("input"); q.id = "kc-q"; q.placeholder = "TP4056, USB-C receptacle, 0805 resistor…"; q.maxLength = 200;
+  const kind = el("select"); kind.id = "kc-kind"; kind.setAttribute("aria-label", "What to search");
+  for (const [v, tx] of [["symbols", "Parts"], ["footprints", "Footprints"]]) { const o = el("option", tx); o.value = v; kind.append(o); }
+  const found = el("div", undefined, "kc-found");
+  const go = act(async () => {
+    if (!q.value.trim()) return;
+    const got = await get("/api/kicad/search", { q: q.value, kind: kind.value });
+    found.textContent = "";
+    if (!got.length) found.append(el("p", "Nothing found.", "hint"));
+    for (const x of got) {
+      const row = el("div", undefined, "row");
+      if (kind.value === "footprints") { row.append(el("span", `${x.footprint} · ${x.pads} pads · ${x.description}`)); found.append(row); continue; }
+      row.append(el("span", `${x.lib_id} · ${x.description}` + (x.footprints.length ? ` · ${x.footprints[0]}` : "")));
+      row.append(btn("Add to the schematic", act(async () => {
+        const r = await post("/api/kicad/edit", { project: name, steps: [{ do: "add", lib_id: x.lib_id, footprint: x.footprints[0] || "" }] });
+        say([...r.done, ...r.problems].join(". ") + ". Connect it in KiCad, or ask the AI."); drawKicad();
+      }), "small"));
+      if (/^https?:\/\//.test(x.datasheet)) row.append(btn("Get the datasheet", act(() => kcJob("/api/kicad/datasheet", { url: x.datasheet, name: x.lib_id.split(":")[1] }, (y) => `Saved ${y.path}.`)), "small"));
+      found.append(row);
+    }
+  });
+  q.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); go(); } });
+  sr.append(q, kind, btn("Search", go));
+  const ql = el("label", "Search for a part or footprint"); ql.htmlFor = q.id;
+  if (kc.library) box.append(ql, sr, found, el("p", "Datasheets are downloaded through the online check helper, only when you press the button; Engineering itself has no internet.", "hint"));
+}
+
+function drawProposal(box) {
+  const p = kc.proposal;
+  if (!p) return;
+  const d = el("div", undefined, "notice proposal");
+  d.append(el("h3", "The AI's proposal"), el("p", p.request ? `For: ${p.request}` : "From the documentation.", "hint"));
+  const ol = el("ol"); for (const x of p.readable) ol.append(el("li", x)); d.append(ol);
+  if (p.problems.length) { d.append(el("p", "Left out:", "hint")); const ul = el("ul"); for (const x of p.problems) ul.append(el("li", x)); d.append(ul); }
+  if (p.notes) { const n = el("div", undefined, "md"); markdown("**To check:** " + p.notes, n); d.append(n); }
+  const t = el("div", undefined, "tools");
+  t.append(btn("Apply it to the schematic", act(() => kcJob("/api/kicad/apply", {}, (x) =>
+    `Done: ${x.done.length} changes.` + (x.problems.length ? ` Not done: ${x.problems.join(" ")}` : "") + ` KiCad's check: ${x.erc.errors} errors, ${x.erc.problems.length - x.erc.errors} warnings.`)), "main"),
+    btn("Discard it", act(async () => { await post("/api/kicad/discard", { project: cur.card.name }); drawKicad(); })));
+  d.append(t); box.append(d);
+}

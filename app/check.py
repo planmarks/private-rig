@@ -477,6 +477,23 @@ class Piece(BaseModel):
     length: int = Field(gt=0, le=32_000_000)
 
 
+class Sheet(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+
+
+@app.post("/datasheet")
+def datasheet(b: Sheet):
+    """A part's datasheet for Engineering, which has no internet itself. PDFs only, at most 40 MB."""
+    try:
+        data, _ = fetch(b.url, max_bytes=40_000_000, kinds=("application/pdf", "application/octet-stream", "binary/octet-stream"),
+                        seconds=90)
+    except FetchError as e:
+        raise HTTPException(502, f"The datasheet could not be downloaded: {e}")
+    if not data.startswith(b"%PDF"):
+        raise HTTPException(415, "That address gives a web page, not a PDF. Open it in your browser and add the PDF yourself.")
+    return Response(data, media_type="application/pdf")
+
+
 @app.post("/map/part")
 def map_part(b: Piece):
     if not MAP_FILES.fullmatch(b.url):

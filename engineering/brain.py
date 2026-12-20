@@ -260,6 +260,12 @@ def project_texts(project):
                 out.append((x["path"], t))
         elif k in pj.EDIT and x["size"] <= pj.SMALL:
             out.append((x["path"], pj.locate(project, x["path"]).read_bytes().decode("utf-8", "replace")))
+    try:  # the KiCad schematic and board, as KiCad itself reads them
+        from . import kicad
+        if kicad.files(project) and kicad.status()["installed"]:
+            out.append(("KiCad schematic and board", kicad.summary(project)))
+    except Exception:  # noqa: BLE001  KiCad's state is extra; the chat works without it
+        pass
     return out
 
 
@@ -399,7 +405,19 @@ def describe_picture(project, path, stop=lambda: False):
 # ---------- the documentation
 
 COMMON = ["README.md", "TECHNICAL.md", "ROADMAP.md", "BOM.csv", "TESTING.md", "OPEN_QUESTIONS.md"]
-EXTRA = {"device": ["ELECTRONICS.md", "FIRMWARE.md"], "part": ["MECHANICAL.md"], "enclosure": ["MECHANICAL.md"], "other": []}
+# written only when the project has that side: the model decides first, and the owner can change each answer
+OPTIONAL = {
+    "ELECTRONICS.md": "the project has electronics: a circuit board, charger, power supply, sensors, LEDs or wiring",
+    "FIRMWARE.md": "the project has a microcontroller, processor or other programmable chip that runs code written for it",
+    "SOFTWARE.md": "the project needs a program outside the device: a phone or PC app, a server, a dashboard or scripts",
+    "MECHANICAL.md": "the project has physical parts to make or assemble: a housing, bracket, mount, printed or machined parts",
+    "SAFETY.md": "the project has real risks: lithium batteries, mains or high voltage, high current, heat, moving parts, "
+                 "pressure, lasers, or use by children",
+}
+USUAL = {"device": ["ELECTRONICS.md"], "part": ["MECHANICAL.md"], "enclosure": ["MECHANICAL.md"], "other": []}
+PLAN_SCHEMA = {"type": "object", "properties": {"docs": {"type": "array", "items": {"type": "object", "properties": {
+    "name": {"type": "string", "enum": list(OPTIONAL)}, "needed": {"type": "boolean"}, "why": {"type": "string"}},
+    "required": ["name", "needed", "why"]}}}, "required": ["docs"]}
 WHAT = {
     "README.md": "the project description: what it is, who it is for, what problem it solves, the main features, and the "
                  "current state. Start with '# <project name>'.",
@@ -414,6 +432,10 @@ WHAT = {
                       "mounting holes).",
     "FIRMWARE.md": "the firmware plan: microcontroller, toolchain (for example PlatformIO, ESP-IDF, STM32Cube, Pico SDK), modules "
                    "and their jobs, states, timing, how it is flashed and debugged, and the first program to write.",
+    "SOFTWARE.md": "the software outside the device: what runs where (phone, PC, server), how it talks to the device "
+                   "(protocol, messages), the screens or commands, and the toolchain.",
+    "SAFETY.md": "the safety: every hazard (a table: hazard, when it happens, how bad, how it is prevented), the protections "
+                 "in the design, the limits never to exceed, safe handling, charging, storage and disposal, and standards that apply.",
     "MECHANICAL.md": "the mechanical design: overall sizes, wall thickness, material and how it is made (3D printing, CNC, sheet "
                      "metal, moulding), tolerances, fasteners (with sizes), how it opens and is assembled, cut-outs, and for an "
                      "enclosure how the board is held and cooled.",
@@ -425,8 +447,68 @@ BOM_SCHEMA = {"type": "object", "properties": {"rows": {"type": "array", "items"
 BOM_HEAD = ["Item", "Qty", "Value or spec", "Manufacturer", "Part number", "Package or footprint", "Supplier", "Notes"]
 
 
+def _plan_key(project):
+    c = pj.card(project)
+    sources = sorted(x["path"] for x in pj.tree(project) if x["path"].startswith("sources/") and not x["folder"])
+    return pj.sha("\n".join([c.get("kind", ""), c.get("description", ""), *sources]).encode())
+
+
+def plan(project):
+    """Each optional document: {name, needed, why, by: "ai" | "owner" | "usual"}, and whether it is out of date."""
+    c = pj.card(project)
+    got = c.get("plan") if isinstance(c.get("plan"), dict) else {}
+    usual = USUAL.get(c.get("kind"), [])
+    out = []
+    for name in OPTIONAL:
+        x = got.get(name) if isinstance(got.get(name), dict) else None
+        out.append({"name": name, "needed": bool(x["needed"]), "why": str(x.get("why", "")), "by": x.get("by", "ai")} if x else
+                   {"name": name, "needed": name in usual, "why": "", "by": "usual"})
+    stale = c.get("plan_key") != _plan_key(project) or any(x["by"] == "usual" for x in out)
+    return {"docs": out, "stale": stale}
+
+
+def choose_doc(project, name, needed):
+    """The owner's own answer for one optional document (None hands it back to the model)."""
+    if name not in OPTIONAL:
+        raise pj.Bad("That is not one of the optional documents.")
+    c = pj.card(project)
+    got = dict(c.get("plan") or {})
+    if needed is None:
+        got.pop(name, None)
+    else:
+        got[name] = {"needed": bool(needed), "why": "Your choice.", "by": "owner"}
+    pj.update_card(project, plan=got)
+
+
+def make_plan(project, stop=lambda: False, base=None):
+    """Lets the model decide which optional documents the project needs. The owner's own answers stay."""
+    c = pj.card(project)
+    keep = {k: v for k, v in (c.get("plan") or {}).items() if isinstance(v, dict) and v.get("by") == "owner"}
+    ask = [n for n in OPTIONAL if n not in keep]
+    got = {}
+    if ask:
+        menu = "\n".join(f"- {n}: needed when {OPTIONAL[n]}" for n in ask)
+        d = _json("docs", ENGINEER + " You decide which optional documents a project needs, before they are written. A document is "
+                  "needed only when the project clearly has that side; do not add one just in case. For example a circuit with no "
+                  "programmable chip needs no firmware document, and a bare circuit board with no housing needs no mechanical one.",
+                  (base or material(project))[:9000] + f"\n\nOptional documents:\n{menu}\n\nFor each one, say if this project needs it, and why "
+                  "in one short sentence.", PLAN_SCHEMA, 800, stop)
+        for x in d.get("docs") or []:
+            if isinstance(x, dict) and x.get("name") in ask and isinstance(x.get("needed"), bool):
+                got[x["name"]] = {"needed": x["needed"], "why": re.sub(r"\s+", " ", str(x.get("why", "")))[:200], "by": "ai"}
+        if not got:
+            raise Trouble("The model could not decide which documents are needed. Try again, or pick a bigger model for "
+                          "documentation in Settings.")
+        usual = USUAL.get(c.get("kind"), [])
+        for n in ask:  # one the model left out: what is usual for the kind
+            got.setdefault(n, {"needed": n in usual, "why": "Usual for this kind of project (the model did not say).", "by": "ai"})
+    pj.update_card(project, plan={**got, **keep}, plan_key=_plan_key(project))
+    return plan(project)
+
+
 def doc_list(project):
-    return COMMON + EXTRA.get(pj.card(project).get("kind"), []) + ["CLAUDE.md"]
+    """The documents this project gets, in order."""
+    return COMMON + [x["name"] for x in plan(project)["docs"] if x["needed"]] + ["CLAUDE.md"]
 
 
 def _changed_by_hand(project, name):
@@ -465,7 +547,8 @@ def _claude_md(project):
     files = [x["path"] for x in pj.tree(project) if not x["folder"]]
     roles = {"README.md": "what the project is", "TECHNICAL.md": "requirements and technical choices", "ROADMAP.md": "phases and tasks",
              "BOM.csv": "bill of materials", "TESTING.md": "test plan", "OPEN_QUESTIONS.md": "decisions still to make",
-             "ELECTRONICS.md": "electronics design", "FIRMWARE.md": "firmware plan", "MECHANICAL.md": "mechanical design"}
+             "ELECTRONICS.md": "electronics design", "FIRMWARE.md": "firmware plan", "MECHANICAL.md": "mechanical design",
+             "SOFTWARE.md": "software outside the device", "SAFETY.md": "hazards and protections"}
     todo = []
     try:
         todo = re.findall(r"(?m)^\s*- \[ \] (.+)$", pj.locate(project, "ROADMAP.md").read_text(encoding="utf-8"))[:8]
@@ -484,10 +567,8 @@ def _claude_md(project):
     return t
 
 
-def write_docs(project, progress, stop=lambda: False, only=None):
-    """Writes the documentation, one file at a time. Files changed by hand are kept. Returns {written, kept}."""
-    names = [n for n in doc_list(project) if not only or n in only]
-    written, kept = [], []
+def material(project):
+    """What the model is given to write from: the owner's words and files, the chat's decisions, and reference passages."""
     c = pj.card(project)
     talk = "\n".join(f"Q: {t['q'][:400]}\nA: {t['a'][:800]}" for t in chats(project)[-6:])
     sources = []
@@ -499,6 +580,19 @@ def write_docs(project, progress, stop=lambda: False, only=None):
     base = brief(project) + "\n\n" + ("What the owner gave (read from files):\n" + "\n".join(sources)[:7000] + "\n\n" if sources else "") + \
         ("Decisions from the project chat:\n" + talk[-2500:] + "\n\n" if talk else "") + \
         ("Reference passages:\n" + "\n\n".join(f"({label})\n{text}" for label, text in outside) + "\n\n" if outside else "")
+    return base
+
+
+def write_docs(project, progress, stop=lambda: False, only=None):
+    """Decides which documents are needed (when that is not decided yet), then writes them one at a time. Files changed by
+    hand are kept. Returns {written, kept, skipped}."""
+    base = material(project)
+    if plan(project)["stale"]:
+        progress("Deciding which documents are needed")
+        make_plan(project, stop, base)
+    names = [n for n in doc_list(project) if not only or n in only]
+    skipped = [x["name"] for x in plan(project)["docs"] if not x["needed"] and (not only or x["name"] in only)]
+    written, kept = [], []
     for i, name in enumerate(names):
         if stop():
             raise Trouble("Stopped.")
@@ -531,7 +625,7 @@ def write_docs(project, progress, stop=lambda: False, only=None):
                 raise Trouble(f"The model wrote almost nothing for {name}. Try again, or pick a bigger model in Settings.")
             _write_doc(project, name, text + "\n")
         written.append(name)
-    return {"written": written, "kept": kept}
+    return {"written": written, "kept": kept, "skipped": skipped}
 
 
 def rewrite(project, path, instruction, stop=lambda: False):

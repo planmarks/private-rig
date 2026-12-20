@@ -50,8 +50,10 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
 
 - **Projects:** start one from a description, documents (PDF, Word, EPUB, text) and pictures. Each project is an
   ordinary folder in `/srv/ai-workspace/engineering`, which you can open in a file manager, an editor or Claude Code.
-- **Documentation:** the AI writes README, TECHNICAL, ROADMAP, BOM.csv, TESTING and OPEN_QUESTIONS, plus ELECTRONICS and
-  FIRMWARE for a device, or MECHANICAL for a part or enclosure. A file you changed yourself is never written over.
+- **Documentation:** the AI always writes README, TECHNICAL, ROADMAP, BOM.csv, TESTING and OPEN_QUESTIONS. First it
+  decides which others the project needs (ELECTRONICS, FIRMWARE, SOFTWARE, MECHANICAL, SAFETY) and says why; you see that
+  list before anything is written and can tick or untick each one. A LiPo charger with no microcontroller gets no
+  FIRMWARE.md, for example. A file you changed yourself is never written over.
   CLAUDE.md tells Claude Code what the project is: run `claude` in the project folder to hand the work on.
 - **Files:** Markdown and BOM tables are shown readable. Edit any text file, or ask the AI to change it: its version is
   only a proposal until you save it. Earlier versions are kept in the project's `.eng/versions`.
@@ -62,7 +64,22 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
   chosen (for example qwen2.5vl or gemma3).
 - It runs as its own user (`aieng`) with no internet and no access to your private folders. Deleted projects can be
   restored until you delete them for good.
-- Later: KiCad (phase 2), 3D models with STL export and a viewer (phase 3), firmware, scanning, PCB debugging, renders.
+- **KiCad** (install it with `sudo bash install.sh --kicad`): each project can have a KiCad project in `kicad/`. Work in
+  KiCad as usual; the KiCad tab reads the files between commands and lists what you changed by hand, and the AI sees that.
+  - The AI proposes a schematic from the documentation, or a change you describe. It chooses parts only from KiCad's own
+    libraries, with their real pins; parts or footprints that do not exist are left out and listed. You see the
+    proposal and apply it, or not. Connections are short wires to named net labels, so your own drawing stays as it is.
+  - Before each change a copy is kept (Undo puts it back). KiCad itself loads every changed file; a file it cannot load
+    is never left behind. Nothing is changed while the file is open in KiCad.
+  - KiCad's checks (ERC for the schematic, DRC for the board, with the schematic compared), and "Ask the AI about these".
+  - The board from the schematic: new parts are placed beside the board with their connections, parts you placed keep
+    their place, and an outline is drawn the first time. You place and route in KiCad.
+  - Files for ordering: schematic PDF, BOM, netlist, Gerber and drill files in one zip, placement file, and a picture
+    (the picture needs a screen, so it may be missing on a computer without one). They go to `kicad/out`.
+  - Search KiCad's parts and footprints, add a part to the schematic, and get a part's datasheet into `sources/`, where
+    the AI reads it. The first use indexes the libraries (a minute or two, once).
+  - Not yet: simulation, automatic routing.
+- Later: 3D models with STL export and a viewer (phase 3), firmware, scanning, PCB debugging, renders.
 
 ## Obsidian (on Linux)
 
@@ -524,8 +541,10 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Incognito (only when you run it): see below for what goes where. Passwords never leave the computer.
 - Chosen models are downloaded from Ollama or Hugging Face.
-- Engineering: nothing. It talks only to Ollama and My Space on the same computer. Claude Code, if you use it on a
-  project, is online and sends what it reads to Anthropic.
+- Engineering: nothing by itself. It talks only to Ollama and My Space on the same computer. When you press "Get the
+  datasheet", the datasheet's address (from KiCad's library) goes to the online check helper, which downloads that PDF;
+  nothing else is sent. Claude Code, if you use it on a project, is online and sends what it reads to Anthropic.
+- KiCad (`--kicad`) is installed from the KiCad team's package source on Launchpad (ppa:kicad/kicad-10.0-releases).
 - Home: My Space talks only to the one Home Assistant address you allow with `local-ai-home`, on your home network.
 
 ## Add your own library files

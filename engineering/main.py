@@ -15,7 +15,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app import auth, config
 
-from . import brain, jobs
+from . import brain, design, jobs
+from . import kicad as kc
 from . import projects as pj
 
 auth.AGE = 12 * 3600
@@ -164,9 +165,10 @@ def purge(b: Id):
 def project(name: str):
     pj.project_dir(name)
     c = pj.card(name)
-    return {"card": {k: v for k, v in c.items() if k != "written"}, "files": pj.tree(name), "docs": brain.doc_list(name),
-            "jobs": jobs.running(name), "unread": pj.unread_sources(name), "path": str(pj.root() / name),
-            "hand": [n for n in brain.doc_list(name) if brain._changed_by_hand(name, n)]}
+    docs = brain.doc_list(name)
+    return {"card": {k: v for k, v in c.items() if k not in ("written", "plan", "plan_key")}, "files": pj.tree(name), "docs": docs,
+            "plan": brain.plan(name), "jobs": jobs.running(name), "unread": pj.unread_sources(name), "path": str(pj.root() / name),
+            "hand": [n for n in docs if brain._changed_by_hand(name, n)]}
 
 
 class Card(BaseModel):
@@ -181,6 +183,18 @@ def project_edit(b: Card):
         raise pj.Bad("Pick what kind of project it is.")
     pj.update_card(b.name, kind=b.kind, description=b.description.strip())
     return {"ok": True}
+
+
+class Choice(BaseModel):
+    name: str = Name
+    doc: str = Field(max_length=40)
+    needed: bool | None = None  # None: let the model decide again
+
+
+@app.post("/api/project/plan")
+def project_plan(b: Choice):
+    brain.choose_doc(b.name, b.doc, b.needed)
+    return brain.plan(b.name)
 
 
 # ---------- files
@@ -299,6 +313,18 @@ def write_docs(b: Docs):
     return {"job": jobs.start("docs", b.project, work)}
 
 
+@app.post("/api/plan")
+def make_plan(b: Project):
+    pj.project_dir(b.project)
+    reader = _read_sources(b.project)
+
+    def work(progress, stop):
+        reader(progress, stop)
+        progress("Deciding which documents are needed")
+        return brain.make_plan(b.project, stop)
+    return {"job": jobs.start("plan", b.project, work)}
+
+
 class Rewrite(Project):
     path: str = Field(max_length=1000)
     instruction: str = Field(min_length=1, max_length=2000)
@@ -341,6 +367,163 @@ def chat_clear(b: Project):
     pj.project_dir(b.project)
     brain.clear_chat(b.project)
     return {"ok": True}
+
+
+# ---------- KiCad
+
+@app.get("/api/kicad")
+def kicad_view(project: str):
+    pj.project_dir(project)
+    st = kc.status()
+    out = {"status": st, "library": st["installed"] and kc.library_ready(), "files": None, "proposal": design.proposal(project)}
+    f = kc.files(project) if st["installed"] else None
+    if not f:
+        return out
+    base = pj.project_dir(project)
+    out["files"] = {k: v.relative_to(base).as_posix() for k, v in f.items() if v.exists()}
+    out["open"] = kc.open_in_kicad(project)
+    try:
+        net = kc.netlist(project)
+        out["parts"] = [p for p in net["parts"] if not p["ref"].startswith("#")]
+        out["nets"] = [{"name": n["name"], "nodes": n["nodes"]} for n in net["nets"] if not n["name"].startswith("unconnected-")]
+        out["board"] = kc.board_summary(project)
+        out["changes"] = kc.changes(project)
+    except kc.Trouble as e:
+        out["problem"] = str(e)
+    out["checks"] = kc.checks(project)
+    return out
+
+
+@app.post("/api/kicad/start")
+def kicad_start(b: Project):
+    with kc.busy(b.project):
+        kc.start(b.project)
+        kc.mark_seen(b.project)
+    return {"ok": True}
+
+
+@app.post("/api/kicad/library")
+def kicad_library(_: dict = None):
+    kc.need()
+    return {"job": jobs.start("kicad-library", "", lambda progress, stop: kc.build_library(progress, stop), gpu=False)}
+
+
+@app.get("/api/kicad/search")
+def kicad_search(q: str, kind: str = "symbols"):
+    if len(q) > 200:
+        raise pj.Bad("Search with fewer words.")
+    if not kc.library_ready():
+        raise pj.Bad("KiCad's libraries are not indexed yet.")
+    if kind == "footprints":
+        return kc.search_footprints(q, 30)
+    return [{**x, "footprints": kc.footprint_options(x)} for x in kc.search_symbols(q, 30)]
+
+
+def _kicad_job(what, project, fn):
+    pj.project_dir(project)
+    kc.need()
+
+    def work(progress, stop):
+        with kc.busy(project):
+            return fn(progress)
+    return {"job": jobs.start("kicad:" + what, project, work, gpu=False)}
+
+
+class Check(Project):
+    what: str = Field(pattern="^(erc|drc)$")
+
+
+@app.post("/api/kicad/check")
+def kicad_check(b: Check):
+    return _kicad_job(b.what, b.project, lambda progress: (progress("Checking…"), (kc.erc if b.what == "erc" else kc.drc)(b.project))[1])
+
+
+@app.post("/api/kicad/board")
+def kicad_board(b: Project):
+    def fn(progress):
+        got = kc.update_board(b.project, progress)
+        kc.mark_seen(b.project)
+        progress("Checking the board")
+        got["drc"] = kc.drc(b.project)
+        return got
+    return _kicad_job("board", b.project, fn)
+
+
+@app.post("/api/kicad/outputs")
+def kicad_outputs(b: Project):
+    return _kicad_job("outputs", b.project, lambda progress: kc.outputs(b.project, progress))
+
+
+@app.get("/api/kicad/preview")
+def kicad_preview(project: str, sheet: int = 0):
+    with kc.busy(project):
+        got = kc.preview(project)
+    if not 0 <= sheet < len(got):
+        raise pj.Bad("There is no such sheet.")
+    return Response(got[sheet][1], media_type="image/svg+xml", headers={"x-sheets": str(len(got))})
+
+
+class Draft(Project):
+    request: str = Field("", max_length=4000)
+
+
+@app.post("/api/kicad/draft")
+def kicad_draft(b: Draft):
+    pj.project_dir(b.project)
+    kc.need()
+    return {"job": jobs.start("kicad:draft", b.project, lambda progress, stop: design.draft(b.project, b.request, progress, stop))}
+
+
+@app.post("/api/kicad/apply")
+def kicad_apply(b: Project):
+    pj.project_dir(b.project)
+    kc.need()
+    return {"job": jobs.start("kicad:apply", b.project, lambda progress, stop: design.apply_proposal(b.project, progress), gpu=False)}
+
+
+@app.post("/api/kicad/discard")
+def kicad_discard(b: Project):
+    design.drop_proposal(b.project)
+    return {"ok": True}
+
+
+class Steps(Project):
+    steps: list[dict] = Field(max_length=50)
+
+
+@app.post("/api/kicad/edit")
+def kicad_edit(b: Steps):
+    """A change the person asks for on the page (such as adding a part from the library search)."""
+    with kc.busy(b.project):
+        got = kc.apply(b.project, b.steps)
+        kc.mark_seen(b.project)
+    return got
+
+
+@app.post("/api/kicad/undo")
+def kicad_undo(b: Project):
+    with kc.busy(b.project):
+        got = kc.undo(b.project)
+        kc.mark_seen(b.project)
+    return got
+
+
+@app.post("/api/kicad/seen")
+def kicad_seen(b: Project):
+    kc.mark_seen(b.project)
+    return {"ok": True}
+
+
+class Sheet(Project):
+    url: str = Field(max_length=2000)
+    name: str = Field("", max_length=120)
+
+
+@app.post("/api/kicad/datasheet")
+def kicad_datasheet(b: Sheet):
+    pj.project_dir(b.project)
+    return {"job": jobs.start("datasheet", b.project, lambda progress, stop: (
+        progress("Downloading the datasheet"), design.datasheet(b.project, b.url, b.name))[1], gpu=False)}
 
 
 @app.get("/api/job")

@@ -12,8 +12,12 @@ Restart=on-failure
 RestartSec=5
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=LOCALAI_STATE=/var/lib/local-engineering
+# KiCad keeps its own settings in its home folder
+Environment=HOME=/var/lib/local-engineering
 # the key My Space asks for before it hands over passages from the folders allowed in Settings
 LoadCredential=engineering-key:/etc/local-ai/engineering.key
+# the key for the online check helper, which downloads datasheets (only when asked; Engineering has no internet)
+LoadCredential=check-key:/etc/local-ai/check.key
 
 # Projects only: this program can only talk to the computer itself (Ollama and My Space).
 IPAddressDeny=any
@@ -42,7 +46,7 @@ LockPersonality=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
-MemoryMax=2G
+MemoryMax=3G
 TasksMax=64
 
 [Install]

@@ -3,6 +3,7 @@
 # On Windows, use install-windows.cmd instead.
 #   sudo bash install.sh         page opens on this computer only
 #   sudo bash install.sh --lan   page also opens from other devices at home
+#   sudo bash install.sh --kicad also installs KiCad 10 for Engineering (about 1.5 GB)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -10,11 +11,14 @@ cd "$(dirname "$(readlink -f "$0")")"
 PERSON="${SUDO_USER:-}"
 [ -n "$PERSON" ] && [ "$PERSON" != root ] || { echo "Run this with sudo from your normal account."; exit 1; }
 HOST=127.0.0.1
-case "${1:-}" in
-  --lan) HOST=0.0.0.0 ;;
-  "") ;;
-  *) echo "Unknown option: $1"; exit 1 ;;
-esac
+KICAD=
+for a in "$@"; do
+  case "$a" in
+    --lan) HOST=0.0.0.0 ;;
+    --kicad) KICAD=1 ;;
+    *) echo "Unknown option: $a"; exit 1 ;;
+  esac
+done
 
 WSL=
 grep -qi microsoft /proc/version && WSL=1
@@ -41,6 +45,16 @@ yes_to() { local a; read -r -p "$1 [Y/n] " a || a=n; case "$a" in [Nn]*) return 
 echo "1. Installing system packages"
 apt-get update -q
 apt-get install -y -q python3 python3-venv curl acl zstd fonts-crosextra-carlito
+if [ "$KICAD" ] && ! { command -v kicad-cli >/dev/null && kicad-cli version 2>/dev/null | grep -qE '^(9|1[0-9])\.'; }; then
+  # KiCad for Engineering, from the KiCad team's own package source; the 3D models (several GB) are left out
+  if grep -qiE '^ID(_LIKE)?=.*(ubuntu|linuxmint)' /etc/os-release; then
+    apt-get install -y -q software-properties-common
+    add-apt-repository -y ppa:kicad/kicad-10.0-releases
+    apt-get update -q
+  fi
+  apt-get install -y -q --no-install-recommends kicad kicad-symbols kicad-footprints kicad-templates python3
+  kicad-cli version >/dev/null || { echo "KiCad did not install. Engineering works without it; try again later."; }
+fi
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Python 3.10 or newer is needed."; exit 1; }
 
 echo "   Checking this computer"

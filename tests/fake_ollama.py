@@ -32,6 +32,28 @@ def reply(b):
         return json.dumps({"facts": [
             {"question": 1, "claim": "Bees make honey.", "quote": "Bees make honey from nectar"},
             {"question": 1, "claim": "Invented claim.", "quote": "this sentence is not on the page"}]})
+    if "parts" in props and "search" in json.dumps(props):  # Engineering: which parts a schematic needs
+        return json.dumps({"parts": [{"name": "U1", "what": "LiPo charger", "search": "MCP73831", "value": "MCP73831"},
+                                     {"name": "R1", "what": "charge current", "search": "resistor", "value": "2k"},
+                                     {"name": "C1", "what": "input capacitor", "search": "capacitor", "value": "4.7u"},
+                                     {"name": "X9", "what": "nothing", "search": "zzqqxx"}]})
+    if "steps" in props:  # Engineering: the schematic, as steps
+        return json.dumps({"steps": [
+            {"do": "add", "ref": "U1", "lib_id": "Battery_Management:MCP73831-2-OT", "value": "MCP73831"},
+            {"do": "add", "ref": "R1", "lib_id": "Device:R", "value": "2k", "footprint": "Resistor_SMD:R_0805_2012Metric"},
+            {"do": "add", "ref": "C1", "lib_id": "Device:C", "value": "4.7u", "footprint": "No_Such:Footprint"},
+            {"do": "add", "ref": "Q9", "lib_id": "Made_Up:Part"},
+            {"do": "connect", "net": "VBUS", "pins": ["U1:VDD", "C1:1"]},
+            {"do": "connect", "net": "GND", "pins": ["U1:VSS", "C1:2", "R1:2"]},
+            {"do": "connect", "net": "PROG", "pins": ["U1:PROG", "R1:1"]},
+            {"do": "connect", "net": "VBAT", "pins": ["U1:3", "bad pin"]},
+            {"do": "connect", "net": "", "pins": ["U1:1"]}], "notes": "Check the charge current."})
+    if "docs" in props:  # Engineering decides which documents a project needs
+        chip = bool(re.search(r"ESP32|STM32|RP2040", user))
+        return json.dumps({"docs": [{"name": "ELECTRONICS.md", "needed": True, "why": "It is a circuit."},
+                                    {"name": "FIRMWARE.md", "needed": chip, "why": "A chip runs code." if chip else "No chip runs code."},
+                                    {"name": "SAFETY.md", "needed": "LiPo" in user, "why": "Lithium cells."},
+                                    {"name": "EVIL.md", "needed": True, "why": "x"}]})
     if "rows" in props:  # Engineering's bill of materials
         return json.dumps({"rows": [{"item": "ESP32-S3 module", "qty": 1, "spec": "8 MB flash", "mpn": "to choose"},
                                     {"item": "=HYPERLINK(1)", "qty": 2}, {"item": "", "qty": 1}]})

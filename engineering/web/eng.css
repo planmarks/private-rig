@@ -57,7 +57,21 @@ label.check { display:flex; align-items:center; gap:8px; margin:6px 0; }
 .row span { flex:1; }
 #ask-text { white-space:pre-line; overflow-wrap:anywhere; }
 #ask-body label, #new-form label:not(.check) { display:block; font-weight:600; margin:10px 0 3px; }
-#ask-body input, #ask-body textarea, #ask-body select, #new-form input:not([type=checkbox]), #new-form textarea, #new-form select { width:100%; }
+#ask-body input:not([type=checkbox]), #ask-body textarea, #ask-body select, #new-form input:not([type=checkbox]), #new-form textarea, #new-form select { width:100%; }
 button.danger-fill { background:var(--bad); color:#fff; }
 #login { max-width:460px; margin:40px auto; padding:24px; border-radius:26px; }
 #login input { width:100%; margin:6px 0 12px; }
+.tabs { display:flex; gap:6px; margin:0 4px 10px; }
+.tabs button { border-radius:999px; }
+.tabs button[aria-selected="true"] { background:var(--solid); outline:2px solid var(--main); }
+.notice { border:1px solid var(--line); background:var(--card); border-radius:16px; padding:10px 14px; margin:10px 0; }
+.notice h3 { margin:2px 0 6px; } .proposal { outline:2px solid var(--main); }
+.ask-ai textarea { width:100%; } .ask-ai label { display:block; font-weight:600; margin:10px 0 3px; }
+img.sch { width:100%; background:#fff; border-radius:12px; border:1px solid var(--line); margin-top:8px; }
+ul.problems li { padding:3px 0; } .sev { font-size:.75rem; font-weight:700; text-transform:uppercase; padding:1px 6px; border-radius:6px; background:var(--field); }
+.sev.error { background:var(--bad); color:#fff; }
+.small-list { font-size:.85rem; } .small-list li { padding:1px 0; overflow-wrap:anywhere; }
+#kc-q { flex:1; min-width:220px; }
+.kc-found .row span { overflow-wrap:anywhere; }
+#ask-body label.check { margin:8px 0; flex-wrap:wrap; } #ask-body label.check small { flex-basis:100%; margin-left:26px; }
+#kc-kind { width:auto; flex:none; }

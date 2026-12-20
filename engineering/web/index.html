@@ -68,7 +68,12 @@
       </div>
       <div id="p-jobs" role="status"></div>
       <p id="p-msg" role="status"></p>
-      <div id="viewer" class="panel"></div>
+      <div class="tabs" role="tablist" aria-label="Project parts">
+        <button id="tab-files" type="button" role="tab" aria-selected="true" aria-controls="viewer">Files and documentation</button>
+        <button id="tab-kicad" type="button" role="tab" aria-selected="false" aria-controls="kicad">KiCad</button>
+      </div>
+      <div id="viewer" class="panel" role="tabpanel" aria-labelledby="tab-files"></div>
+      <div id="kicad" class="panel" role="tabpanel" aria-labelledby="tab-kicad" hidden></div>
     </div>
     <div id="settings" class="panel" hidden></div>
   </section>
