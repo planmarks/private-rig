@@ -60,7 +60,10 @@ async def guard(req: Request, call_next):
     path = req.url.path
     if path.startswith("/api/"):
         # the key travels in a header, not a cookie, so the chat program can never receive it
-        if path != "/api/login" and not auth.valid(token(req)):
+        if path == "/api/engineering/find":  # Engineering, with its own key: see engineering_find below
+            if not _engineering_ok(req):
+                return JSONResponse({"detail": "Not allowed"}, 403)
+        elif path != "/api/login" and not auth.valid(token(req)):
             return JSONResponse({"detail": "Please log in"}, 401)
         if req.method == "POST" and not RAW.fullmatch(path):
             size = req.headers.get("content-length", "")
@@ -92,6 +95,39 @@ async def denied(_, e):
 @app.exception_handler(OSError)
 async def broken(_, e):
     return JSONResponse({"detail": f"The disk refused: {e.strerror or type(e).__name__}"}, 500)
+
+
+# ---------- Engineering (port 8083) may search a few folders, with a key only the two programs know
+
+ENGINEERING = {"documents", "projects", "work", "notes", "portfolio"}
+
+
+def engineering_key():
+    import os
+    d = os.environ.get("CREDENTIALS_DIRECTORY")
+    if d and (Path(d) / "engineering-key").is_file():
+        return (Path(d) / "engineering-key").read_text().strip()
+    return os.environ.get("LOCALAI_ENGINEERING_KEY", "")
+
+
+def _engineering_ok(req):
+    import hmac
+    k = engineering_key()
+    return len(k) >= 32 and hmac.compare_digest(req.headers.get("x-engineering-key", ""), k)
+
+
+class EngFind(BaseModel):
+    q: str = Field(min_length=1, max_length=500)
+    folders: list[str] = Field(max_length=10)
+
+
+@app.post("/api/engineering/find")
+def engineering_find(b: EngFind):
+    """Passages for Engineering's AI, only from the folders it may read. Never About me, Companies, Inbox or Essays."""
+    tops = sorted(set(b.folders) & ENGINEERING)
+    if not tops:
+        return []
+    return [{"path": x["path"], "text": x["text"]} for x in ask.find(b.q, [], "", 6000, tops)]
 
 
 class Login(BaseModel):

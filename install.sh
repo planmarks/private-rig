@@ -60,6 +60,8 @@ getent group aiprivate >/dev/null || groupadd --system aiprivate
 id aiprivate >/dev/null 2>&1 || useradd --system -g aiprivate --home-dir /nonexistent --shell /usr/sbin/nologin aiprivate
 # the Incognito check helper: internet, no files. Its own folder keeps GHunt's Google sign-in.
 id aicheck >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/local-ai-check --shell /usr/sbin/nologin aicheck
+# Engineering: its projects and the Library to read, no private files and no internet
+id aieng >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin aieng
 W=/srv/ai-workspace
 for d in "" digests research; do
   install -d -o "$PERSON" -g aiworkspace -m 2770 "$W/$d"
@@ -79,13 +81,22 @@ for d in "$K" "$W/invoices"; do
   find "$d" -type d -exec setfacl -m "d:u:$PERSON:rwX,d:g:aiprivate:rwX,d:o::-" {} +
 done
 install -d -o root -g aiworkspace -m 2775 /srv/ai-library
+E="$W/engineering"
+[ ! -L "$E" ] || { echo "Stopped: $E is a link. Replace it with a normal folder."; exit 1; }
+install -d -o "$PERSON" -g aieng -m 2770 "$E"
+setfacl -m u:aieng:--x "$W"
+setfacl -R -P -m "u:$PERSON:rwX,g:aieng:rwX,o::-" "$E"
+find "$E" -type d -exec setfacl -m "d:u:$PERSON:rwX,d:g:aieng:rwX,d:o::-" {} +
+# Engineering reads the Library, now and what is added later
+setfacl -R -P -m u:aieng:rX /srv/ai-library
+find /srv/ai-library -type d -exec setfacl -m d:u:aieng:rX {} +
 
 echo "3. Installing the program"
 D=/opt/local-ai
 install -d -m 0755 "$D"
 [ -z "$FIRST" ] || touch "$MARK"
-rm -rf "$D/app" "$D/web" "$D/assets" "$D/private"
-cp -r app private web assets requirements.txt "$D/"
+rm -rf "$D/app" "$D/web" "$D/assets" "$D/private" "$D/engineering"
+cp -r app private engineering web assets requirements.txt "$D/"
 [ -x "$D/venv/bin/pip" ] || python3 -m venv "$D/venv"
 "$D/venv/bin/pip" install -q --disable-pip-version-check -r "$D/requirements.txt"
 # reading answers aloud (Kokoro). Its package asks for Python up to 3.13, but it is plain Python and the parts it uses
@@ -105,7 +116,7 @@ osint maigret maigret==0.6.7 || echo "   Note: Maigret could not be installed. I
 { osint ghunt --no-deps ghunt==2.3.4 && osint ghunt -r system/ghunt-requirements.txt; } ||
   echo "   Note: GHunt could not be installed. Incognito works without it; run this again later."
 python3 app/hardware.py --json > "$D/hardware.json"
-"$D/venv/bin/python" -m compileall -q "$D/app" "$D/private"
+"$D/venv/bin/python" -m compileall -q "$D/app" "$D/private" "$D/engineering"
 chown -R root:root "$D"
 chmod -R u=rwX,go=rX "$D"
 rm -f /usr/local/bin/local-ai-wikipedia  # replaced by the Options page
@@ -120,6 +131,12 @@ install -d -o aiprivate -g aiprivate -m 0700 /var/lib/local-private
 if [ ! -f /var/lib/local-private/auth.json ]; then
   echo "My Space holds your private files. Choose a DIFFERENT password from the AI page."
   until (cd "$D" && runuser -u aiprivate -- env LOCALAI_STATE=/var/lib/local-private "$D/venv/bin/python" -m app.auth My Space); do echo "Try again."; done
+fi
+
+install -d -o aieng -g aieng -m 0700 /var/lib/local-engineering
+if [ ! -f /var/lib/local-engineering/auth.json ] && [ -f /var/lib/local-private/auth.json ]; then
+  # Engineering opens with the My Space password (only its salted fingerprint is copied)
+  install -o aieng -g aieng -m 0600 /var/lib/local-private/auth.json /var/lib/local-engineering/auth.json
 fi
 
 if [ -f interests-saved.yaml ] && [ ! -s "$W/digests/interests.yaml" ]; then
@@ -154,19 +171,22 @@ install -d -o root -g root -m 0700 /etc/local-ai
 if [ ! -s /etc/local-ai/check.key ]; then (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " 
 " > /etc/local-ai/check.key); fi
 chmod 0600 /etc/local-ai/check.key
+# and one so that only Engineering can ask My Space for passages
+if [ ! -s /etc/local-ai/engineering.key ]; then (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > /etc/local-ai/engineering.key); fi
+chmod 0600 /etc/local-ai/engineering.key
 sed "s/@HOST@/$HOST/" system/local-ai.service > /etc/systemd/system/local-ai.service
 install -m 0755 system/local-ai-home /usr/local/sbin/local-ai-home  # lets My Space reach Home Assistant, see the README
-cp system/local-private.service system/local-ai-check.service system/local-ai-gpu.service system/local-ai-stop.service system/local-ai-stop.path /etc/systemd/system/
+cp system/local-private.service system/local-engineering.service system/local-ai-check.service system/local-ai-gpu.service system/local-ai-stop.service system/local-ai-stop.path /etc/systemd/system/
 rm -f /var/lib/local-ai/stop-request
 systemctl daemon-reload
-systemctl enable -q local-ai local-private local-ai-check local-ai-gpu local-ai-stop.path
-systemctl restart local-ai local-private local-ai-check local-ai-gpu local-ai-stop.path
+systemctl enable -q local-ai local-private local-engineering local-ai-check local-ai-gpu local-ai-stop.path
+systemctl restart local-ai local-private local-engineering local-ai-check local-ai-gpu local-ai-stop.path
 if [ "$HOST" = 0.0.0.0 ] && command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   echo "Your firewall is on. To let home devices in, run this with your own network range:"
   echo "  sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp"
 fi
 
-for s in local-ai:8080 local-private:8081 local-ai-check:8082; do
+for s in local-ai:8080 local-private:8081 local-ai-check:8082 local-engineering:8083; do
   OK=
   for _ in $(seq 20); do
     curl -s -o /dev/null "http://127.0.0.1:${s#*:}/" && OK=1 && break
@@ -185,11 +205,15 @@ if ! net; then
 elif net -p IPAddressDeny=any -p IPAddressAllow=127.0.0.1; then
   echo "PROBLEM: the internet block does not work on this computer. Stopping My Space."; systemctl disable -q --now local-private; exit 1
 fi
-echo "   Good: the web-reading program cannot see your private files."
+if systemd-run -q --wait --pipe -p User=aieng ls "$K" >/dev/null 2>&1; then
+  echo "PROBLEM: Engineering can see your private files. Stopping it."; systemctl disable -q --now local-engineering; exit 1
+fi
+echo "   Good: the web-reading program and Engineering cannot see your private files."
 
 echo
 echo "Done. Open http://localhost:8080 on this computer."
 echo "My Space: http://localhost:8081 (only on this computer)"
+echo "Engineering: http://localhost:8083 (only on this computer; the My Space password opens it)"
 if [ "$HOST" = 0.0.0.0 ]; then echo "From another home device: http://$(hostname -I | awk '{print $1}'):8080"; fi
 command -v ollama >/dev/null || echo "Ollama is missing. Install it before using the AI."
 [ "$WSL" ] || echo "Log out of Ubuntu and back in once, so you can open the files the AI saves."

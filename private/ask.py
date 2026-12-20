@@ -223,9 +223,9 @@ def _old(path):
     return any(re.match(r"old\b", p.lower()) for p in path.split("/"))
 
 
-def find(question, phrases, scope, room=TOTAL):
-    """The best passages from the chosen part of My Space, as [{path, time, old, text}]."""
-    tops = tops_of(scope)
+def find(question, phrases, scope, room=TOTAL, tops=None):
+    """The best passages from the chosen part of My Space, as [{path, time, old, text}]. tops, if given, are the folders."""
+    tops = tops or tops_of(scope)
     own = words(question)
     extra = [w for w in words(" ".join(phrases)) if w not in own]
     rows = store.passages_from(own + extra, tops)

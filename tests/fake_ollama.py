@@ -32,6 +32,9 @@ def reply(b):
         return json.dumps({"facts": [
             {"question": 1, "claim": "Bees make honey.", "quote": "Bees make honey from nectar"},
             {"question": 1, "claim": "Invented claim.", "quote": "this sentence is not on the page"}]})
+    if "rows" in props:  # Engineering's bill of materials
+        return json.dumps({"rows": [{"item": "ESP32-S3 module", "qty": 1, "spec": "8 MB flash", "mpn": "to choose"},
+                                    {"item": "=HYPERLINK(1)", "qty": 2}, {"item": "", "qty": 1}]})
     if "phrases" in props:
         return json.dumps({"phrases": ["honey"]})
     if "queries" in props:

@@ -44,6 +44,26 @@ Open http://localhost:8081 on the same computer, or click My Space. It has its o
 - It opens only on the same computer, also when the rest is opened with `--lan`.
 - There is no backup yet. Keep your own copies of important files.
 
+## Engineering (projects)
+
+Open http://localhost:8083 on the same computer. The My Space password opens it (copied once, at the first install).
+
+- **Projects:** start one from a description, documents (PDF, Word, EPUB, text) and pictures. Each project is an
+  ordinary folder in `/srv/ai-workspace/engineering`, which you can open in a file manager, an editor or Claude Code.
+- **Documentation:** the AI writes README, TECHNICAL, ROADMAP, BOM.csv, TESTING and OPEN_QUESTIONS, plus ELECTRONICS and
+  FIRMWARE for a device, or MECHANICAL for a part or enclosure. A file you changed yourself is never written over.
+  CLAUDE.md tells Claude Code what the project is: run `claude` in the project folder to hand the work on.
+- **Files:** Markdown and BOM tables are shown readable. Edit any text file, or ask the AI to change it: its version is
+  only a proposal until you save it. Earlier versions are kept in the project's `.eng/versions`.
+- **Chat:** per project. It reads the project's files, the Library and the My Space folders you allow in Settings
+  (Documents, Projects, Work, Notes, Portfolio; never About me, Companies, Inbox or Essays).
+- **Settings:** a model for each job (chat, documentation, pictures, code), how much it reads at once, and model
+  downloads from Ollama or Hugging Face (`hf.co/<user>/<repo>:Q4_K_M`). Pictures are read only when a picture model is
+  chosen (for example qwen2.5vl or gemma3).
+- It runs as its own user (`aieng`) with no internet and no access to your private folders. Deleted projects can be
+  restored until you delete them for good.
+- Later: KiCad (phase 2), 3D models with STL export and a viewer (phase 3), firmware, scanning, PCB debugging, renders.
+
 ## Obsidian (on Linux)
 
 1. Install it: `sudo snap install obsidian --classic`
@@ -467,6 +487,8 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | Offline libraries and added documents | `/srv/ai-library` |
 | Search index of the documents | `/var/lib/local-ai/library.db` |
 | My Space password, search index, earlier versions | `/var/lib/local-private` |
+| Engineering projects | `/srv/ai-workspace/engineering` |
+| Engineering password, settings, Library index | `/var/lib/local-engineering` |
 | Program | `/opt/local-ai` |
 | Settings, password, search key | `/var/lib/local-ai` |
 | Password vault (encrypted), Incognito results | `knowledge/me/.password-vault`, `knowledge/me/.incognito.json` |
@@ -502,6 +524,8 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Incognito (only when you run it): see below for what goes where. Passwords never leave the computer.
 - Chosen models are downloaded from Ollama or Hugging Face.
+- Engineering: nothing. It talks only to Ollama and My Space on the same computer. Claude Code, if you use it on a
+  project, is online and sends what it reads to Anthropic.
 - Home: My Space talks only to the one Home Assistant address you allow with `local-ai-home`, on your home network.
 
 ## Add your own library files

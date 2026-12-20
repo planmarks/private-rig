@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engineering</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/eng.css">
+</head>
+<body>
+<header>
+  <strong>Engineering</strong>
+  <nav id="nav" hidden>
+    <button id="go-projects" type="button" aria-current="page">Projects</button>
+    <button id="go-settings" type="button">Settings</button>
+    <button id="lock" type="button">Lock</button>
+  </nav>
+</header>
+
+<main id="login-box">
+  <section id="login" hidden>
+    <h1>Engineering</h1>
+    <p class="hint">Your engineering projects. This part cannot reach the internet: it talks only to the AI models on this computer.</p>
+    <form id="login-form">
+      <label for="pw">Password (the same as My Space)</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <button class="main">Open</button>
+    </form>
+    <p id="login-error" class="error" role="alert"></p>
+  </section>
+</main>
+
+<div id="ide" hidden>
+  <aside id="eng-side" aria-label="Projects and files">
+    <div class="side-head">
+      <h2>Projects</h2>
+      <button id="new-project" type="button" class="main small">New project</button>
+    </div>
+    <ul id="project-list" class="plain"></ul>
+    <button id="show-deleted" type="button" class="link">Deleted projects</button>
+    <div id="files-box" hidden>
+      <div class="side-head"><h2>Files</h2><button id="new-file" type="button" class="small">New file</button></div>
+      <ul id="file-tree" class="plain tree"></ul>
+    </div>
+  </aside>
+
+  <section id="center" aria-label="Project">
+    <div id="eng-welcome" class="panel">
+      <h1>Engineering</h1>
+      <p>Start a project by describing it, or by adding documents and pictures. The AI model on this computer writes the
+        project documentation: description, technical description, roadmap, BOM, test plan, open questions, and for devices the
+        electronics and firmware plans.</p>
+      <p class="hint">Every project is an ordinary folder you can open in a file manager, an editor or Claude Code.</p>
+    </div>
+    <div id="project" hidden>
+      <div class="proj-head">
+        <div>
+          <h1 id="p-name"></h1>
+          <p id="p-kind" class="hint"></p>
+        </div>
+        <div class="tools">
+          <button id="p-docs" type="button" class="main">Write the documentation</button>
+          <button id="p-add" type="button">Add files</button>
+          <button id="p-edit" type="button">Edit description</button>
+          <button id="p-claude" type="button">Open in Claude Code</button>
+          <button id="p-delete" type="button" class="danger">Delete</button>
+        </div>
+      </div>
+      <div id="p-jobs" role="status"></div>
+      <p id="p-msg" role="status"></p>
+      <div id="viewer" class="panel"></div>
+    </div>
+    <div id="settings" class="panel" hidden></div>
+  </section>
+
+  <aside id="eng-chat" aria-label="Project chat" hidden>
+    <div class="side-head"><h2>Chat</h2><button id="chat-clear" type="button" class="small">Start over</button></div>
+    <div id="chat-log" aria-live="polite"></div>
+    <form id="chat-form">
+      <label for="chat-q" class="hint">Ask about this project. The AI reads its files, the Library and the My Space folders you allow.</label>
+      <textarea id="chat-q" rows="3" maxlength="4000" placeholder="For example: Which MCU fits best, and why?"></textarea>
+      <div class="tools"><button class="main" id="chat-go">Send</button><button id="chat-stop" type="button" hidden>Stop</button></div>
+    </form>
+  </aside>
+</div>
+
+<input id="pick" type="file" multiple hidden accept=".pdf,.docx,.odt,.epub,.txt,.md,.csv,.png,.jpg,.jpeg,.webp">
+
+<dialog id="new-dialog" aria-labelledby="new-title">
+  <form id="new-form" method="dialog">
+    <h2 id="new-title">New project</h2>
+    <label for="n-name">Name</label>
+    <input id="n-name" maxlength="120" required placeholder="Weather station enclosure">
+    <label for="n-kind">Kind</label>
+    <select id="n-kind"></select>
+    <label for="n-desc">Describe it</label>
+    <textarea id="n-desc" rows="7" maxlength="20000" placeholder="What it is, what it must do, sizes, where it is used, the chips or materials you have in mind…"></textarea>
+    <label for="n-files">Documents and pictures (optional)</label>
+    <input id="n-files" type="file" multiple accept=".pdf,.docx,.odt,.epub,.txt,.md,.csv,.png,.jpg,.jpeg,.webp">
+    <label class="check"><input id="n-write" type="checkbox" checked> Write the documentation now</label>
+    <p id="new-msg" class="error" role="alert"></p>
+    <div class="tools"><button class="main" id="new-ok">Create</button><button type="button" id="new-cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="ask-dialog" aria-labelledby="ask-title">
+  <form id="ask-form" method="dialog">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text"></p>
+    <div id="ask-body"></div>
+    <div class="tools"><button class="main" id="ask-ok">OK</button><button type="button" id="ask-cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<script src="/eng.js"></script>
+</body>
+</html>

@@ -1,0 +1,418 @@
+"""Engineering: projects for parts, enclosures and devices, with an AI model that writes their documentation.
+
+Like My Space, this program is closed off from the internet; it talks only to Ollama and My Space on this computer.
+"""
+import secrets
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from app import auth, config
+
+from . import brain, jobs
+from . import projects as pj
+
+auth.AGE = 12 * 3600
+HERE = Path(__file__).resolve().parent
+PAGES = {"": HERE / "web/index.html", "eng.js": HERE / "web/eng.js", "eng.css": HERE / "web/eng.css",
+         "style.css": HERE.parent / "web/style.css"}
+HOSTS = {"localhost", "127.0.0.1"}
+RAW = {"/api/upload"}
+
+
+@asynccontextmanager
+async def start(_):
+    from app import docs  # its own index of the Library, kept in this program's folder
+    threading.Thread(target=docs.forever, daemon=True).start()
+    yield
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=start)
+
+
+def token(req):
+    return req.headers.get("authorization", "").removeprefix("Bearer ")
+
+
+@app.middleware("http")
+async def guard(req: Request, call_next):
+    host = urlsplit("//" + req.headers.get("host", "")).hostname or ""
+    if host not in HOSTS:
+        return JSONResponse({"detail": "Open this page on the computer at http://localhost:8083"}, 403)
+    if req.method not in ("GET", "HEAD", "POST"):
+        return JSONResponse({"detail": "Not allowed"}, 405)
+    path = req.url.path
+    if path.startswith("/api/"):
+        if path != "/api/login" and not auth.valid(token(req)):
+            return JSONResponse({"detail": "Please log in"}, 401)
+        if req.method == "POST" and path not in RAW:
+            size = req.headers.get("content-length", "")
+            if not size.isdigit() or int(size) > 3_000_000:
+                return JSONResponse({"detail": "Too long"}, 413)
+            if not req.headers.get("content-type", "").startswith("application/json"):
+                return JSONResponse({"detail": "JSON only"}, 415)
+    r = await call_next(req)
+    r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                                            "img-src blob: data:; frame-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.exception_handler(pj.Bad)
+async def bad(_, e):
+    return JSONResponse({"detail": str(e)}, 400)
+
+
+@app.exception_handler(brain.Trouble)
+async def trouble(_, e):
+    return JSONResponse({"detail": str(e)}, 503)
+
+
+@app.exception_handler(PermissionError)
+async def denied(_, e):
+    return JSONResponse({"detail": "This program may not open or change that. Run the installer again to fix file permissions."}, 403)
+
+
+@app.exception_handler(OSError)
+async def broken(_, e):
+    return JSONResponse({"detail": f"The disk refused: {e.strerror or type(e).__name__}"}, 500)
+
+
+class Login(BaseModel):
+    password: str = Field(max_length=500)
+
+
+@app.post("/api/login")
+def login(b: Login, req: Request):
+    try:
+        t = auth.login(b.password, req.client.host)
+    except PermissionError:
+        raise HTTPException(429, "Too many wrong tries. Wait 5 minutes.")
+    if not t:
+        raise HTTPException(401, "Wrong password")
+    return {"token": t}
+
+
+@app.post("/api/logout")
+def logout(req: Request):
+    auth.logout(token(req))
+    return {"ok": True}
+
+
+# ---------- projects
+
+Name = Field(max_length=120)
+
+
+@app.get("/api/projects")
+def project_list():
+    return {"projects": pj.projects(), "kinds": pj.KINDS, "root": str(pj.root())}
+
+
+class NewProject(BaseModel):
+    name: str = Name
+    kind: str = Field(max_length=20)
+    description: str = Field("", max_length=20_000)
+    write: bool = False  # write the documentation as soon as the sources are read
+
+
+@app.post("/api/projects")
+def project_new(b: NewProject):
+    name = pj.create(b.name, b.kind, b.description)
+    return {"name": name}
+
+
+class One(BaseModel):
+    name: str = Name
+
+
+@app.post("/api/projects/delete")
+def project_delete(b: One):
+    if jobs.running(b.name):
+        raise pj.Bad("The AI is working on this project. Wait for it, or stop it, first.")
+    return {"id": pj.delete(b.name)}
+
+
+@app.get("/api/deleted")
+def deleted():
+    return pj.deleted()
+
+
+class Id(BaseModel):
+    id: str = Field(max_length=200)
+
+
+@app.post("/api/deleted/restore")
+def restore(b: Id):
+    return {"name": pj.restore(b.id)}
+
+
+@app.post("/api/deleted/purge")
+def purge(b: Id):
+    pj.purge(b.id)
+    return {"ok": True}
+
+
+@app.get("/api/project")
+def project(name: str):
+    pj.project_dir(name)
+    c = pj.card(name)
+    return {"card": {k: v for k, v in c.items() if k != "written"}, "files": pj.tree(name), "docs": brain.doc_list(name),
+            "jobs": jobs.running(name), "unread": pj.unread_sources(name), "path": str(pj.root() / name),
+            "hand": [n for n in brain.doc_list(name) if brain._changed_by_hand(name, n)]}
+
+
+class Card(BaseModel):
+    name: str = Name
+    kind: str = Field(max_length=20)
+    description: str = Field(max_length=20_000)
+
+
+@app.post("/api/project/edit")
+def project_edit(b: Card):
+    if b.kind not in pj.KINDS:
+        raise pj.Bad("Pick what kind of project it is.")
+    pj.update_card(b.name, kind=b.kind, description=b.description.strip())
+    return {"ok": True}
+
+
+# ---------- files
+
+@app.get("/api/file")
+def file(project: str, path: str):
+    return pj.read(project, path)
+
+
+@app.get("/api/raw")
+def raw(project: str, path: str):
+    p = pj.locate(project, path)
+    if not p.is_file():
+        raise pj.Bad("That file is gone.")
+    k = pj.kind(p.name)
+    media = pj.IMAGES.get(k) or ("application/pdf" if k == "pdf" else "application/octet-stream")
+    return FileResponse(p, media_type=media)
+
+
+class Save(BaseModel):
+    project: str = Name
+    path: str = Field(max_length=1000)
+    text: str = Field(max_length=pj.SMALL)
+    hash: str | None = Field(None, max_length=64)
+
+
+@app.post("/api/file/save")
+def file_save(b: Save):
+    return {"hash": pj.save(b.project, b.path, b.text, b.hash)}
+
+
+class NewFile(BaseModel):
+    project: str = Name
+    path: str = Field(max_length=1000)
+
+
+@app.post("/api/file/new")
+def file_new(b: NewFile):
+    if pj.locate(b.project, b.path).exists():
+        raise pj.Bad("That file exists already.")
+    return {"hash": pj.save(b.project, b.path, "")}
+
+
+@app.post("/api/file/remove")
+def file_remove(b: NewFile):
+    pj.remove_file(b.project, b.path)
+    return {"ok": True}
+
+
+@app.post("/api/upload")
+async def upload(req: Request, project: str, name: str):
+    size = req.headers.get("content-length", "")
+    if not size.isdigit() or int(size) > pj.BIG:
+        raise HTTPException(413, "Files can be up to 200 MB.")
+    to = pj.upload_target(project, name)
+    tmp, got = to.with_name(f".up-{secrets.token_hex(6)}"), 0
+    try:
+        with open(tmp, "xb") as f:
+            async for chunk in req.stream():
+                got += len(chunk)
+                if got > int(size):
+                    raise HTTPException(413, "The file is bigger than it said.")
+                await run_in_threadpool(f.write, chunk)
+        if got != int(size):
+            raise HTTPException(400, "The upload stopped early. Try again.")
+        to = pj.upload_target(project, to.name)  # it may have been added meanwhile
+        tmp.rename(to)
+    finally:
+        tmp.unlink(missing_ok=True)
+    pj.update_card(project)
+    return {"path": "sources/" + to.name}
+
+
+# ---------- the AI's work, as jobs
+
+class Project(BaseModel):
+    project: str = Name
+
+
+def _read_sources(project):
+    def work(progress, stop):
+        todo, pics = pj.unread_sources(project), 0
+        for n, path in enumerate(todo, 1):
+            if stop():
+                raise brain.Trouble("Stopped.")
+            progress(f"Reading {path.split('/', 1)[1]} ({n} of {len(todo)})")
+            if pj.kind(path) in pj.IMAGES:
+                if not brain.chosen()["vision"]:
+                    pics += 1
+                    continue
+                brain.describe_picture(project, path, stop)
+            else:
+                pj.read_document(project, path)
+        return {"read": len(todo) - pics, "pictures_waiting": pics}
+    return work
+
+
+@app.post("/api/read")
+def read_sources(b: Project):
+    pj.project_dir(b.project)
+    return {"job": jobs.start("read", b.project, _read_sources(b.project))}
+
+
+class Docs(Project):
+    only: list[str] = Field([], max_length=20)
+
+
+@app.post("/api/docs")
+def write_docs(b: Docs):
+    pj.project_dir(b.project)
+    reader = _read_sources(b.project)
+
+    def work(progress, stop):
+        reader(progress, stop)  # what was added and not read yet comes first
+        return brain.write_docs(b.project, progress, stop, set(b.only) or None)
+    return {"job": jobs.start("docs", b.project, work)}
+
+
+class Rewrite(Project):
+    path: str = Field(max_length=1000)
+    instruction: str = Field(min_length=1, max_length=2000)
+
+
+@app.post("/api/rewrite")
+def rewrite(b: Rewrite):
+    pj.read(b.project, b.path)
+    return {"job": jobs.start("rewrite:" + b.path, b.project, lambda progress, stop: (
+        progress(f"Changing {b.path}…"), brain.rewrite(b.project, b.path, b.instruction.strip(), stop))[1])}
+
+
+class Ask(Project):
+    q: str = Field(min_length=1, max_length=4000)
+
+
+@app.post("/api/chat")
+def chat(b: Ask):
+    pj.project_dir(b.project)
+
+    def work(progress, stop):
+        progress("Reading the project…")
+        text = []
+
+        def each(t):
+            text.append(t)
+            progress("Writing…", "".join(text))
+        return brain.answer(b.project, b.q.strip(), each, stop)
+    return {"job": jobs.start("chat", b.project, work)}
+
+
+@app.get("/api/chat")
+def chat_list(project: str):
+    pj.project_dir(project)
+    return brain.chats(project)
+
+
+@app.post("/api/chat/clear")
+def chat_clear(b: Project):
+    pj.project_dir(b.project)
+    brain.clear_chat(b.project)
+    return {"ok": True}
+
+
+@app.get("/api/job")
+def job(id: str):
+    return jobs.get(id)
+
+
+@app.post("/api/job/stop")
+def job_stop(b: Id):
+    jobs.stop(b.id)
+    return {"ok": True}
+
+
+# ---------- settings
+
+@app.get("/api/settings")
+def settings_get():
+    s = brain.settings()
+    try:
+        ms, problem = brain.models(), ""
+    except brain.Trouble as e:
+        ms, problem = [], str(e)
+    names = [m["name"] for m in ms]
+    return {**s, "tasks": brain.TASKS, "folders": brain.SPACE_FOLDERS, "available": ms, "problem": problem,
+            "chosen": brain.chosen(names) if names else {t: "" for t in brain.TASKS}, "linked": len(brain.space_key()) >= 32,
+            "suggested": brain._suggested() or config.DEFAULT_MODEL}
+
+
+class Settings(BaseModel):
+    models: dict[str, str] | None = None
+    library: bool | None = None
+    space: list[str] | None = Field(None, max_length=10)
+    context: int | None = None
+
+
+@app.post("/api/settings")
+def settings_set(b: Settings):
+    ch = {}
+    if b.models is not None:
+        names = [m["name"] for m in brain.models()]
+        bad = [v for k, v in b.models.items() if k not in brain.TASKS or v and v not in names]
+        if bad:
+            raise pj.Bad("That model is not on this computer.")
+        ch["models"] = {k: v for k, v in b.models.items() if v}
+    if b.library is not None:
+        ch["library"] = b.library
+    if b.space is not None:
+        ch["space"] = [x for x in b.space if x in brain.SPACE_FOLDERS]
+    if b.context is not None:
+        if b.context not in (4096, 8192, 16384, 32768):
+            raise pj.Bad("Pick one of the sizes offered.")
+        ch["context"] = b.context
+    return brain.save_settings(**ch)
+
+
+class Pull(BaseModel):
+    name: str = Field(max_length=200)
+
+
+@app.post("/api/pull")
+def pull(b: Pull):
+    name = b.name.strip()
+    return {"job": jobs.start("pull:" + name, "", lambda progress, stop: brain.pull(name, progress), gpu=False)}
+
+
+@app.get("/{name:path}")
+def page(name: str):
+    if name not in PAGES:
+        raise HTTPException(404, "Not found")
+    return FileResponse(PAGES[name])
+
+
+@app.head("/")
+def head():
+    return Response()
