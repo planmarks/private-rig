@@ -146,6 +146,26 @@
   </section>
 
   <section id="chat" hidden>
+    <div id="dash-bar">
+      <button id="dash-switch" type="button" role="switch" aria-checked="false" aria-label="Avatar view">
+        <span class="sw-text">Dashboard</span><span class="sw-track" aria-hidden="true"><span class="sw-knob"></span></span><span class="sw-text">Avatar</span>
+      </button>
+    </div>
+    <div id="avatar" hidden>
+      <div id="av-stage">
+        <canvas id="av-canvas" role="img" aria-label="The AI's face"></canvas>
+        <p id="av-state" class="st-head" role="status"></p>
+      </div>
+      <div id="av-talk" aria-live="polite" aria-label="Conversation"></div>
+      <div id="av-tools">
+        <button id="av-listen" type="button" class="main" aria-pressed="false">Start listening</button>
+        <button id="av-quiet" type="button" hidden>Stop talking</button>
+        <meter id="av-level" min="0" max="1" aria-label="Microphone level" hidden></meter>
+        <label class="av-field">Voice <select id="av-voice"></select></label>
+        <label class="av-field">Figure <select id="av-figure"></select></label>
+      </div>
+      <p id="av-note" class="hint" role="status"></p>
+    </div>
     <div id="home">
       <div id="widgets">
         <div class="widget" id="clock">
@@ -380,5 +400,7 @@
 <script src="/speech.js"></script>
 <script src="/geonews.js"></script>
 <script src="/voice.js"></script>
+<script src="/visi.js"></script>
+<script src="/avatar.js"></script>
 </body>
 </html>

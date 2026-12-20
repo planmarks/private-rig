@@ -726,6 +726,21 @@ on each device. Sending a new message, pressing Rec or starting a new chat stops
 - Links, code, pictures and source numbers are left out; tables are read row by row. My Space answers are not read
   aloud, because the chat program cannot see them.
 
+## Avatar
+
+The switch at the top of the home screen changes between the **Dashboard** (clock, weather, markets, news) and the
+**Avatar**: a face that listens and answers aloud. It remembers the choice on each device.
+
+- Press **Start listening** and talk. When you pause for about 1.5 seconds, Whisper writes down what you said and it goes
+  through the same chat as the message box, so tools, Auto and commands work the same. Typing below works too.
+- The answer is spoken with the Kokoro voice chosen next to the face (the same setting as in Options), and the face moves
+  with the voice. Your words and the answers show as speech bubbles. **Stop talking** cuts the voice short.
+- While it thinks or speaks it does not listen, so it does not hear itself. Ask the next question after it has finished.
+- The microphone works only on the computer that runs Local AI (browsers allow it only on localhost). From other devices
+  the avatar still answers typed questions aloud.
+- The face is [visi](https://github.com/joshkim456/visi) (MIT licence), drawn by the browser with WebGL. It is kept in
+  this program (`web/visi.js`), so nothing loads from the internet. My Space answers show only in the Dashboard view.
+
 ## Activity panel and Shut down
 
 **Activity** (the arrow on the right edge of the screen) shows the processor, memory and graphics card use, which models are loaded, what the model is

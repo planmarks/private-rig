@@ -110,3 +110,17 @@ def test_page_has_the_speaker():
     assert 'id="voice-on"' in page and 'src="/voice.js"' in page and 'id="vo-voice"' in page
     assert page.index('id="voice-on"') < page.index('id="rec"')  # next to Rec
     assert "media-src blob:" in r.headers["content-security-policy"]  # the voice plays from memory
+
+
+def test_page_has_the_avatar():
+    out = TestClient(main.app)
+    page = out.get("/").text
+    assert 'id="dash-switch"' in page and 'role="switch"' in page and 'id="avatar"' in page and 'id="av-talk"' in page
+    assert page.index('src="/voice.js"') < page.index('src="/visi.js"') < page.index('src="/avatar.js"')
+    v = out.get("/visi.js")  # the face, kept here: the page loads nothing from outside
+    assert v.status_code == 200 and "VisiCore" in v.text and "MIT License" in v.text and "javascript" in v.headers["content-type"]
+    for bad in ("fetch(", "XMLHttpRequest", "WebSocket", "eval(", "new Function"):
+        assert bad not in v.text, bad
+    a = out.get("/avatar.js")
+    assert a.status_code == 200 and "avSpeaks" in a.text and "/api/speech/once" in a.text
+    assert "avSpeaks" in out.get("/voice.js").text and 'tell("answer"' in out.get("/app.js").text

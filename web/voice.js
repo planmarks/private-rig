@@ -43,7 +43,7 @@ function voPlay(blob, my) {
 }
 // called with each new answer; does nothing while the speaker is off
 async function voSpeak(text, force) {
-  if (!(VO.on || force) || !text) return;
+  if (!(VO.on || force || (typeof avSpeaks === "function" && avSpeaks())) || !text) return;
   voStop();
   const my = VO.n;
   let parts;

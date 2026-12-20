@@ -20,10 +20,10 @@ from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 FILES = {"": "index.html", "app.js": "app.js", "style.css": "style.css", "mic.js": "mic.js", "speech.js": "speech.js",
-         "geonews.js": "geonews.js", "voice.js": "voice.js", "world.json": "world.json"}
+         "geonews.js": "geonews.js", "voice.js": "voice.js", "world.json": "world.json", "visi.js": "visi.js", "avatar.js": "avatar.js"}
 ASSETS = WEB.parent / "assets"
 LOGOS = {"logo.svg": "LocalAI icon.svg", "favicon.svg": "LocalAI favicon.svg"}
-OPEN = {"/", "/logo.svg", "/favicon.svg", "/app.js", "/speech.js", "/geonews.js", "/voice.js", "/style.css", "/api/login"}
+OPEN = {"/", "/logo.svg", "/favicon.svg", "/app.js", "/speech.js", "/geonews.js", "/voice.js", "/visi.js", "/avatar.js", "/style.css", "/api/login"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,150}(:[A-Za-z0-9._-]{1,80})?")
 UPLOAD = "/api/library/upload"
 SOUND = re.compile(r"/api/speech/(once|live/[0-9a-f]{32}/audio)")  # plain sound from the microphone

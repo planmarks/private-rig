@@ -273,6 +273,9 @@ $("prices-form").addEventListener("submit", async (ev) => {
 setInterval(() => { if (atHome()) loadPrices(); }, 300000);
 setInterval(() => { if (atHome()) loadNow(); }, 900000);
 
+// the avatar view listens to these: asked, step, answer, error, space
+const tell = (what, text) => document.dispatchEvent(new CustomEvent("chat-" + what, { detail: text }));
+
 function addMsg(cls) {
   const d = el("div", undefined, "msg " + cls);
   $("messages").append(d);
@@ -318,8 +321,10 @@ $("ask").addEventListener("submit", async (ev) => {
   $("send").disabled = true;
   addMsg("user").textContent = text || NAMES[used];
   $("text").value = "";
+  tell("asked", text || NAMES[used]);
   if (typeof voStop === "function") voStop();
   if (used === "space") {
+    tell("space");
     try {
       await saveChat();
       if (no !== chatNo) return;
@@ -340,12 +345,13 @@ $("ask").addEventListener("submit", async (ev) => {
     if (no !== chatNo) { if (!mine) stopJob(job); return; }
     if (!chatId) firstJob = job;
     stop.onclick = () => { stop.disabled = true; api("/api/job/" + job + "/stop", {}).catch(() => {}); };
-    const r = await follow(job, (j) => { steps.textContent = j.status === "waiting" ? "Waiting for another job" : j.steps.at(-1) || "Starting"; });
+    const r = await follow(job, (j) => { steps.textContent = j.status === "waiting" ? "Waiting for another job" : j.steps.at(-1) || "Starting"; tell("step", steps.textContent); });
     if (no !== chatNo) return;
     firstJob = null;
-    if (r.tool === "space") await spaceTurn(box, text.slice(0, 1000), text, used, true);
+    if (r.tool === "space") { tell("space"); await spaceTurn(box, text.slice(0, 1000), text, used, true); }
     else {
       showAnswer(box, r);
+      tell("answer", r.text);
       voSpeak(r.text);
       turn({ role: "user", text, tool: used }, { role: "ai", ...answerOf(r) });
       if (text) history.push(...pair(text, r.text));
@@ -357,6 +363,7 @@ $("ask").addEventListener("submit", async (ev) => {
     firstJob = null;
     box.textContent = "";
     box.append(el("p", e.message, "error"));
+    tell("error", e.message);
     turn({ role: "user", text, tool: used }, { role: "ai", error: e.message });
   }
   $("send").disabled = false;
