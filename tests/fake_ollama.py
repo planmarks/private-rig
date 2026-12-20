@@ -57,6 +57,33 @@ def reply(b):
     if "rows" in props:  # Engineering's bill of materials
         return json.dumps({"rows": [{"item": "ESP32-S3 module", "qty": 1, "spec": "8 MB flash", "mpn": "to choose"},
                                     {"item": "=HYPERLINK(1)", "qty": 2}, {"item": "", "qty": 1}]})
+    if "keep" in props:  # Engineering: which library passages are about the project
+        found = re.findall(r"(?s)\[(\d+)\] \((.*?)(?=\n\[\d+\] \(|\Z)", user)
+        return json.dumps({"keep": [int(n) for n, t in found if "free energy" not in t.lower()]})
+    if "datasheet" in props:  # Engineering: a datasheet's facts, two true and three made up
+        return json.dumps({"datasheet": {"part": "TP4056", "what": "1A linear Li-ion charger", "facts": [
+            {"name": "Input voltage, absolute maximum", "value": "8 V", "quote": "Input supply voltage (VCC) -0.3V to 8V"},
+            {"name": "Charge current with RPROG 1.2k", "value": "1000 mA", "quote": "RPROG (k) IBAT (mA) 1.2 1000"},
+            {"name": "Efficiency", "value": "95 %", "quote": "the efficiency is 95 percent at full load"},
+            {"name": "Input voltage, absolute maximum", "value": "12 V", "quote": "Input supply voltage (VCC) -0.3V to 8V"},
+            {"name": "Inductor", "value": "10 uH", "quote": ""}],
+            "pins": [{"pin": "2", "name": "PROG", "does": "sets the charge current"}, {"pin": "9", "name": "SW", "does": "x"}]}})
+    if "use" in props:  # Engineering: which shelf datasheets fit the project
+        return json.dumps({"use": [1, 99]})
+    if "dangers" in props:  # Engineering: the safety review
+        bad = "short the battery" in user.lower()
+        return json.dumps({"dangers": [{"where": "Test F", "danger": "Shorts a LiPo cell.", "fix": "Use an electronic load."}] if bad else []})
+    last, system = b["messages"][-1]["content"], b["messages"][0]["content"]
+    if last.startswith("You stopped in the middle"):
+        return "and the second part, with the power budget."
+    if "Now write ELECTRONICS.md" in last:
+        return "The first part of the electronics", "length"
+    if "Now write TESTING.md" in last:
+        return "## Test F\n\nShort the battery terminals with a wire to test the protection."
+    if "Dangers found:" in last:
+        return "## Test F\n\nSet a current-limited bench supply to 4.2 V in place of the cell, then short its output."
+    if "Now write OPEN_QUESTIONS.md" in last and "argued with itself" not in system:
+        return "Is R 20 ohm? Wait, no. Actually, let me check the datasheet."
     if "phrases" in props:
         return json.dumps({"phrases": ["honey"]})
     if "queries" in props:
@@ -91,7 +118,9 @@ class H(BaseHTTPRequestHandler):
                               + [{"status": "success"}])
         if b["model"] not in MODELS:
             return self._send([{"error": "model not found"}], 404)
-        self._send([{"message": {"content": reply(b)}}, {"done": True}])
+        r = reply(b)
+        text, why = r if isinstance(r, tuple) else (r, "stop")
+        self._send([{"message": {"content": text}}, {"done": True, "done_reason": why}])
 
     def do_DELETE(self):
         MODELS.pop(self._body()["model"], None)

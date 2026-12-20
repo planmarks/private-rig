@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from app import auth, config
 
 from . import brain, design, jobs
+from . import datasheets as ds
 from . import kicad as kc
 from . import projects as pj
 
@@ -24,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "eng.js": HERE / "web/eng.js", "eng.css": HERE / "web/eng.css",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
-RAW = {"/api/upload"}
+RAW = {"/api/upload", "/api/datasheets/upload"}
 
 
 @asynccontextmanager
@@ -166,7 +167,9 @@ def project(name: str):
     pj.project_dir(name)
     c = pj.card(name)
     docs = brain.doc_list(name)
-    return {"card": {k: v for k, v in c.items() if k not in ("written", "plan", "plan_key")}, "files": pj.tree(name), "docs": docs,
+    sheets = [{k: x[k] for k in ("path", "why", "shelf") if k in x} | {"rel": x.get("rel", "")} for x in ds.used(name)]
+    return {"card": {k: v for k, v in c.items() if k not in ("written", "plan", "plan_key", "sheets")}, "files": pj.tree(name),
+            "docs": docs, "sheets": sheets,
             "plan": brain.plan(name), "jobs": jobs.running(name), "unread": pj.unread_sources(name), "path": str(pj.root() / name),
             "hand": [n for n in docs if brain._changed_by_hand(name, n)]}
 
@@ -534,6 +537,94 @@ def job(id: str):
 @app.post("/api/job/stop")
 def job_stop(b: Id):
     jobs.stop(b.id)
+    return {"ok": True}
+
+
+# ---------- the shared datasheet shelf
+
+@app.get("/api/datasheets")
+def datasheets(q: str = ""):
+    return {"folder": str(ds.folder()), "list": ds.search(q[:200]) if q.strip() else ds.shelf(), "unread": len(ds.unread()),
+            "jobs": [j for j in jobs.running("") if j["what"].startswith(("datasheets", "facts:"))]}
+
+
+@app.post("/api/datasheets/read")
+def datasheets_read(_: dict = None):
+    return {"job": jobs.start("datasheets", "", lambda progress, stop: {"read": ds.read_new(progress, stop)}, gpu=False)}
+
+
+@app.post("/api/datasheets/upload")
+async def datasheet_upload(req: Request, name: str):
+    size = req.headers.get("content-length", "")
+    if not size.isdigit() or int(size) > 100_000_000:
+        raise HTTPException(413, "Datasheets can be up to 100 MB.")
+    to = ds.upload_target(name)
+    tmp, got = to.with_name(f".up-{secrets.token_hex(6)}"), 0
+    try:
+        with open(tmp, "xb") as f:
+            async for chunk in req.stream():
+                got += len(chunk)
+                if got > int(size):
+                    raise HTTPException(413, "The file is bigger than it said.")
+                if got == len(chunk) and not chunk.startswith(b"%PDF"):
+                    raise HTTPException(415, "That is not a PDF.")
+                await run_in_threadpool(f.write, chunk)
+        if got != int(size):
+            raise HTTPException(400, "The upload stopped early. Try again.")
+        to = ds.upload_target(to.name)
+        tmp.rename(to)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return {"path": to.relative_to(ds.folder()).as_posix()}
+
+
+class ShelfFile(BaseModel):
+    path: str = Field(max_length=1000)
+
+
+@app.get("/api/datasheets/file")
+def datasheet_file(path: str):
+    return FileResponse(ds.locate(path), media_type="application/pdf")
+
+
+@app.get("/api/datasheets/facts")
+def datasheet_facts(path: str):
+    ds.locate(path)
+    h = (ds._index().get(path) or {}).get("hash")
+    return {"facts": ds.facts_of(h)}
+
+
+@app.post("/api/datasheets/facts")
+def datasheet_take_facts(b: ShelfFile):
+    ds.locate(b.path)
+
+    def work(progress, stop):
+        if b.path in ds.unread():
+            ds.read_new(progress, stop)
+        h = (ds._index().get(b.path) or {}).get("hash")
+        if not h:
+            raise pj.Bad("That datasheet could not be read.")
+        progress("Reading the key facts")
+        ds.forget_facts(h)
+        return ds.take_facts(h, ds.text_of(h), ds.FOLDER + "/" + b.path, stop)
+    return {"job": jobs.start("facts:" + b.path, "", work)}
+
+
+@app.post("/api/datasheets/remove")
+def datasheet_remove(b: ShelfFile):
+    ds.remove(b.path)
+    return {"ok": True}
+
+
+class UseSheet(Project):
+    path: str = Field(max_length=1000)
+    use: bool | None = None
+
+
+@app.post("/api/project/sheet")
+def project_sheet(b: UseSheet):
+    pj.project_dir(b.project)
+    ds.choose(b.project, b.path, b.use)
     return {"ok": True}
 
 

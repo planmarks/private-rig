@@ -100,12 +100,18 @@ def test_sources_documentation_and_chat(e):
     assert "'=HYPERLINK(1)" in bom and len(bom.splitlines()) == 3  # a formula is defused; an empty row is left out
     claude = (pj.root() / name / "CLAUDE.md").read_text(encoding="utf-8")
     assert "`BOM.csv`: bill of materials" in claude and "`sources/spec.txt`" in claude
+    # a file cut off at the length limit is continued; thinking aloud is written again; a dangerous test is made safe
+    assert (pj.root() / name / "ELECTRONICS.md").read_text(encoding="utf-8") == "The first part of the electronics and the second part, with the power budget.\n"
+    assert "Wait" not in (pj.root() / name / "OPEN_QUESTIONS.md").read_text(encoding="utf-8")
+    testing = (pj.root() / name / "TESTING.md").read_text(encoding="utf-8")
+    assert "Short the battery terminals" not in testing and "bench supply" in testing and "Safety review" in testing
+    assert r["result"]["cut"] == [] and r["result"]["untidy"] == [] and r["result"]["safety"] == {"TESTING.md": {"found": 1, "left": 0}}
 
     # what a person changed is kept the next time
     (pj.root() / name / "README.md").write_text("# Mine\n", encoding="utf-8")
     assert e.get("/api/project", params={"name": name}).json()["hand"] == ["README.md"]
     r = wait(e, e.post("/api/docs", json={"project": name, "only": ["README.md", "ROADMAP.md"]}).json()["job"])
-    assert r["result"] == {"written": ["ROADMAP.md"], "kept": ["README.md"], "skipped": []}
+    assert {k: r["result"][k] for k in ("written", "kept", "skipped")} == {"written": ["ROADMAP.md"], "kept": ["README.md"], "skipped": []}
     assert (pj.root() / name / "README.md").read_text(encoding="utf-8") == "# Mine\n"
     assert list((pj.root() / name / pj.META / "versions" / "ROADMAP.md").iterdir())  # the earlier one is kept
 
@@ -151,6 +157,71 @@ def test_documents_are_planned_first(e):
     e.post("/api/project/plan", json={"name": name, "doc": "MECHANICAL.md", "needed": None})  # back to the model's answer
     assert e.get("/api/project", params={"name": name}).json()["plan"]["stale"]
     e.post("/api/projects/delete", json={"name": name})
+
+
+TP = """TP4056 1A Standalone Linear Li-ion Battery Charger
+Features: programmable charge current up to 1000mA. The TP4056 is a complete constant-current/constant-voltage linear charger.
+Absolute Maximum Ratings
+Input supply voltage (VCC) -0.3V to 8V
+RPROG (k) | IBAT (mA)
+| 1.2 | 1000 |
+| 2 | 580 |
+PROG (Pin 2): Charge current program. The TP4056 TP4056 TP4056."""
+
+
+def test_datasheet_shelf(e, monkeypatch):
+    import shutil
+
+    from engineering import datasheets as ds
+    real = docs.read_parts
+    monkeypatch.setattr(docs, "read_parts", lambda path, kind: real(path, kind) if kind != "pdf" else (
+        [("page 1", TP if "TP4056" in str(path) else "MCP73831 Charge Management Controller. MCP73831 MCP73831")], "ready"))
+    assert e.post("/api/projects", json={"name": "Datasheets", "kind": "part"}).status_code == 400  # the shelf's name
+    up = lambda n, data: e.post("/api/datasheets/upload", params={"name": n}, content=data)  # noqa: E731
+    assert up("TP4056.pdf", b"%PDF-1.4 a").json()["path"] == "TP4056.pdf"
+    assert up("notes.pdf", b"<html>").status_code == 415 and up("x.txt", b"%PDF").status_code == 400
+    assert up("../x.pdf", b"%PDF").status_code == 400 and not list(ds.folder().glob(".up-*"))
+    (ds.folder() / "power").mkdir()
+    (ds.folder() / "power" / "MCP73831.pdf").write_bytes(b"%PDF-1.4 b")  # copied in by hand
+    assert e.get("/api/datasheets").json()["unread"] == 2
+    assert wait(e, e.post("/api/datasheets/read", json={}).json()["job"])["result"] == {"read": 2}
+    got = e.get("/api/datasheets").json()
+    assert [(x["path"], x["names"]) for x in got["list"]] == [("power/MCP73831.pdf", ["MCP73831"]), ("TP4056.pdf", ["TP4056"])]
+    assert [x["path"] for x in e.get("/api/datasheets", params={"q": "li-ion charger tp4056"}).json()["list"]] == ["TP4056.pdf"]
+
+    # a library passage about something else is dropped; the AI picks the shelf part; only checked facts are kept
+    (config.LIBRARY / "documents").mkdir(parents=True, exist_ok=True)
+    (config.LIBRARY / "documents" / "Free energy.txt").write_text("Free energy: charge a small LiPo charger from phone lines "
+                                                                  "and spark plugs.", encoding="utf-8")
+    docs.scan()
+    name = new(e, "Small charger", "device", "Small LiPo charger, USB powered.")
+    r = wait(e, e.post("/api/docs", json={"project": name}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    refs = r["result"]["references"]
+    assert refs["found"] >= 1 and refs["found"] - refs["kept"] >= 1 and r["result"]["sheets"] == ["Datasheets/TP4056.pdf"]
+    f = e.get("/api/datasheets/facts", params={"path": "TP4056.pdf"}).json()["facts"]
+    assert [(x["name"], x["value"]) for x in f["facts"]] == [("Input voltage, absolute maximum", "8 V"),
+                                                             ("Charge current with RPROG 1.2k", "1000 mA")]
+    assert f["dropped"] == 3 and [p["name"] for p in f["pins"]] == ["PROG"]  # made up, wrong number, no quote; no SW pin
+    assert "Datasheets/TP4056.pdf" in (pj.root() / name / "CLAUDE.md").read_text(encoding="utf-8")
+    assert e.get("/api/project", params={"name": name}).json()["sheets"] == [
+        {"path": "Datasheets/TP4056.pdf", "why": "The AI picked it for this project", "shelf": True, "rel": "TP4056.pdf"}]
+    assert e.post("/api/project/sheet", json={"project": name, "path": "TP4056.pdf", "use": False}).status_code == 200
+    assert e.post("/api/project/sheet", json={"project": name, "path": "power/MCP73831.pdf", "use": True}).status_code == 200
+    assert e.post("/api/project/sheet", json={"project": name, "path": "../../x.pdf", "use": True}).status_code == 400
+    assert [x["path"] for x in e.get("/api/project", params={"name": name}).json()["sheets"]] == ["Datasheets/power/MCP73831.pdf"]
+    assert ds.unchecked(["Uses a TP4056-42 and a BQ24075, an MCP73831T and an LM317, IEC62368 and USB2"], ds.used(name), name) == \
+        ["TP4056-42", "BQ24075", "LM317"]
+    assert e.get("/api/datasheets/file", params={"path": "../engineering/x.pdf"}).status_code == 400
+    assert e.get("/api/datasheets/file", params={"path": "TP4056.pdf"}).content == b"%PDF-1.4 a"
+    assert e.post("/api/datasheets/remove", json={"path": "TP4056.pdf"}).status_code == 200
+    assert [x["path"] for x in e.get("/api/datasheets").json()["list"]] == ["power/MCP73831.pdf"]
+    assert ds.found("Input supply voltage VCC -0.3 V to 8 V", "Input supply voltage (VCC) ... -0.3V to 8V") is False  # 0.3v is one word
+    assert ds.found("supply voltage (VCC) -0.3V to 8V", "Input supply\nvoltage (VCC)   -0.3V to 8V") is True
+    e.post("/api/projects/delete", json={"name": name})
+    (config.LIBRARY / "documents" / "Free energy.txt").unlink()
+    docs.scan()
+    shutil.rmtree(ds.folder())
 
 
 def test_settings_and_downloads(e):
@@ -313,9 +384,10 @@ def test_datasheet_through_the_helper(e, monkeypatch):
         sent.append((url, json))
         return R()
     monkeypatch.setattr(design.httpx, "post", post)
-    monkeypatch.setattr(pj, "read_document", lambda project, path: None)
+    monkeypatch.setattr(docs, "read_parts", lambda path, kind: ([], "empty"))
     r = wait(e, e.post("/api/kicad/datasheet", json={"project": name, "url": "https://example.com/ds.pdf", "name": "MCP73831 / rev g"}).json()["job"])
-    assert r["state"] == "done" and r["result"]["path"] == "sources/datasheets/MCP73831_rev_g.pdf"
+    assert r["state"] == "done" and r["result"]["path"] == "Datasheets/MCP73831_rev_g.pdf"  # onto the shared shelf
+    assert [x["why"] for x in e.get("/api/project", params={"name": name}).json()["sheets"]] == ["You chose it"]
     assert sent == [(design.CHECK + "/datasheet", {"url": "https://example.com/ds.pdf"})]
     R.content = b"<html>"
     r = wait(e, e.post("/api/kicad/datasheet", json={"project": name, "url": "https://example.com/x", "name": "x"}).json()["job"])

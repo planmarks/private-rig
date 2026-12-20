@@ -155,8 +155,9 @@ def pull(name, progress):
         raise Trouble("The download stopped. Try again; it continues where it left off.")
 
 
-def chat(task, messages, schema=None, limit=1500, each=None, stop=lambda: False):
-    """Asks the model for a task. each(piece) gets the text as it comes. Returns the whole text."""
+def chat(task, messages, schema=None, limit=1500, each=None, stop=lambda: False, info=None):
+    """Asks the model for a task. each(piece) gets the text as it comes. Returns the whole text.
+    info, a dict, gets cut=True when the model stopped at the length limit rather than at its end."""
     if _stranger():
         raise Trouble("Another program is using Ollama's place, so nothing was sent. Restart the computer.")
     body = {"model": model_for(task), "messages": messages, "stream": True, "think": False, "keep_alive": "10m",
@@ -181,6 +182,8 @@ def chat(task, messages, schema=None, limit=1500, each=None, stop=lambda: False)
                     d = json.loads(line) if line else {}
                     if d.get("error"):
                         raise Trouble("The model stopped: " + str(d["error"])[:200])
+                    if d.get("done") and info is not None:
+                        info["cut"] = d.get("done_reason") == "length"
                     t = (d.get("message") or {}).get("content")
                     if t:
                         out.append(t)
@@ -318,6 +321,14 @@ def gather(project, question, room=9000, outside=True):
         for i, part in enumerate(pieces(text)):
             s = _score(ws, part) + (0.6 if label in ("README.md", "TECHNICAL.md") and i == 0 else 0)
             mine.append((s, label, part))
+    try:  # the shared datasheets this project uses
+        from . import datasheets as ds
+        for x in ds.used(project):
+            if x["shelf"]:
+                for part in pieces(ds.text_of(x["hash"])[:400_000]):
+                    mine.append((_score(ws, part), x["path"], part))
+    except Exception:  # noqa: BLE001  the shelf is extra; the chat works without it
+        pass
     mine.sort(key=lambda x: -x[0])
     out, used = [], 0
     for s, label, part in mine:
@@ -541,7 +552,7 @@ def _bom_csv(rows):
     return f.getvalue()
 
 
-def _claude_md(project):
+def _claude_md(project, sheets=(), unchecked=()):
     """For Claude Code or another model that picks the project up: what it is and where things are."""
     c = pj.card(project)
     files = [x["path"] for x in pj.tree(project) if not x["folder"]]
@@ -562,13 +573,37 @@ def _claude_md(project):
           "- Write a part number only when it is checked against a datasheet; otherwise write 'to choose'.\n"
           "- Move answered questions out of OPEN_QUESTIONS.md into the file they belong to.\n"
           "- Tick roadmap tasks when they are done.\n- Ask the owner before ordering parts or anything that costs money.\n")
+    if sheets:
+        t += ("\n## Datasheets\n\nThe documents were written from the checked facts of these datasheets (the shared ones are in "
+              "the Datasheets folder next to the projects):\n\n" + "".join(f"- `{x['path']}`\n" for x in sheets))
+    if unchecked:
+        t += ("\nNo datasheet was given for these parts, so their values are the model's guesses until checked: " +
+              ", ".join(unchecked) + ".\n")
     if todo:
         t += "\n## Next tasks (from ROADMAP.md)\n\n" + "".join(f"- {x}\n" for x in todo)
     return t
 
 
-def material(project):
-    """What the model is given to write from: the owner's words and files, the chat's decisions, and reference passages."""
+KEEP_SCHEMA = {"type": "object", "properties": {"keep": {"type": "array", "items": {"type": "integer"}}}, "required": ["keep"]}
+
+
+def related(project, passages, stop=lambda: False):
+    """The passages from the Library and My Space that are really about this project. They were found by shared words,
+    so they can be about something else entirely; those are dropped (and so is everything when the model cannot say)."""
+    if not passages:
+        return []
+    numbered = "\n\n".join(f"[{i}] ({label})\n{text[:900]}" for i, (label, text) in enumerate(passages, 1))
+    d = _json("docs", ENGINEER + " These passages were found by a word search in the owner's library, so some may be about "
+              "another subject that only shares words with the project. Keep only the passages that would help design this "
+              "project; drop the others. Keeping none is fine.",
+              brief(project) + "\n\nPassages:\n" + numbered + "\n\nGive the numbers of the passages to keep.", KEEP_SCHEMA, 200, stop)
+    keep = {i for i in d.get("keep") or [] if isinstance(i, int)}
+    return [x for i, x in enumerate(passages, 1) if i in keep]
+
+
+def material(project, stop=lambda: False, report=None):
+    """What the model is given to write from: the owner's words and files, the chat's decisions, and the reference
+    passages that are about this project."""
     c = pj.card(project)
     talk = "\n".join(f"Q: {t['q'][:400]}\nA: {t['a'][:800]}" for t in chats(project)[-6:])
     sources = []
@@ -577,22 +612,135 @@ def material(project):
             sources.append(f"--- {label}\n" + text[:2500])
     found = gather(project, c.get("description", "") + " " + talk[-600:], room=3500, outside=True)
     outside = [x for x in found if x[0].startswith(("Library:", "My Space:"))]
+    kept = related(project, outside, stop)
+    if report is not None:
+        report["references"] = {"found": len(outside), "kept": len(kept)}
+    outside = kept
     base = brief(project) + "\n\n" + ("What the owner gave (read from files):\n" + "\n".join(sources)[:7000] + "\n\n" if sources else "") + \
         ("Decisions from the project chat:\n" + talk[-2500:] + "\n\n" if talk else "") + \
-        ("Reference passages:\n" + "\n\n".join(f"({label})\n{text}" for label, text in outside) + "\n\n" if outside else "")
+        ("Reference passages from the owner's library (use what fits; never mention them otherwise):\n" + "\n\n".join(f"({label})\n{text}" for label, text in outside) + "\n\n" if outside else "")
     return base
 
 
+CONTINUE = ("You stopped in the middle because of the length limit. Continue exactly where you stopped: do not repeat anything, "
+            "and do not add a preface.")
+THINKING = re.compile(r"(?i)\b(?:wait[,.!]|hmm\b|actually,|let me (?:check|re-?check|verify|think|recalculate)\b|"
+                      r"let's (?:check|verify)\b|on second thought|re-?verification\b|or is it\b|correction:)")
+WRITER = (ENGINEER + " Write in plain Markdown. Do not wrap the file in a code block. Write only the finished text: do not think "
+          "aloud or correct yourself in it (no 'Wait', 'Actually', 'Let me check'). Where you are not sure, write '(to check)' "
+          "once and move on. Use the datasheet facts exactly; every file must agree with them and with the files written so far.")
+SAFETY_SCHEMA = {"type": "object", "properties": {"dangers": {"type": "array", "items": {"type": "object", "properties": {
+    "where": {"type": "string"}, "danger": {"type": "string"}, "fix": {"type": "string"}}, "required": ["where", "danger"]}}},
+    "required": ["dangers"]}
+REVIEWED = ("TESTING.md", "SAFETY.md", "README.md")
+
+
+def _join(parts):
+    out = parts[0]
+    for more in parts[1:]:
+        out += ("\n" if re.match(r"[#|>*-]|\d+\.\s", more) or out.endswith("\n") else " " if out[-1:].isalnum() and more[:1].isalnum()
+                else "") + more
+    return out
+
+
+def long_text(msgs, limit=2500, stop=lambda: False):
+    """A text that may be longer than one answer: when the model stops at the length limit it is asked to go on (twice at
+    most). Returns (text, still_cut)."""
+    info = {}
+    parts = [chat("docs", msgs, limit=limit, stop=stop, info=info)]
+    for _ in range(2):
+        if not info.get("cut"):
+            break
+        info = {}
+        more = chat("docs", msgs + [{"role": "assistant", "content": _join(parts)}, {"role": "user", "content": CONTINUE}],
+                    limit=limit, stop=stop, info=info)
+        if not more:
+            break
+        parts.append(more)
+    text = re.sub(r"^```(?:markdown|md)?\s*\n(.*?)\n?```\s*$", r"\1", _join(parts).strip(), flags=re.S)
+    return text, bool(info.get("cut"))
+
+
+def thinks_aloud(text):
+    return len(THINKING.findall(text)) >= 2
+
+
+def safety_review(project, name, text, facts, stop=lambda: False):
+    """The dangerous instructions in a document: [{where, danger, fix}]."""
+    d = _json("docs", ENGINEER + " You are a strict safety reviewer. Find instructions in this document that could hurt someone, "
+              "start a fire or wreck parts: for example shorting a battery or cell (even to test a protection), heating, crushing "
+              "or puncturing a lithium cell, charging one unattended or on something that burns, going over the absolute maximum "
+              "ratings in the datasheet facts, working on mains or high voltage without isolation, defeating a protection, or a "
+              "pass test that only shows something was unsafe after it has failed. List only dangers in the document's own "
+              "instructions, not its warnings. An empty list is fine.",
+              brief(project) + "\n\n" + (f"Datasheet facts:\n{facts}\n\n" if facts else "") + f"The document {name}:\n{text[:12000]}",
+              SAFETY_SCHEMA, 1200, stop)
+    out = []
+    for x in d.get("dangers") or []:
+        if isinstance(x, dict) and str(x.get("danger", "")).strip():
+            out.append({k: re.sub(r"\s+", " ", str(x.get(k, ""))).strip()[:300] for k in ("where", "danger", "fix")})
+    return out[:15]
+
+
+def _danger_lines(dangers):
+    return "".join(f"- {x['where'] + ': ' if x['where'] else ''}{x['danger']}" + (f" Instead: {x['fix']}" if x["fix"] else "") + "\n"
+                   for x in dangers)
+
+
+def make_safe(project, name, text, facts, stop=lambda: False):
+    """Reviews a document for dangerous instructions and rewrites the ones it finds. Returns (text, {found, fixed, left})."""
+    found = safety_review(project, name, text, facts, stop)
+    if not found:
+        return text, {"found": [], "left": []}
+    fixed, cut = long_text([{"role": "system", "content": WRITER + " You make a document safe. Return the whole document, changed "
+                             "only where the dangers are: replace each dangerous instruction with a safe way to check the same "
+                             "thing (for example a current-limited bench supply or an electronic load in place of a real cell), "
+                             "or take it out. No explanation."},
+                            {"role": "user", "content": f"Dangers found:\n{_danger_lines(found)}\nThe document {name}:\n{text}"}],
+                           3000, stop)
+    left = found
+    if not cut and len(fixed) >= len(text) * 0.5:
+        left = safety_review(project, name, fixed, facts, stop)
+        text = fixed
+    day = time.strftime("%d/%m/%Y")
+    if left:
+        text = (f"> **Safety warning ({day}):** a review found instructions in this file that are dangerous. Do not follow "
+                f"them:\n>\n" + "".join("> " + ln + "\n" for ln in _danger_lines(left).splitlines()) + "\n" + text)
+    text = text.rstrip() + (f"\n\n---\n\n*Safety review {day}: {len(found)} dangerous instruction"
+                            f"{'s' if len(found) != 1 else ''} found" + (" and changed" if not left else "") + ":*\n\n" +
+                            _danger_lines(found))
+    return text, {"found": found, "left": left}
+
+
 def write_docs(project, progress, stop=lambda: False, only=None):
-    """Decides which documents are needed (when that is not decided yet), then writes them one at a time. Files changed by
-    hand are kept. Returns {written, kept, skipped}."""
-    base = material(project)
+    """Decides which documents are needed (when that is not decided yet), gathers the datasheet facts, then writes the
+    documents one at a time. Files changed by hand are kept. Returns {written, kept, skipped, sheets, unchecked, cut,
+    untidy, safety, references}."""
+    from . import datasheets as ds
+    if ds.unread():
+        ds.read_new(progress, stop)
+    progress("Checking which reference passages are about this project")
+    report = {}
+    base = material(project, stop, report)
+    sheets = ds.used(project)
+    if not any(x["shelf"] for x in sheets) and ds.files():
+        progress("Looking for parts on your datasheet shelf")
+        ds.pick_for(project, base, stop)
+        sheets = ds.used(project)
+    for i, x in enumerate(sheets, 1):
+        if ds.facts_of(x["hash"]) is None:
+            progress(f"Reading the key facts of {x['path'].rsplit('/', 1)[-1]} ({i} of {len(sheets)})")
+            ds.take_facts(x["hash"], ds.sheet_text(x, project), x["path"], stop)
+    facts = ds.facts_text(project, sheets)
+    if facts:
+        base += ("Datasheet facts, checked against the datasheets. Use exactly these values and pins for these parts; do not use "
+                 "other values for them. For any other part, mark its values '(to check)':\n" + facts + "\n\n")
     if plan(project)["stale"]:
         progress("Deciding which documents are needed")
         make_plan(project, stop, base)
     names = [n for n in doc_list(project) if not only or n in only]
     skipped = [x["name"] for x in plan(project)["docs"] if not x["needed"] and (not only or x["name"] in only)]
-    written, kept = [], []
+    written, kept, cut, untidy, safety, unchecked = [], [], [], [], {}, []
     for i, name in enumerate(names):
         if stop():
             raise Trouble("Stopped.")
@@ -601,31 +749,51 @@ def write_docs(project, progress, stop=lambda: False, only=None):
             kept.append(name)
             continue
         if name == "CLAUDE.md":
-            _write_doc(project, name, _claude_md(project))
+            texts = [pj.locate(project, n).read_text(encoding="utf-8") for n in names if n != name and pj.locate(project, n).is_file()]
+            unchecked = ds.unchecked(texts, sheets, project)
+            _write_doc(project, name, _claude_md(project, sheets, unchecked))
             written.append(name)
             continue
         earlier = ""
-        for prev in ("README.md", "TECHNICAL.md"):
-            if prev != name and prev in written:
+        for prev in ("README.md", "TECHNICAL.md", "ELECTRONICS.md"):
+            if prev != name and prev in written and (prev != "ELECTRONICS.md" or name in ("TESTING.md", "SAFETY.md", "BOM.csv")):
                 earlier += f"\n--- {prev} (already written)\n" + pj.locate(project, prev).read_text(encoding="utf-8")[:2500]
         user = base + (("Files written so far:" + earlier + "\n\n") if earlier else "")
         if name == "BOM.csv":
             d = _json("docs", ENGINEER + " Make the bill of materials: every part, fastener, material and module needed for one "
-                      "unit. Use 'to choose' where a part number is not known.", user + "Write the BOM rows.", BOM_SCHEMA, 2500, stop)
+                      "unit. Use the datasheet facts for the parts they cover, and 'to choose' where a part number is not known.",
+                      user + "Write the BOM rows.", BOM_SCHEMA, 2500, stop)
             rows = d.get("rows") if isinstance(d.get("rows"), list) else []
             if not rows:
                 raise Trouble("The model gave no BOM rows. Try again, or pick a bigger model for documentation in Settings.")
             _write_doc(project, name, _bom_csv(rows))
         else:
-            text = chat("docs", [{"role": "system", "content": ENGINEER + " Write in plain Markdown. Do not wrap the file in a code "
-                                  "block. Mark guesses with '(to check)'."},
-                                 {"role": "user", "content": user + f"Now write {name}: {WHAT[name]}"}], limit=2500, stop=stop)
-            text = re.sub(r"^```(?:markdown|md)?\s*\n(.*)\n```\s*$", r"\1", text.strip(), flags=re.S)
+            msgs = [{"role": "system", "content": WRITER}, {"role": "user", "content": user + f"Now write {name}: {WHAT[name]}"}]
+            text, still = long_text(msgs, 2500, stop)
+            if thinks_aloud(text):  # once more, told plainly
+                progress(f"Writing {name} again, without the model's thinking ({i + 1} of {len(names)})")
+                msgs[0]["content"] += (" Your last try argued with itself in the text. Decide first, then write each fact once.")
+                text, still = long_text(msgs, 2500, stop)
+                if thinks_aloud(text):
+                    untidy.append(name)
             if len(text) < 40:
                 raise Trouble(f"The model wrote almost nothing for {name}. Try again, or pick a bigger model in Settings.")
+            if still:
+                cut.append(name)
+                text += ("\n\n> **Cut off:** the model reached its length limit here, so the end of this file is missing. Write it "
+                         "again with a bigger context size in Settings, or a bigger model.")
+            if name in REVIEWED:
+                progress(f"Checking {name} for dangerous instructions")
+                text, r = make_safe(project, name, text, facts, stop)
+                if r["found"]:
+                    safety[name] = r
             _write_doc(project, name, text + "\n")
         written.append(name)
-    return {"written": written, "kept": kept, "skipped": skipped}
+    checks = {"time": time.time(), "sheets": [x["path"] for x in sheets], "unchecked": unchecked, "cut": cut, "untidy": untidy,
+              "safety": {k: {"found": len(v["found"]), "left": len(v["left"])} for k, v in safety.items()},
+              "references": report.get("references", {"found": 0, "kept": 0})}
+    pj.update_card(project, checks=checks)
+    return {"written": written, "kept": kept, "skipped": skipped, **checks}
 
 
 def rewrite(project, path, instruction, stop=lambda: False):

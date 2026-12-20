@@ -199,8 +199,9 @@ $("show-deleted").onclick = act(async () => {
 
 // ---------- one project
 function showCenter(which) {
-  $("eng-welcome").hidden = true; $("settings").hidden = which !== "settings"; $("project").hidden = which !== "viewer";
-  $("go-settings").toggleAttribute("aria-current", which === "settings"); $("go-projects").toggleAttribute("aria-current", which !== "settings");
+  $("eng-welcome").hidden = true; $("settings").hidden = which !== "settings"; $("sheets").hidden = which !== "sheets"; $("project").hidden = which !== "viewer";
+  $("go-settings").toggleAttribute("aria-current", which === "settings"); $("go-sheets").toggleAttribute("aria-current", which === "sheets");
+  $("go-projects").toggleAttribute("aria-current", which === "viewer");
 }
 async function openProject(name) {
   const d = await get("/api/project", { name });
@@ -260,6 +261,8 @@ function drawOverview() {
   }
   if (opt.children.length) v.append(el("h3", "Left out"), opt);
   if (cur.plan.stale) v.append(el("p", "Which documents this project needs is decided again when the documentation is written next.", "hint"));
+  drawProjectSheets(v);
+  drawChecks(v);
   if (cur.unread.length) v.append(el("p", `${cur.unread.length} added file${cur.unread.length > 1 ? "s are" : " is"} not read yet. Write the documentation, or use Add files, to read them.`, "hint"));
   v.append(el("p", `Created ${when(cur.card.created)}.`, "hint"));
 }
@@ -355,7 +358,7 @@ $("p-docs").onclick = act(async () => {
   }
   const hand = cur.hand.length ? ` Files you changed yourself are kept: ${cur.hand.join(", ")}.` : "";
   const a = await question({ title: "Write the documentation?",
-    text: `Always written: README, TECHNICAL, ROADMAP, BOM, TESTING, OPEN_QUESTIONS and CLAUDE.md. The AI decided on the others below; change any you like. On a small computer this takes several minutes.` + hand,
+    text: `Always written: README, TECHNICAL, ROADMAP, BOM, TESTING, OPEN_QUESTIONS and CLAUDE.md. The AI decided on the others below; change any you like. The numbers come from the checked facts of the datasheets the project uses, and the test and safety instructions are reviewed for danger. On a small computer this takes several minutes.` + hand,
     fields: cur.plan.docs.map((x) => ({ key: x.name, label: x.name, check: true, value: x.needed, note: x.by === "owner" ? "(your choice)" : x.why })), ok: "Write it" });
   if (!a) return;
   for (const x of cur.plan.docs) if (a[x.name] !== x.needed) await post("/api/project/plan", { name, doc: x.name, needed: a[x.name] });
@@ -407,7 +410,7 @@ function watch() {
         const j = await get("/api/job", { id: i }).catch(() => null);
         if (!j || j.what === "chat") continue;
         if (j.state === "failed") say(j.error, true);
-        else if (j.what === "docs") say(`Written: ${j.result.written.join(", ") || "nothing"}.` + (j.result.kept.length ? ` Kept as you changed them: ${j.result.kept.join(", ")}.` : "") + (j.result.skipped.length ? ` Not needed: ${j.result.skipped.join(", ")}.` : ""));
+        else if (j.what === "docs") say(`Written: ${j.result.written.join(", ") || "nothing"}.` + (j.result.kept.length ? ` Kept as you changed them: ${j.result.kept.join(", ")}.` : "") + (j.result.skipped.length ? ` Not needed: ${j.result.skipped.join(", ")}.` : "") + " See the checks below.");
         else if (j.what === "read") say(`Read ${j.result.read} file${j.result.read === 1 ? "" : "s"}.` + (j.result.pictures_waiting ? ` ${j.result.pictures_waiting} picture${j.result.pictures_waiting > 1 ? "s wait" : " waits"} for a picture model: pick one in Settings.` : ""));
       }
       if (!open && tab === "files") drawOverview();
@@ -539,6 +542,128 @@ async function drawSettings() {
 }
 
 if (token) opened().catch(() => signedOut()); else signedOut();
+
+// ---------- datasheets: one shelf for every project
+async function openSheet(path) {
+  const blob = await (await call("/api/datasheets/file?" + new URLSearchParams({ path }))).blob();
+  window.open(URL.createObjectURL(blob), "_blank", "noopener");
+}
+function drawProjectSheets(v) {
+  v.append(el("h3", "Datasheets"));
+  const ul = el("ul", undefined, "plain docs");
+  for (const s of cur.sheets) {
+    const li = el("li");
+    li.append(btn(s.path, act(() => (s.shelf ? openSheet(s.rel) : openFile(s.path))), "link"), " ", el("small", "· " + s.why, "hint"));
+    if (s.shelf) li.append(" ", btn("Not for this project", act(async () => { await post("/api/project/sheet", { project: cur.card.name, path: s.rel, use: false }); await refresh(); drawOverview(); }), "small"));
+    ul.append(li);
+  }
+  if (cur.sheets.length) v.append(ul);
+  else v.append(el("p", "None yet. When it writes the documentation, the AI uses the datasheets on your shelf whose part the project names, or picks ones that fit.", "hint"));
+  v.append(btn("Use a datasheet from the shelf", act(async () => {
+    const used = new Set(cur.sheets.map((s) => s.rel)), list = (await get("/api/datasheets")).list.filter((x) => !used.has(x.path));
+    if (!list.length) return say("There is nothing else on the shelf. Add datasheets on the Datasheets page.");
+    const a = await question({ title: "Use a datasheet", text: "The documentation uses its checked facts the next time it is written.",
+      fields: [{ key: "path", label: "Datasheet", options: list.map((x) => [x.path, x.path + (x.names.length ? " (" + x.names.slice(0, 3).join(", ") + ")" : "")]) }], ok: "Use it" });
+    if (!a) return;
+    await post("/api/project/sheet", { project: cur.card.name, path: a.path, use: true }); await refresh(); drawOverview();
+  }), "small"));
+}
+function drawChecks(v) {
+  const c = cur.card.checks;
+  if (!c) return;
+  const ul = el("ul", undefined, "plain checks"), line = (t, warn) => ul.append(el("li", t, warn ? "warn" : ""));
+  if (c.unchecked.length) line(`No datasheet for ${c.unchecked.join(", ")}: their values are the model's guesses until checked. Add their datasheets on the Datasheets page and write the documentation again.`, true);
+  for (const [n, s] of Object.entries(c.safety)) line(s.left ? `${n}: ${s.found} dangerous instruction${s.found > 1 ? "s" : ""} found and not all could be changed. Read the warning at its top.` : `${n}: ${s.found} dangerous instruction${s.found > 1 ? "s were" : " was"} found and changed (listed at its end).`, !!s.left);
+  if (c.cut.length) line(`Cut off at the model's length limit: ${c.cut.join(", ")}. Raise "How much the model reads at once" in Settings, or pick a bigger model, and write again.`, true);
+  if (c.untidy.length) line(`The model argued with itself in ${c.untidy.join(", ")}. Read these carefully, or write them again with a bigger model.`, true);
+  const r = c.references || { found: 0, kept: 0 };
+  if (r.found) line(`Library and My Space: ${r.kept} of ${r.found} passages found were about this project and used; the others were left out.`);
+  if (!ul.children.length) line("No problems were found.");
+  v.append(el("h3", `Checks when it was last written (${when(c.time)})`), ul);
+}
+
+$("go-sheets").onclick = () => drawSheets().catch((e) => say(e.message, true));
+$("pick-sheets").onchange = async () => {
+  const files = [...$("pick-sheets").files]; $("pick-sheets").value = "";
+  const msg = $("ds-msg");
+  try {
+    for (const [n, f] of files.entries()) {
+      msg.textContent = `Adding ${n + 1} of ${files.length}: ${f.name}`;
+      await call("/api/datasheets/upload?" + new URLSearchParams({ name: f.name }), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f });
+    }
+    const j = files.length ? await sheetJob("/api/datasheets/read", {}) : null;
+    const told = $("ds-msg").textContent;
+    await drawSheets(); if (j) $("ds-msg").textContent = told;
+  } catch (e) { msg.textContent = e.message; msg.className = "error"; }
+};
+async function sheetJob(path, body) {
+  const msg = $("ds-msg"), j = await waitJob((await post(path, body)).job, (x) => { msg.textContent = x.step; });
+  msg.textContent = !j ? "" : j.state === "failed" ? j.error : path.endsWith("/read") ? `Read ${j.result.read} datasheet${j.result.read === 1 ? "" : "s"}.` : "Done.";
+  msg.className = j && j.state === "failed" ? "error" : "hint";
+  return j;
+}
+async function drawSheets(q = "") {
+  const d = await get("/api/datasheets", q ? { q } : undefined);
+  showCenter("sheets"); $("eng-chat").hidden = true;
+  const box = $("sheets"); box.textContent = "";
+  box.append(el("h2", "Datasheets"), el("p", "The datasheets of the parts you use again and again, for every project. The AI picks the ones a project needs, takes each one's key facts once, and keeps only the facts it finds in the datasheet's own words.", "hint"));
+  const tools = el("div", undefined, "tools"), msg = el("p", "", "hint"); msg.id = "ds-msg"; msg.setAttribute("role", "status");
+  const ward = (fn) => async () => { try { await fn(); } catch (e) { msg.textContent = e.message; msg.className = "error"; } };
+  tools.append(btn("Add datasheets", () => $("pick-sheets").click(), "main"));
+  if (d.unread) tools.append(btn(`Read the new ones (${d.unread})`, ward(async () => { await sheetJob("/api/datasheets/read", {}); const told = $("ds-msg").textContent; await drawSheets(q); $("ds-msg").textContent = told; })));
+  box.append(tools, el("p", `You can also copy PDFs into this folder on the computer (subfolders are fine), then press Read the new ones: ${d.folder}`, "hint"), msg);
+  const row = el("div", undefined, "tools"), s = el("input"), sl = el("label", "Search the datasheets");
+  s.id = "ds-q"; s.maxLength = 200; s.value = q; s.placeholder = "Part number, maker or what it does"; sl.htmlFor = s.id;
+  const go = ward(() => drawSheets(s.value.trim()));
+  s.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); go(); } });
+  row.append(s, btn("Search", go));
+  box.append(sl, row);
+  const facts = el("div"); facts.id = "ds-facts";
+  if (!d.list.length) box.append(el("p", q ? "Nothing found." : "No datasheets yet.", "hint"));
+  else {
+    const t = el("table", undefined, "sheets"), hr = el("tr");
+    for (const h of ["Datasheet", "Parts", "What it is", "Key facts", ""]) hr.append(el("th", h));
+    t.append(hr);
+    for (const x of d.list) {
+      const tr = el("tr"), name = el("td"), acts = el("div", undefined, "tools"), last = el("td");
+      name.append(el("span", x.path), el("small", size(x.size) + (x.pages ? ` · ${x.pages} page${x.pages === 1 ? "" : "s"}` : ""), "hint"));
+      acts.append(btn("Open", ward(() => openSheet(x.path)), "small"),
+        btn(x.facts === null ? "Read the facts" : "Facts", ward(async () => {
+          if (x.facts === null) {
+            const j = await sheetJob("/api/datasheets/facts", { path: x.path });
+            if (!j || j.state !== "done") return;
+            await drawSheets(q);  // the count in the table
+          }
+          await showFacts(x, $("ds-facts"), ward);
+        }), "small"),
+        btn("Remove", ward(async () => {
+          if (!(await question({ title: `Remove ${x.path}?`, text: "It is moved to the .trash folder next to the projects, where you can take it back.", ok: "Remove", danger: true }))) return;
+          await post("/api/datasheets/remove", { path: x.path }); await drawSheets(q);
+        }), "small danger"));
+      last.append(acts);
+      tr.append(name, el("td", x.read ? x.names.join(", ") || "none found" : "not read yet"), el("td", x.state === "empty" ? "No text inside (a scan?)" : x.about.slice(0, 140)),
+        el("td", x.facts === null ? "not read yet" : `${x.facts} checked`), last);
+      t.append(tr);
+    }
+    const w = el("div", undefined, "table-wrap"); w.append(t); box.append(w);
+  }
+  box.append(facts);
+}
+async function showFacts(x, into, ward) {
+  const f = (await get("/api/datasheets/facts", { path: x.path })).facts;
+  into.textContent = "";
+  into.append(el("h3", "Key facts: " + x.path));
+  if (!f) { into.append(el("p", "Not read yet.", "hint")); return; }
+  if (f.unreadable) into.append(el("p", "No text was found in this PDF (it may be a scan), so it has no facts.", "hint"));
+  if (f.part || f.what) into.append(el("p", [f.part, f.what].filter(Boolean).join(": ")));
+  const ul = el("ul", undefined, "facts");
+  for (const y of f.facts) { const li = el("li"); li.append(el("strong", y.name + ": "), y.value, el("small", `“${y.quote}”`, "hint")); ul.append(li); }
+  if (f.facts.length) into.append(ul);
+  if (f.pins.length) into.append(el("p", "Pins: " + f.pins.map((p) => `${p.pin} ${p.name}`).join(", ")));
+  into.append(el("p", `${f.facts.length} fact${f.facts.length === 1 ? "" : "s"} kept` + (f.dropped ? `; ${f.dropped} left out, because their words or numbers are not in the datasheet` : "") + `. Read ${when(f.time)}.`, "hint"),
+    btn("Read them again", ward(async () => { const j = await sheetJob("/api/datasheets/facts", { path: x.path }); if (j && j.state === "done") await showFacts(x, into, ward); }), "small"));
+  into.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
 
 // ---------- KiCad: the schematic and the board, as KiCad itself reads them
 function setTab(which) {

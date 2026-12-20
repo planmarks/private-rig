@@ -54,6 +54,21 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
   decides which others the project needs (ELECTRONICS, FIRMWARE, SOFTWARE, MECHANICAL, SAFETY) and says why; you see that
   list before anything is written and can tick or untick each one. A LiPo charger with no microcontroller gets no
   FIRMWARE.md, for example. A file you changed yourself is never written over.
+  - Numbers come from datasheets: the AI uses the checked facts of the datasheets the project uses (see Datasheets) and
+    must mark any other part's values "(to check)". Part numbers written without a datasheet are listed afterwards.
+  - Passages from the Library and My Space are found by shared words, so the AI first checks each is really about the
+    project; the others are left out.
+  - A file cut off at the model's length limit is continued; if it still ends early, it says so at the cut. A file
+    where the model argued with itself ("Wait… Actually…") is written again.
+  - TESTING, SAFETY and README are reviewed for dangerous instructions (such as shorting a battery to test it). The
+    ones found are rewritten and listed at the end of the file; any that remain get a warning at the top.
+  - The project page shows these checks after each run.
+- **Datasheets:** one shelf for every project, for the parts you use again and again. Copy PDFs into
+  `/srv/ai-workspace/engineering/Datasheets` (subfolders are fine) or add them on the Datasheets page. Each is read
+  once; the AI takes its key facts (limits, pins, how to set values, the typical circuit) and keeps a fact only if its
+  quote is found in the datasheet and the numbers match. A project uses the datasheets whose part it names, the ones
+  the AI picks for it, and the ones you choose; "Not for this project" takes one away. "Get the datasheet" in the KiCad
+  tab puts the PDF on the shelf too.
   CLAUDE.md tells Claude Code what the project is: run `claude` in the project folder to hand the work on.
 - **Files:** Markdown and BOM tables are shown readable. Edit any text file, or ask the AI to change it: its version is
   only a proposal until you save it. Earlier versions are kept in the project's `.eng/versions`.
@@ -505,6 +520,7 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | Search index of the documents | `/var/lib/local-ai/library.db` |
 | My Space password, search index, earlier versions | `/var/lib/local-private` |
 | Engineering projects | `/srv/ai-workspace/engineering` |
+| Shared datasheets | `/srv/ai-workspace/engineering/Datasheets` (key facts in `/var/lib/local-engineering/datasheets`) |
 | Engineering password, settings, Library index | `/var/lib/local-engineering` |
 | Program | `/opt/local-ai` |
 | Settings, password, search key | `/var/lib/local-ai` |

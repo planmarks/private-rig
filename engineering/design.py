@@ -178,7 +178,8 @@ def _check_key():
 
 
 def datasheet(project, url, name):
-    """Downloads a datasheet PDF into sources/datasheets and reads it, so the AI can use it."""
+    """Downloads a datasheet PDF onto the shared datasheet shelf, marks it as used by the project, and reads it."""
+    from . import datasheets as ds
     if not re.fullmatch(r"https?://[^\s<>\"']{4,1990}", url or ""):
         raise pj.Bad("That is not a web address.")
     try:
@@ -195,11 +196,8 @@ def datasheet(project, url, name):
     if not r.content.startswith(b"%PDF"):
         raise pj.Bad("That address did not give a PDF. Open it in your browser and add the PDF with Add files.")
     safe = re.sub(r"[^\w.+-]+", "_", name or "datasheet").strip("_.")[:80] or "datasheet"
-    d = pj.locate(project, "sources/datasheets")
-    d.mkdir(parents=True, exist_ok=True)
-    to, n = d / f"{safe}.pdf", 2
-    while to.exists():
-        to, n = d / f"{safe} ({n}).pdf", n + 1
+    to = ds.upload_target(safe + ".pdf")
+    d = to.parent
     tmp = d / f".dl-{os.getpid()}-{time.time_ns()}"
     try:
         tmp.write_bytes(r.content)
@@ -208,7 +206,7 @@ def datasheet(project, url, name):
         os.replace(tmp, to)
     finally:
         tmp.unlink(missing_ok=True)
-    pj.update_card(project)
-    rel = to.relative_to(pj.project_dir(project)).as_posix()
-    pj.read_document(project, rel)
-    return {"path": rel, "size": len(r.content)}
+    rel = to.relative_to(ds.folder()).as_posix()
+    ds.read_new()
+    ds.choose(project, rel, True)
+    return {"path": ds.FOLDER + "/" + rel, "size": len(r.content)}

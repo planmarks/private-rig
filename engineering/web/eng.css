@@ -75,3 +75,8 @@ ul.problems li { padding:3px 0; } .sev { font-size:.75rem; font-weight:700; text
 .kc-found .row span { overflow-wrap:anywhere; }
 #ask-body label.check { margin:8px 0; flex-wrap:wrap; } #ask-body label.check small { flex-basis:100%; margin-left:26px; }
 #kc-kind { width:auto; flex:none; }
+#ds-q { flex:1; min-width:220px; }
+table.sheets { width:100%; } table.sheets td:first-child { overflow-wrap:anywhere; min-width:140px; } table.sheets td .tools { flex-wrap:nowrap; } table.sheets button { white-space:nowrap; }
+table.sheets small { display:block; }
+ul.facts li { padding:2px 0; overflow-wrap:anywhere; } ul.facts small { display:block; }
+.checks li { padding:2px 0; } .checks .warn { color:var(--bad); }
