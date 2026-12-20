@@ -494,6 +494,27 @@ def datasheet(b: Sheet):
     return Response(data, media_type="application/pdf")
 
 
+class Lcsc(BaseModel):
+    lcsc: str = Field(pattern=r"^C[0-9]{1,10}$")
+
+
+@app.post("/easyeda")
+def easyeda(b: Lcsc):
+    """A part's symbol and footprint data from EasyEDA's library, by its LCSC number only (never an address), for
+    Engineering, which turns it into KiCad files itself."""
+    try:
+        data, _ = fetch(f"https://easyeda.com/api/products/{b.lcsc}/components", kinds=("json", "text/"), seconds=40,
+                        max_bytes=8_000_000, headers={"Accept": "application/json", "Referer": "https://easyeda.com/"})
+        d = json.loads(data)
+    except FetchError as e:
+        raise HTTPException(502, f"EasyEDA could not be reached: {e}")
+    except ValueError:
+        raise HTTPException(502, "EasyEDA gave an answer that could not be read.")
+    if not isinstance(d, dict) or not isinstance(d.get("result"), dict) or d.get("success") is False:
+        raise HTTPException(404, f"EasyEDA has no symbol and footprint for {b.lcsc}.")
+    return d["result"]
+
+
 @app.post("/map/part")
 def map_part(b: Piece):
     if not MAP_FILES.fullmatch(b.url):

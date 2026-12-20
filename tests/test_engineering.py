@@ -1,3 +1,4 @@
+import re
 import time
 
 import pytest
@@ -24,7 +25,7 @@ def e():
 
 
 def wait(e, job):
-    for _ in range(300):
+    for _ in range(1500):  # indexing KiCad's library takes about half a minute
         j = e.get("/api/job", params={"id": job}).json()
         if j["state"] in ("done", "failed"):
             return j
@@ -166,7 +167,8 @@ Input supply voltage (VCC) -0.3V to 8V
 RPROG (k) | IBAT (mA)
 | 1.2 | 1000 |
 | 2 | 580 |
-PROG (Pin 2): Charge current program. The TP4056 TP4056 TP4056."""
+PROG (Pin 2): Charge current program. The TP4056 TP4056 TP4056.
+Pin Functions: TEMP (Pin 1), PROG (Pin 2), GND (Pin 3), VCC (Pin 4), BAT (Pin 5), STDBY (Pin 6), CHRG (Pin 7), CE (Pin 8)."""
 
 
 def test_datasheet_shelf(e, monkeypatch):
@@ -202,7 +204,7 @@ def test_datasheet_shelf(e, monkeypatch):
     f = e.get("/api/datasheets/facts", params={"path": "TP4056.pdf"}).json()["facts"]
     assert [(x["name"], x["value"]) for x in f["facts"]] == [("Input voltage, absolute maximum", "8 V"),
                                                              ("Charge current with RPROG 1.2k", "1000 mA")]
-    assert f["dropped"] == 3 and [p["name"] for p in f["pins"]] == ["PROG"]  # made up, wrong number, no quote; no SW pin
+    assert f["dropped"] == 3 and len(f["pins"]) == 8 and "SW" not in [p["name"] for p in f["pins"]]  # made up, wrong number, no quote
     assert "Datasheets/TP4056.pdf" in (pj.root() / name / "CLAUDE.md").read_text(encoding="utf-8")
     assert e.get("/api/project", params={"name": name}).json()["sheets"] == [
         {"path": "Datasheets/TP4056.pdf", "why": "The AI picked it for this project", "shelf": True, "rel": "TP4056.pdf"}]
@@ -416,3 +418,112 @@ def test_check_helper_gives_only_pdfs(monkeypatch):
     assert h.post("/datasheet", json={"url": "https://example.com/fail.pdf"}, headers=k).status_code == 502
     got["data"] = b"<html>a page</html>"
     assert h.post("/datasheet", json={"url": "https://example.com/b"}, headers=k).status_code == 415
+
+
+LEGACY = """EESchema-LIBRARY Version 2.4
+#encoding utf-8
+DEF OLDRES R 0 0 N Y 1 F N
+F0 "R" 80 0 50 V V C CNN
+F1 "OLDRES" 0 0 50 V V C CNN
+F2 "MyLib:SOT-23-5_custom" -70 0 50 V I C CNN
+F3 "" 0 0 50 H I C CNN
+DRAW
+S -40 -100 40 100 0 1 10 N
+X ~ 1 0 150 50 D 50 50 1 1 P
+X ~ 2 0 -150 50 U 50 50 1 1 P
+ENDDRAW
+ENDDEF
+#End Library
+"""
+
+
+@KICAD
+def test_parts_from_a_zip_lcsc_and_a_datasheet(e, monkeypatch):
+    import io
+    import shutil
+    import zipfile
+
+    import easyeda_sample
+
+    from engineering import datasheets as ds
+    from engineering import parts
+    assert e.post("/api/projects", json={"name": "Libraries", "kind": "part"}).status_code == 400  # the shelf's name
+    if not kc.library_ready():
+        kc.build_library()
+
+    # 3: a zip as SnapMagic or Mouser give it: a symbol (new and old format), a footprint and its 3D model
+    node = sexpr.parse((kc.symbol_dir() / "Battery_Management.kicad_sym").read_text(encoding="utf-8"))
+    one = kc._flatten(node, "MCP73831-2-OT")
+    sexpr.set_prop(one, "Footprint", "MyLib:SOT-23-5_custom")
+    fp = (kc.footprint_dir() / "Package_TO_SOT_SMD.pretty" / "SOT-23-5.kicad_mod").read_text(encoding="utf-8")
+    fp = re.sub(r'\(model "[^"]*"', '(model "C:/Users/someone/3D/SOT-23-5_custom.step"', fp.replace('(footprint "SOT-23-5"', '(footprint "SOT-23-5_custom"', 1))
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("KiCad/MCP.kicad_sym", sexpr.dump(["kicad_symbol_lib", ["version", "20211014"], ["generator", sexpr.Q("x")], one]))
+        z.writestr("KiCad/OLD.lib", LEGACY)
+        z.writestr("KiCad/SOT-23-5_custom.kicad_mod", fp)
+        z.writestr("3D/SOT-23-5_custom.step", "ISO-10303-21; not a real model")
+        z.writestr("../../../outside.kicad_mod", '(footprint "outside" (layer "F.Cu"))')
+    up = lambda n, data: e.post("/api/parts/upload", params={"name": n}, content=data)  # noqa: E731
+    assert up("part.pdf", b"x").status_code == 400
+    r = wait(e, up("LIB_MCP73831.zip", b.getvalue()).json()["job"])
+    assert r["state"] == "done", r["error"]
+    got = {p["lib_id"]: p for p in r["result"]["parts"]}
+    assert set(got) == {"Local_Imported:MCP73831-2-OT", "Local_Imported:OLDRES"} and got["Local_Imported:MCP73831-2-OT"]["ok"]
+    assert "Local_Imported:SOT-23-5_custom" in r["result"]["footprints"]
+    pretty = kc.extra_dir() / "Local_Imported.pretty"
+    assert "${KIPRJMOD}/../../Libraries/Local_Imported.3dshapes/SOT-23-5_custom.step" in (pretty / "SOT-23-5_custom.kicad_mod").read_text(encoding="utf-8")
+    assert not (pj.root().parent / "outside.kicad_mod").exists() and not list(config.STATE.glob("parts-*.zip"))
+    assert "Pin 3 (VBAT)" not in " ".join(got["Local_Imported:OLDRES"]["problems"])  # two pins, five pads: those are flagged
+    assert any("Pad 3" in x for x in got["Local_Imported:OLDRES"]["problems"])
+    assert wait(e, up("broken.zip", b"PK not a zip").json()["job"])["error"] == "That is not a zip file."
+
+    # 2: LCSC, through the helper (here a stand-in for it), turned into KiCad files here
+    asked = []
+    monkeypatch.setattr(parts, "fetch_lcsc", lambda code: asked.append(code) or easyeda_sample.CAD)
+    r = wait(e, e.post("/api/parts/lcsc", json={"code": "c25804"}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    assert asked == ["C25804"] and r["result"]["parts"][0]["lib_id"] == "Local_LCSC:0603WAF1002T5E" and r["result"]["parts"][0]["ok"]
+    sym = kc.library_symbol("Local_LCSC:0603WAF1002T5E")
+    assert sexpr.prop(sym, "Footprint") == "Local_LCSC:R0603" and sexpr.prop(sym, "LCSC") == "C25804"
+    assert wait(e, e.post("/api/parts/lcsc", json={"code": "http://evil"}).json()["job"])["state"] == "failed"
+    assert e.get("/api/kicad/search", params={"q": "0603WAF1002T5E"}).json()[0]["lib_id"] == "Local_LCSC:0603WAF1002T5E"
+
+    # 1: the AI draws a symbol from a shelf datasheet's checked pins, with one of KiCad's footprints
+    real = docs.read_parts
+    monkeypatch.setattr(docs, "read_parts", lambda path, kind: real(path, kind) if kind != "pdf" else ([("page 1", TP)], "ready"))
+    ds.folder().mkdir(parents=True, exist_ok=True)
+    (ds.folder() / "TP4056.pdf").write_bytes(b"%PDF-1.4 tp")
+    r = wait(e, e.post("/api/parts/draw", json={"path": "TP4056.pdf"}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    p = r["result"]["parts"][0]
+    assert p["lib_id"] == "Local_AI:TP4056" and p["datasheet"] == "Datasheets/TP4056.pdf"
+    assert r["result"]["footprints"][0].startswith("Package_SO:SOIC-8-1EP") and r["result"]["package"] == "ESOP-8"
+    assert p["problems"] == [x for x in p["problems"] if x.startswith("Pad 9 ")] and len(p["problems"]) == 1  # the exposed pad
+    assert sorted(x["number"] for x in kc.pins_of(kc.library_symbol("Local_AI:TP4056"))) == list("12345678")
+
+    # used in a project: KiCad's own tables learn the libraries, and the board gets the footprint
+    name = new(e, "LCSC board", "device", "A resistor from LCSC.")
+    e.post("/api/kicad/start", json={"project": name})
+    r = e.post("/api/kicad/edit", json={"project": name, "steps": [{"do": "add", "lib_id": "Local_LCSC:0603WAF1002T5E"}]}).json()
+    assert r["done"] and not r["problems"]
+    k = pj.root() / name / "kicad"
+    assert '"${KIPRJMOD}/../../Libraries/Local_LCSC.kicad_sym"' in (k / "sym-lib-table").read_text(encoding="utf-8")
+    assert '"${KIPRJMOD}/../../Libraries/Local_LCSC.pretty"' in (k / "fp-lib-table").read_text(encoding="utf-8")
+    if kc.status()["board"]:
+        r = wait(e, e.post("/api/kicad/board", json={"project": name}).json()["job"])
+        assert r["state"] == "done", r["error"]
+        assert "Local_LCSC:R0603" in (k / "LCSC_board.kicad_pcb").read_text(encoding="utf-8")
+
+    listed = e.get("/api/parts").json()
+    assert {x["lib_id"] for x in listed["list"]} >= {"Local_AI:TP4056", "Local_LCSC:0603WAF1002T5E", "Local_Imported:OLDRES"}
+    assert [s["pins"] for s in listed["sheets"] if s["path"] == "TP4056.pdf"] == [8]
+    assert e.post("/api/parts/check", json={"lib_id": "Battery_Management:TP4056-42-ESOP8"}).status_code == 400
+    assert e.post("/api/parts/remove", json={"lib_id": "Local_Imported:OLDRES"}).status_code == 200
+    assert e.post("/api/parts/remove", json={"lib_id": "Local_Imported:OLDRES"}).status_code == 400
+    assert not e.get("/api/kicad/search", params={"q": "OLDRES"}).json()
+    e.post("/api/projects/delete", json={"name": name})
+    shutil.rmtree(kc.extra_dir())
+    shutil.rmtree(ds.folder())
+    kc.index_libs(list(parts.SOURCES))
+    parts._registry_file().unlink()

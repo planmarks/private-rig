@@ -17,6 +17,7 @@ from app import auth, config
 
 from . import brain, design, jobs
 from . import datasheets as ds
+from . import parts
 from . import kicad as kc
 from . import projects as pj
 
@@ -25,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "eng.js": HERE / "web/eng.js", "eng.css": HERE / "web/eng.css",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
-RAW = {"/api/upload", "/api/datasheets/upload"}
+RAW = {"/api/upload", "/api/datasheets/upload", "/api/parts/upload"}
 
 
 @asynccontextmanager
@@ -537,6 +538,93 @@ def job(id: str):
 @app.post("/api/job/stop")
 def job_stop(b: Id):
     jobs.stop(b.id)
+    return {"ok": True}
+
+
+# ---------- parts that are not in KiCad's own library
+
+@app.get("/api/parts")
+def parts_list():
+    sheets = []
+    for x in ds.shelf():
+        f = ds.facts_of((ds._index().get(x["path"]) or {}).get("hash")) if x["read"] else None
+        sheets.append({"path": x["path"], "names": x["names"], "pins": len((f or {}).get("pins") or []) if f else None})
+    return {"folder": str(kc.extra_dir()), "list": parts.listing(), "sheets": sheets,
+            "jobs": [j for j in jobs.running("") if j["what"].startswith("parts:")]}
+
+
+@app.post("/api/parts/upload")
+async def parts_upload(req: Request, name: str):
+    """A zip downloaded from SnapMagic, Ultra Librarian, Mouser and the like. It is read in a job, then deleted."""
+    size = req.headers.get("content-length", "")
+    if not size.isdigit() or int(size) > parts.MAX_ZIP:
+        raise HTTPException(413, "That file is too big.")
+    if not name.lower().endswith(".zip"):
+        raise pj.Bad("Add the zip file you downloaded.")
+    tmp, got = config.STATE / f"parts-{secrets.token_hex(8)}.zip", 0
+    try:
+        with open(tmp, "xb") as f:
+            async for chunk in req.stream():
+                got += len(chunk)
+                if got > int(size):
+                    raise HTTPException(413, "The file is bigger than it said.")
+                await run_in_threadpool(f.write, chunk)
+        if got != int(size):
+            raise HTTPException(400, "The upload stopped early. Try again.")
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+    def work(progress, stop):
+        try:
+            with kc.busy("parts"):
+                return parts.import_zip(tmp.read_bytes(), name[:120], progress)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return {"job": jobs.start("parts:import", "", work, gpu=False)}
+
+
+class Lcsc(BaseModel):
+    code: str = Field(max_length=20)
+
+
+@app.post("/api/parts/lcsc")
+def parts_lcsc(b: Lcsc):
+    def work(progress, stop):
+        with kc.busy("parts"):
+            return parts.from_lcsc(b.code, progress)
+    return {"job": jobs.start("parts:lcsc", "", work, gpu=False)}
+
+
+class Draw(BaseModel):
+    path: str = Field(max_length=1000)
+
+
+@app.post("/api/parts/draw")
+def parts_draw(b: Draw):
+    ds.locate(b.path)
+
+    def work(progress, stop):
+        with kc.busy("parts"):
+            return parts.make_symbol(b.path, progress, stop)
+    return {"job": jobs.start("parts:draw", "", work)}
+
+
+class LibId(BaseModel):
+    lib_id: str = Field(max_length=300)
+
+
+@app.post("/api/parts/check")
+def parts_check(b: LibId):
+    if b.lib_id.split(":")[0] not in parts.SOURCES:
+        raise pj.Bad("Only parts added here are checked here.")
+    return parts.recheck(b.lib_id)
+
+
+@app.post("/api/parts/remove")
+def parts_remove(b: LibId):
+    with kc.busy("parts"):
+        parts.remove(b.lib_id)
     return {"ok": True}
 
 

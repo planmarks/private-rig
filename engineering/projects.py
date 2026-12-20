@@ -113,8 +113,8 @@ def create(name, kind_, description):
         raise Bad("Give the project a name without / \\ : * ? \" < > | and not starting with a dot.")
     if kind_ not in KINDS:
         raise Bad("Pick what kind of project it is.")
-    if name.lower() == "datasheets":
-        raise Bad("That name is kept for the shared Datasheets folder. Pick another.")
+    if name.lower() in ("datasheets", "libraries"):
+        raise Bad(f"That name is kept for the shared {name.title()} folder. Pick another.")
     with _lock:
         root().mkdir(parents=True, exist_ok=True)
         p = root() / name

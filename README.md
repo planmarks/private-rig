@@ -91,8 +91,20 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
     their place, and an outline is drawn the first time. You place and route in KiCad.
   - Files for ordering: schematic PDF, BOM, netlist, Gerber and drill files in one zip, placement file, and a picture
     (the picture needs a screen, so it may be missing on a computer without one). They go to `kicad/out`.
-  - Search KiCad's parts and footprints, add a part to the schematic, and get a part's datasheet into `sources/`, where
-    the AI reads it. The first use indexes the libraries (a minute or two, once).
+  - Search KiCad's parts and footprints, add a part to the schematic, and get a part's datasheet onto the datasheet
+    shelf, where the AI reads it. The first use indexes the libraries (a minute or two, once).
+  - Parts that KiCad's library does not have go into the shared `Libraries` folder next to the projects, for every
+    project, in three ways:
+    - **Drawn by the AI from a datasheet** on your shelf: a box symbol from the datasheet's checked pins, with one of
+      KiCad's own footprints for the package (ESOP-8 becomes SOIC-8-1EP, for example). It is marked as drawn by the AI.
+    - **From LCSC by its number** (C25804): the online check helper fetches the part from EasyEDA's library, and the
+      converter easyeda2kicad (AGPL-3.0) turns it into a KiCad symbol and footprint here. No 3D model yet.
+    - **Imported from a zip** you downloaded yourself (SnapMagic/SnapEDA, Ultra Librarian, Mouser/SamacSys need an
+      account, so the AI cannot fetch from them): its symbols (new or old KiCad format), footprints and 3D models.
+    - Whole KiCad libraries (.kicad_sym files and .pretty folders) can also be copied into the folder.
+    - Every added part is checked: each pin against its footprint's pads, and against the datasheet's pins when the
+      shelf has the datasheet. KiCad loads every changed library; one it cannot load is put back. Projects that use
+      these parts get entries in their own KiCad library tables, so KiCad finds them when the files are opened.
   - Not yet: simulation, automatic routing.
 - Later: 3D models with STL export and a viewer (phase 3), firmware, scanning, PCB debugging, renders.
 
@@ -521,6 +533,7 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | My Space password, search index, earlier versions | `/var/lib/local-private` |
 | Engineering projects | `/srv/ai-workspace/engineering` |
 | Shared datasheets | `/srv/ai-workspace/engineering/Datasheets` (key facts in `/var/lib/local-engineering/datasheets`) |
+| Shared KiCad libraries | `/srv/ai-workspace/engineering/Libraries` (the list of added parts in `/var/lib/local-engineering/kicad-parts.json`) |
 | Engineering password, settings, Library index | `/var/lib/local-engineering` |
 | Program | `/opt/local-ai` |
 | Settings, password, search key | `/var/lib/local-ai` |
@@ -559,7 +572,8 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Chosen models are downloaded from Ollama or Hugging Face.
 - Engineering: nothing by itself. It talks only to Ollama and My Space on the same computer. When you press "Get the
   datasheet", the datasheet's address (from KiCad's library) goes to the online check helper, which downloads that PDF;
-  nothing else is sent. Claude Code, if you use it on a project, is online and sends what it reads to Anthropic.
+  nothing else is sent. When you press "Get it" with an LCSC number, only that number goes to the helper, which asks
+  EasyEDA for the part. Claude Code, if you use it on a project, is online and sends what it reads to Anthropic.
 - KiCad (`--kicad`) is installed from the KiCad team's package source on Launchpad (ppa:kicad/kicad-10.0-releases).
 - Home: My Space talks only to the one Home Assistant address you allow with `local-ai-home`, on your home network.
 

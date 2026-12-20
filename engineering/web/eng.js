@@ -809,7 +809,7 @@ async function drawKicad() {
   box.append(btn("Make the files", act(() => kcJob("/api/kicad/outputs", {}, (x) => `Made ${x.made.length} files in kicad/out.` + (x.failed.length ? ` Not made: ${x.failed.join("; ")}` : "")))));
 
   // the library
-  box.append(el("h3", "KiCad's library"));
+  box.append(el("h3", "The parts library (KiCad's and yours)"));
   const sr = el("div", undefined, "tools"), q = el("input"); q.id = "kc-q"; q.placeholder = "TP4056, USB-C receptacle, 0805 resistor…"; q.maxLength = 200;
   const kind = el("select"); kind.id = "kc-kind"; kind.setAttribute("aria-label", "What to search");
   for (const [v, tx] of [["symbols", "Parts"], ["footprints", "Footprints"]]) { const o = el("option", tx); o.value = v; kind.append(o); }
@@ -835,6 +835,74 @@ async function drawKicad() {
   sr.append(q, kind, btn("Search", go));
   const ql = el("label", "Search for a part or footprint"); ql.htmlFor = q.id;
   if (kc.library) box.append(ql, sr, found, el("p", "Datasheets are downloaded through the online check helper, only when you press the button; Engineering itself has no internet.", "hint"));
+  if (kc.library) await drawParts(box, name);
+}
+
+// parts that are not in KiCad's own library
+async function partJob(path, body) {
+  const j = await waitJob((await post(path, body)).job, (x) => say(x.step));
+  if (!j) return;
+  if (j.state === "failed") say(j.error, true);
+  else {
+    const r = j.result, bad = r.parts.filter((p) => !p.ok).length;
+    say((r.parts.length ? `Added ${r.parts.map((p) => p.lib_id).join(", ")}.` : "No part was added.") + (bad ? ` ${bad} need${bad === 1 ? "s" : ""} checking: see below.` : r.parts.length ? " Its pins match." : "")
+      + (r.problems.length ? " " + r.problems.join(" ") : ""), !r.parts.length);
+  }
+  await drawKicad();
+}
+$("pick-parts").onchange = act(async () => {
+  const f = $("pick-parts").files[0]; $("pick-parts").value = "";
+  if (!f) return;
+  say(`Adding ${f.name}`);
+  const r = await (await call("/api/parts/upload?" + new URLSearchParams({ name: f.name }), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f })).json();
+  const j = await waitJob(r.job, (x) => say(x.step));
+  if (j && j.state === "failed") say(j.error, true);
+  else if (j) { const p = j.result; say(`Imported ${p.parts.map((x) => x.lib_id).join(", ") || "no symbol"}` + (p.footprints.length ? ` and ${p.footprints.length} footprint${p.footprints.length > 1 ? "s" : ""}` : "") + "." + (p.problems.length ? " " + p.problems.join(" ") : "")); }
+  await drawKicad();
+});
+async function drawParts(box, name) {
+  const d = await get("/api/parts");
+  box.append(el("h3", "Parts not in KiCad's library"));
+  box.append(el("p", "Add a part in one of three ways. Each is checked: its pins against its footprint's pads, and against the datasheet's pins when the datasheet is on your shelf. Added parts are kept for every project, and the search above finds them.", "hint"));
+  const add = el("div", undefined, "parts-add");
+  // 1: drawn by the AI from a datasheet on the shelf
+  const r1 = el("div"), t1 = el("div", undefined, "tools"), sel = el("select"); sel.id = "pt-sheet";
+  const l1 = el("label", "Draw the symbol from a datasheet on your shelf (the AI uses its checked pins, and one of KiCad's footprints)"); l1.htmlFor = sel.id;
+  const usable = d.sheets.filter((s) => s.pins === null || s.pins >= 2);
+  for (const s of usable) { const o = el("option", s.path + (s.names.length ? ` (${s.names.slice(0, 2).join(", ")})` : "") + (s.pins === null ? " · facts not read yet" : ` · ${s.pins} pins`)); o.value = s.path; sel.append(o); }
+  if (usable.length) { t1.append(sel, btn("Draw it", act(() => partJob("/api/parts/draw", { path: sel.value })))); r1.append(l1, t1); }
+  else r1.append(el("p", "To have the AI draw a symbol, first add the part's datasheet on the Datasheets page.", "hint"));
+  // 2: LCSC
+  const r2 = el("div"), t2 = el("div", undefined, "tools"), code = el("input"); code.id = "pt-lcsc"; code.placeholder = "C25804"; code.maxLength = 20;
+  const l2 = el("label", "Get a part from LCSC by its number (JLCPCB's parts)"); l2.htmlFor = code.id;
+  const lc = act(() => code.value.trim() && partJob("/api/parts/lcsc", { code: code.value.trim() }));
+  code.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); lc(); } });
+  t2.append(code, btn("Get it", lc)); r2.append(l2, t2, el("small", "Only the part number goes online, to EasyEDA, through the check helper. Its symbols and footprints are made by EasyEDA's users, so check them.", "hint"));
+  // 3: a downloaded zip
+  const r3 = el("div");
+  r3.append(btn("Import a downloaded zip", () => $("pick-parts").click()),
+    el("p", `Download the KiCad version of a part from SnapMagic (SnapEDA), Ultra Librarian or Mouser, signing in there yourself, then import the zip here. Whole KiCad libraries (.kicad_sym files and .pretty folders) can also be copied into ${d.folder}; then press Index the library.`, "hint"));
+  add.append(r1, r2, r3); box.append(add);
+  if (!d.list.length) return;
+  box.append(el("h4", `Added parts (${d.list.length})`));
+  for (const x of d.list) {
+    const row = el("div", undefined, "part-row"), c = x.check;
+    row.append(el("strong", x.lib_id), el("small", ` · ${x.source}` + (x.lcsc ? ` ${x.lcsc}` : "") + (x.file ? ` · ${x.file}` : "") + ` · footprint: ${x.footprint || "none"}`, "hint"));
+    if (c.ok) row.append(el("div", "Checked: every pin has its pad" + (c.datasheet ? ` and matches ${c.datasheet}` : "") + ".", "ok"));
+    else if (c.problems.length) { const ul = el("ul", undefined, "bad"); for (const p of c.problems) ul.append(el("li", p)); row.append(ul); }
+    if (c.ok && !c.datasheet) row.append(el("small", "Not compared with a datasheet: add the part's datasheet on the Datasheets page and check again.", "hint"));
+    const t = el("div", undefined, "tools");
+    t.append(btn("Add to the schematic", act(async () => {
+      const r = await post("/api/kicad/edit", { project: name, steps: [{ do: "add", lib_id: x.lib_id }] });
+      say([...r.done, ...r.problems].join(". ") + ". Connect it in KiCad, or ask the AI."); drawKicad();
+    }), "small"),
+    btn("Check again", act(async () => { await post("/api/parts/check", { lib_id: x.lib_id }); await drawKicad(); }), "small"),
+    btn("Remove", act(async () => {
+      if (!(await question({ title: `Remove ${x.lib_id}?`, text: "It is taken out of the shared library (a copy is kept in the .trash folder). Schematics that use it keep their own copy.", ok: "Remove", danger: true }))) return;
+      await post("/api/parts/remove", { lib_id: x.lib_id }); await drawKicad();
+    }), "small danger"));
+    row.append(t); box.append(row);
+  }
 }
 
 function drawProposal(box) {

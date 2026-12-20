@@ -67,7 +67,16 @@ def reply(b):
             {"name": "Efficiency", "value": "95 %", "quote": "the efficiency is 95 percent at full load"},
             {"name": "Input voltage, absolute maximum", "value": "12 V", "quote": "Input supply voltage (VCC) -0.3V to 8V"},
             {"name": "Inductor", "value": "10 uH", "quote": ""}],
-            "pins": [{"pin": "2", "name": "PROG", "does": "sets the charge current"}, {"pin": "9", "name": "SW", "does": "x"}]}})
+            "pins": [{"pin": str(n), "name": p, "does": ""} for n, p in enumerate(
+                ["TEMP", "PROG", "GND", "VCC", "BAT", "STDBY", "CHRG", "CE"], 1)] + [{"pin": "9", "name": "SW", "does": "x"}]}})
+    if "pins" in props and "package" in props:  # Engineering: what each pin of a drawn symbol is
+        pins = re.findall(r"(?m)^(\d+) (\w+):", user)
+        return json.dumps({"package": "ESOP-8", "prefix": "U", "pins": [
+            {"pin": n, "type": "power_in" if name in ("VCC", "GND") else "passive", "side": "left" if int(n) <= 4 else "right"}
+            for n, name in pins]})
+    if list(props) == ["footprint"]:  # Engineering: the footprint for a drawn symbol (the first offered)
+        got = re.findall(r"(?m)^- ([\w.+-]+:[\w.+-]+):", user)
+        return json.dumps({"footprint": got[0] if got else ""})
     if "use" in props:  # Engineering: which shelf datasheets fit the project
         return json.dumps({"use": [1, 99]})
     if "dangers" in props:  # Engineering: the safety review

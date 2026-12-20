@@ -80,6 +80,41 @@ def footprint_dir():
     return Path(os.environ.get("KICAD_FOOTPRINT_DIR") or share() / "footprints")
 
 
+EXTRA = "Libraries"
+
+
+def extra_dir():
+    """The shared folder for libraries that are not KiCad's own: imported, from LCSC, made by the AI, or copied in."""
+    return pj.root() / EXTRA
+
+
+def _libs(pattern, file):
+    out = {}
+    for d in (extra_dir(), symbol_dir() if file else footprint_dir()):  # KiCad's own come last, so they win a name clash
+        if d.is_symlink():
+            continue
+        for p in sorted(glob.glob(str(d / pattern))):
+            q = Path(p)
+            if re.fullmatch(r"[\w.+-]+", q.stem) and not q.is_symlink() and (q.is_file() if file else q.is_dir()):
+                out[q.stem] = q
+    return out
+
+
+def sym_libs():
+    """{library name: .kicad_sym file}, KiCad's own and the shared Libraries folder's."""
+    return _libs("*.kicad_sym", True)
+
+
+def fp_libs():
+    """{library name: .pretty folder}, KiCad's own and the shared Libraries folder's."""
+    return _libs("*.pretty", False)
+
+
+def is_extra(lib):
+    p = sym_libs().get(lib) or fp_libs().get(lib)
+    return bool(p) and p.parent == extra_dir()
+
+
 def kpython():
     """KiCad's Python, which has pcbnew (the board editor's library)."""
     if os.environ.get("KICAD_PYTHON"):
@@ -349,28 +384,42 @@ def _db():
     return db
 
 
-def _lib_key():
+def _key(paths):
     parts = [str(symbol_dir()), str(footprint_dir())]
-    for p in sorted(glob.glob(str(symbol_dir() / "*.kicad_sym"))) + sorted(glob.glob(str(footprint_dir() / "*.pretty"))):
+    for p in paths:
         try:
-            parts.append(f"{Path(p).name}:{int(os.stat(p).st_mtime)}")
+            parts.append(f"{p}:{os.stat(p).st_mtime_ns}")
         except OSError:
             pass
     return pj.sha("\n".join(parts).encode())
 
 
+def _base_key():
+    """KiCad's own libraries: slow to index, and they change only when KiCad is updated."""
+    return _key([p for p in [*sym_libs().values(), *fp_libs().values()] if p.parent != extra_dir()])
+
+
+def _extra_key():
+    """The shared Libraries folder's: quick to index."""
+    return _key([p for p in [*sym_libs().values(), *fp_libs().values()] if p.parent == extra_dir()])
+
+
+def _meta(db, k):
+    row = db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
+    return row[0] if row else None
+
+
 def library_ready():
     try:
         with _db() as db:
-            row = db.execute("SELECT v FROM meta WHERE k='key'").fetchone()
-        return bool(row) and row[0] == _lib_key()
+            return _meta(db, "base") == _base_key() and _meta(db, "extra") == _extra_key()
     except sqlite3.Error:
         return False
 
 
 def _lib_file(lib):
-    p = symbol_dir() / (lib + ".kicad_sym")
-    if not re.fullmatch(r"[\w.+-]+", lib) or not p.is_file():
+    p = sym_libs().get(lib) if re.fullmatch(r"[\w.+-]+", lib or "") else None
+    if not p or not p.is_file():
         return None
     key = (str(p), p.stat().st_mtime)
     with _lib_lock:
@@ -426,60 +475,116 @@ def library_symbol(lib_id):
     return s
 
 
+def _index_symbols(db, lib, p):
+    db.execute("DELETE FROM symbols WHERE lib_id >= ? AND lib_id < ?", (lib + ":", lib + ";"))
+    try:
+        node = sx.parse(Path(p).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    for s in sx.kids(node, "symbol"):
+        name = str(s[1])
+        full = _flatten(node, name)
+        if full is None:
+            continue
+        if sx.prop(full, "Reference") in ("#PWR", "#FLG") and lib != "power":
+            continue
+        seen, pins = set(), []
+        for x in pins_of(full):
+            if x["number"] not in seen:
+                seen.add(x["number"])
+                pins.append([x["number"], x["name"], x["type"]])
+        db.execute("INSERT INTO symbols VALUES (?,?,?,?,?,?,?,?,?,?)", (
+            f"{lib}:{name}", name.replace("_", " "), sx.prop(full, "Description") or sx.prop(full, "ki_description") or "",
+            sx.prop(full, "ki_keywords") or "", sx.prop(full, "Footprint") or "", sx.prop(full, "Datasheet") or "",
+            sx.prop(full, "ki_fp_filters") or "", json.dumps(pins[:300]), unit_count(full), sx.prop(full, "Reference") or ""))
+
+
+def pads_of(text):
+    """The pad numbers of a footprint (mechanical pads without a number are left out)."""
+    return {x for x in re.findall(r'\(pad "([^"]*)"', text) if x}
+
+
+def _index_footprints(db, lib, d):
+    db.execute("DELETE FROM footprints WHERE fp_id >= ? AND fp_id < ?", (lib + ":", lib + ";"))
+    for f in sorted(Path(d).glob("*.kicad_mod")):
+        try:
+            t = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m1 = re.search(r'\(descr "((?:[^"\\]|\\.)*)"', t)
+        m2 = re.search(r'\(tags "((?:[^"\\]|\\.)*)"', t)
+        db.execute("INSERT INTO footprints VALUES (?,?,?,?,?)", (
+            f"{lib}:{f.stem}", f.stem.replace("_", " "), m1.group(1) if m1 else "", m2.group(1) if m2 else "", len(pads_of(t))))
+
+
 def build_library(progress=lambda *a: None, stop=lambda: False):
-    """Indexes KiCad's symbols and footprints so they can be searched. Takes a minute the first time."""
-    syms = sorted(glob.glob(str(symbol_dir() / "*.kicad_sym")))
-    fps = sorted(glob.glob(str(footprint_dir() / "*.pretty")))
-    if not syms:
+    """Indexes KiCad's symbols and footprints, and the shared Libraries folder's, so they can be searched. KiCad's own
+    take a minute, and only when they changed; the shared ones take seconds."""
+    syms, fps = sym_libs(), fp_libs()
+    if not any(p.parent == symbol_dir() for p in syms.values()):
         raise Trouble("KiCad's symbol libraries were not found. Install KiCad with the installer's --kicad option.")
-    key = _lib_key()
+    try:
+        with _db() as db:
+            fresh = _meta(db, "base") != _base_key()
+    except sqlite3.Error:
+        fresh = True
+    if not fresh:
+        _index_extra(progress)
+        return {"symbols": len(syms), "footprints": len(fps)}
+    base = _base_key()
     with _db() as db:
         db.execute("DELETE FROM symbols")
         db.execute("DELETE FROM footprints")
-        for n, p in enumerate(syms, 1):
+        own = [(k, v) for k, v in syms.items() if v.parent != extra_dir()]
+        for n, (lib, p) in enumerate(own, 1):
             if stop():
                 raise Trouble("Stopped.")
-            lib = Path(p).stem
-            progress(f"Reading KiCad's symbol libraries ({n} of {len(syms)})")
-            try:
-                node = sx.parse(Path(p).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            for s in sx.kids(node, "symbol"):
-                name = str(s[1])
-                full = _flatten(node, name)
-                if full is None:
-                    continue
-                if sx.prop(full, "Reference") in ("#PWR", "#FLG") and lib != "power":
-                    continue
-                ps = pins_of(full)
-                seen, pins = set(), []
-                for x in ps:
-                    if x["number"] not in seen:
-                        seen.add(x["number"])
-                        pins.append([x["number"], x["name"], x["type"]])
-                db.execute("INSERT INTO symbols VALUES (?,?,?,?,?,?,?,?,?,?)", (
-                    f"{lib}:{name}", name.replace("_", " "), sx.prop(full, "Description") or sx.prop(full, "ki_description") or "",
-                    sx.prop(full, "ki_keywords") or "", sx.prop(full, "Footprint") or "", sx.prop(full, "Datasheet") or "",
-                    sx.prop(full, "ki_fp_filters") or "", json.dumps(pins[:300]), unit_count(full), sx.prop(full, "Reference") or ""))
-        for n, d in enumerate(fps, 1):
+            progress(f"Reading KiCad's symbol libraries ({n} of {len(own)})")
+            _index_symbols(db, lib, p)
+        own = [(k, v) for k, v in fps.items() if v.parent != extra_dir()]
+        for n, (lib, d) in enumerate(own, 1):
             if stop():
                 raise Trouble("Stopped.")
             if n % 10 == 1:
-                progress(f"Reading KiCad's footprint libraries ({n} of {len(fps)})")
-            lib = Path(d).stem
-            for f in sorted(Path(d).glob("*.kicad_mod")):
-                try:
-                    t = f.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                m1 = re.search(r'\(descr "((?:[^"\\]|\\.)*)"', t)
-                m2 = re.search(r'\(tags "((?:[^"\\]|\\.)*)"', t)
-                db.execute("INSERT INTO footprints VALUES (?,?,?,?,?)", (
-                    f"{lib}:{f.stem}", f.stem.replace("_", " "), m1.group(1) if m1 else "", m2.group(1) if m2 else "",
-                    len(set(re.findall(r'\(pad "([^"]*)"', t)))))
-        db.execute("INSERT OR REPLACE INTO meta VALUES ('key', ?)", (key,))
+                progress(f"Reading KiCad's footprint libraries ({n} of {len(own)})")
+            _index_footprints(db, lib, d)
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('base', ?)", (base,))
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('extras', '[]')")
+    _index_extra(progress)
     return {"symbols": len(syms), "footprints": len(fps)}
+
+
+def _index_extra(progress=lambda *a: None):
+    """Indexes the shared Libraries folder again, and forgets libraries taken out of it."""
+    progress("Reading the shared libraries")
+    syms = {k: v for k, v in sym_libs().items() if v.parent == extra_dir()}
+    fps = {k: v for k, v in fp_libs().items() if v.parent == extra_dir()}
+    key = _extra_key()
+    with _db() as db:
+        try:
+            old = json.loads(_meta(db, "extras") or "[]")
+        except ValueError:
+            old = []
+        for lib in set(old) | set(syms) | set(fps):
+            db.execute("DELETE FROM symbols WHERE lib_id >= ? AND lib_id < ?", (lib + ":", lib + ";"))
+            db.execute("DELETE FROM footprints WHERE fp_id >= ? AND fp_id < ?", (lib + ":", lib + ";"))
+        for lib, p in syms.items():
+            _index_symbols(db, lib, p)
+        for lib, d in fps.items():
+            _index_footprints(db, lib, d)
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('extras', ?)", (json.dumps(sorted(set(syms) | set(fps))),))
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('extra', ?)", (key,))
+
+
+def index_libs(libs=()):
+    """After the shared libraries changed: indexes them again (in seconds), when KiCad's own are indexed already."""
+    try:
+        with _db() as db:
+            if _meta(db, "base") != _base_key():
+                return
+    except sqlite3.Error:
+        return
+    _index_extra()
 
 
 def _match(q):
@@ -542,8 +647,37 @@ def footprint_exists(fp_id):
     if ":" not in fp_id:
         return False
     lib, name = fp_id.split(":", 1)
-    return bool(re.fullmatch(r"[\w.+-]+", lib)) and "/" not in name and "\\" not in name and \
-        (footprint_dir() / (lib + ".pretty") / (name + ".kicad_mod")).is_file()
+    d = fp_libs().get(lib) if re.fullmatch(r"[\w.+-]+", lib) else None
+    return bool(d) and "/" not in name and "\\" not in name and (d / (name + ".kicad_mod")).is_file()
+
+
+def footprint_file(fp_id):
+    if not footprint_exists(fp_id):
+        return None
+    lib, name = fp_id.split(":", 1)
+    return fp_libs()[lib] / (name + ".kicad_mod")
+
+
+def link_libraries(project):
+    """Adds the shared Libraries folder's libraries to the KiCad project's own library tables, so KiCad finds the parts
+    when the files are opened in it. Entries the owner made are kept."""
+    f = files(project)
+    if not f:
+        return
+    for table, libs, kind in (("sym-lib-table", sym_libs(), "sym_lib_table"), ("fp-lib-table", fp_libs(), "fp_lib_table")):
+        mine = {k: v for k, v in libs.items() if v.parent == extra_dir()}
+        if not mine:
+            continue
+        path = f["pro"].parent / table
+        try:
+            node = sx.parse(path.read_text(encoding="utf-8")) if path.is_file() else [kind, ["version", "7"]]
+        except (OSError, ValueError):
+            continue
+        have = {str(sx.value(x, "name", "")) for x in sx.kids(node, "lib")}
+        new = [["lib", ["name", Q(k)], ["type", Q("KiCad")], ["uri", Q("${KIPRJMOD}/../../" + EXTRA + "/" + v.name)],
+                ["options", Q("")], ["descr", Q("Local AI: shared " + EXTRA + " folder")]] for k, v in mine.items() if k not in have]
+        if new:
+            config.atomic_write(path, sx.dump(node + new) + "\n", 0o660)
 
 
 # ---------- connections: the netlist KiCad itself works out
@@ -640,7 +774,8 @@ def update_board(project, progress=lambda *a: None):
     for n in net["nets"]:
         for ref, pin, _ in n["nodes"]:
             pads.setdefault(ref, {})[pin] = n.get("raw", n["name"])
-    spec = {"pcb": str(f["pcb"]), "footprints": str(footprint_dir()), "parts": [
+    link_libraries(project)
+    spec = {"pcb": str(f["pcb"]), "footprints": str(footprint_dir()), "libs": {k: str(v) for k, v in fp_libs().items()}, "parts": [
         {"ref": c["ref"], "footprint": c["footprint"], "value": c["value"], "path": (c["sheet"].rstrip("/") + "/" + c["uuid"]),
          "fields": {"Datasheet": c["datasheet"] if c["datasheet"] != "~" else "", "Description": c.get("description", "")},
          "pads": pads.get(c["ref"], {})} for c in net["parts"] if not c["ref"].startswith("#")]}
@@ -1153,6 +1288,7 @@ def apply(project, steps):
             s.set(ref, str(st.get("field", "")), str(st.get("to", "")))
     if s.done:
         s.save()
+        link_libraries(project)
     return {"done": s.done, "problems": s.problems}
 
 

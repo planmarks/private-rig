@@ -101,6 +101,9 @@ install -d -o "$PERSON" -g aieng -m 2770 "$E"
 # the shared datasheet shelf: copy PDFs in, or add them on the Datasheets page
 [ ! -L "$E/Datasheets" ] || { echo "Stopped: $E/Datasheets is a link. Replace it with a normal folder."; exit 1; }
 install -d -o "$PERSON" -g aieng -m 2770 "$E/Datasheets"
+# the shared libraries for parts not in KiCad's own: imported, from LCSC, drawn by the AI, or copied in
+[ ! -L "$E/Libraries" ] || { echo "Stopped: $E/Libraries is a link. Replace it with a normal folder."; exit 1; }
+install -d -o "$PERSON" -g aieng -m 2770 "$E/Libraries"
 setfacl -m u:aieng:--x "$W"
 setfacl -R -P -m "u:$PERSON:rwX,g:aieng:rwX,o::-" "$E"
 find "$E" -type d -exec setfacl -m "d:u:$PERSON:rwX,d:g:aieng:rwX,d:o::-" {} +

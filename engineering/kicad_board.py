@@ -32,7 +32,7 @@ def main():
         lib, _, name = fp_id.partition(":")
         if not lib or not name or "/" in lib or "\\" in lib or "/" in name or "\\" in name:
             return None
-        d = os.path.join(spec["footprints"], lib + ".pretty")
+        d = spec.get("libs", {}).get(lib) or os.path.join(spec["footprints"], lib + ".pretty")
         if not os.path.isfile(os.path.join(d, name + ".kicad_mod")):
             return None
         fp = pcbnew.FootprintLoad(d, name)
