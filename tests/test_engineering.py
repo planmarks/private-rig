@@ -231,7 +231,7 @@ def test_datasheet_shelf(e, monkeypatch):
 
 def test_settings_and_downloads(e):
     s = e.get("/api/settings").json()
-    assert set(s["tasks"]) == {"chat", "docs", "vision", "code"} and {m["name"] for m in s["available"]} >= {"qwen3.5:4b"}
+    assert set(s["tasks"]) == {"chat", "docs", "vision", "code", "cad"} and {m["name"] for m in s["available"]} >= {"qwen3.5:4b"}
     assert s["chosen"]["chat"] == "qwen3.5:4b" and s["chosen"]["vision"] == ""
     assert e.post("/api/settings", json={"models": {"chat": "nope:1b"}}).status_code == 400
     assert e.post("/api/settings", json={"models": {"docs": "big:8b"}}).json()["models"] == {"docs": "big:8b"}
@@ -593,3 +593,79 @@ def test_circuit_checks_catch_shorts_and_open_pins(e, monkeypatch):
     assert not any("does not include" in x["text"] for x in erc)  # KiCad finds its own libraries
     e.post("/api/projects/delete", json={"name": name})
     shutil.rmtree(ds.folder())
+
+
+def test_cad_pieces():
+    from engineering import cad
+    assert cad.refused("include <x.scad>\ncube(1);") and cad.refused("use <MCAD/boxes.scad>") and cad.refused('import("a.stl");')
+    assert cad.refused('cube(1); surface(file="/etc/passwd");') and cad.refused("x" * 70000)
+    assert not cad.refused('// include <x.scad> is not allowed\ncube(1); /* import("a") */')
+    code = 'width = 80; // outside\nwall=2;\nlid = true;\nlabel = "Box";\n$fn = 64;\nmodule a() { inner = 3; }\n'
+    assert [(p["name"], p["value"], p["kind"], p["note"]) for p in cad.params(code)] == [
+        ("width", "80", "number", "outside"), ("wall", "2", "number", ""), ("lid", "true", "switch", ""), ("label", "Box", "text", "")]
+    new = cad.with_params(code, {"width": "92,5", "lid": "false", "label": "Lid"})
+    assert "width = 92.5; // outside" in new and "lid = false;" in new and 'label = "Lid";' in new
+    for bad in ({"nope": "1"}, {"width": "1e9"}, {"width": "x"}, {"lid": "maybe"}, {"label": 'a"; import("x'}):
+        with pytest.raises(pj.Bad):
+            cad.with_params(code, bad)
+    assert cad.asked_sizes("a box 80 x 50 x 30 mm, and a 20×10 mm label") == [[80, 50, 30], [20, 10]]
+    assert cad.code_in("Sure:\n```openscad\ncube(2);\n```\nCheck it.") == ("cube(2);\n", "Check it.")
+    assert cad.code_in("no code here") == ("", "")
+
+
+def test_cad_models(e, monkeypatch):
+    from pathlib import Path
+    monkeypatch.setenv("LOCALAI_OPENSCAD", str(Path(__file__).parent / "fake_openscad.py"))
+    name = new(e, "Enclosure", "enclosure", "A box for a board.")
+    assert e.get("/api/cad", params={"project": name}).json() == {"installed": True, "models": [], "jobs": []}
+    assert e.post("/api/cad/make", json={"project": name, "name": "../x", "request": "a box"}).status_code == 400
+
+    r = wait(e, e.post("/api/cad/make", json={"project": name, "name": "box", "request": "A box 80 x 50 x 30 mm."}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    m = r["result"]
+    assert m["measure"]["size"] == [80, 50, 30] and m["measure"]["closed"] and m["measure"]["volume"] == 120 and m["checks"] == []
+    assert m["notes"] == "Check the wall thickness." and m["tries"] == 1 and [p["name"] for p in m["params"]] == ["width", "depth", "height", "lid", "label"]
+    stl = e.get("/api/cad/stl", params={"project": name, "name": "box"})
+    assert stl.status_code == 200 and len(stl.content) == 84 + 12 * 50  # kept as binary STL for the viewer
+    assert "attachment" in stl.headers["content-disposition"]
+    assert (pj.root() / name / "cad" / "box.scad").read_text(encoding="utf-8").startswith("width = 80;")
+
+    # sizes changed by hand: no AI, and no complaint about the request's sizes
+    r = wait(e, e.post("/api/cad/params", json={"project": name, "name": "box", "values": {"width": 100, "lid": False}}).json()["job"])
+    assert r["state"] == "done", r["error"] and r["result"]["measure"]["size"] == [100, 50, 30]
+    assert r["result"]["measure"]["size"] == [100, 50, 30] and r["result"]["checks"] == [] and "lid = false;" in r["result"]["code"]
+    # a change by the AI
+    r = wait(e, e.post("/api/cad/params", json={"project": name, "name": "box", "values": {"width": 80}}).json()["job"])
+    r = wait(e, e.post("/api/cad/make", json={"project": name, "name": "box", "request": "Make it 10 mm wider."}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    assert r["result"]["measure"]["size"] == [90, 50, 30] and [h["ask"] for h in r["result"]["history"]] == ["A box 80 x 50 x 30 mm.", "Make it 10 mm wider."]
+    assert r["result"]["checks"] == []  # the original 80 x 50 x 30 is not held against a change that names no sizes
+
+    # broken code goes back to the model; the fixed code is kept
+    r = wait(e, e.post("/api/cad/make", json={"project": name, "name": "lid", "request": "A lid that fails first, 70 x 40 x 5 mm."}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    assert r["result"]["tries"] == 2 and r["result"]["checks"] == ["The request names 70 × 40 × 5 mm; the model is 80 × 50 × 30 mm. "
+                                                                    "Check which size is meant (outside or inside)."]
+    # code that reads files is refused before OpenSCAD runs, and the refusal goes back to the model
+    r = wait(e, e.post("/api/cad/make", json={"project": name, "name": "evil", "request": "One that reads a file."}).json()["job"])
+    assert r["state"] == "done" and r["result"]["tries"] == 2 and "include" not in r["result"]["code"]
+    r = wait(e, e.post("/api/cad/code", json={"project": name, "name": "evil", "code": "include <secret.scad>\ncube(1);"}).json()["job"])
+    assert r["state"] == "failed" and "reads other files" in r["error"]
+    assert e.post("/api/cad/remove", json={"project": name, "name": "evil"}).status_code == 200
+    # code by hand: an open surface is reported; broken code is not kept
+    r = wait(e, e.post("/api/cad/code", json={"project": name, "name": "lid", "code": "width = 5; // OPEN\ncube(1);"}).json()["job"])
+    assert r["state"] == "done" and not r["result"]["measure"]["closed"] and "not closed" in r["result"]["checks"][0]
+    r = wait(e, e.post("/api/cad/code", json={"project": name, "name": "lid", "code": "BROKEN"}).json()["job"])
+    assert r["state"] == "failed" and "syntax error" in r["error"]
+    assert "OPEN" in e.get("/api/cad/model", params={"project": name, "name": "lid"}).json()["code"]
+    r = wait(e, e.post("/api/cad/code", json={"project": name, "name": "flat", "code": "square(5);"}).json()["job"])
+    assert r["state"] == "failed" and "flat (2D)" in r["error"]
+
+    listed = e.get("/api/cad", params={"project": name}).json()["models"]
+    assert [x["name"] for x in listed] == ["box", "lid"] and not listed[0]["stale"]
+    assert e.post("/api/cad/remove", json={"project": name, "name": "lid"}).status_code == 200
+    assert [x["name"] for x in e.get("/api/cad", params={"project": name}).json()["models"]] == ["box"]
+    monkeypatch.setenv("LOCALAI_OPENSCAD", "")
+    monkeypatch.setattr("shutil.which", lambda *a: None)
+    monkeypatch.setattr("os.path.isfile", lambda *a: False)
+    assert e.post("/api/cad/make", json={"project": name, "name": "x", "request": "a box"}).status_code == 400

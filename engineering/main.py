@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import auth, config
 
-from . import brain, design, jobs
+from . import brain, cad, design, jobs
 from . import datasheets as ds
 from . import parts
 from . import kicad as kc
@@ -543,6 +543,73 @@ def job(id: str):
 @app.post("/api/job/stop")
 def job_stop(b: Id):
     jobs.stop(b.id)
+    return {"ok": True}
+
+
+# ---------- 3D models: OpenSCAD code made into STL files
+
+@app.get("/api/cad")
+def cad_list(project: str):
+    pj.project_dir(project)
+    return {**cad.status(), "models": cad.models(project),
+            "jobs": [j for j in jobs.running(project) if j["what"].startswith("cad")]}
+
+
+@app.get("/api/cad/model")
+def cad_model(project: str, name: str):
+    return cad.model(project, cad._check_name(name))
+
+
+@app.get("/api/cad/stl")
+def cad_stl(project: str, name: str):
+    return FileResponse(cad.stl_file(project, name), media_type="model/stl", filename=f"{cad._check_name(name)}.stl")
+
+
+class CadMake(Project):
+    name: str = Field(max_length=60)
+    request: str = Field(max_length=4000)
+
+
+@app.post("/api/cad/make")
+def cad_make(b: CadMake):
+    pj.project_dir(b.project)
+    name = cad._check_name(b.name)
+    if not cad.status()["installed"]:
+        raise pj.Bad("OpenSCAD is not installed on this computer. Run the installer with --cad: sudo bash install.sh --cad")
+    return {"job": jobs.start("cad", b.project, lambda progress, stop: cad.make(b.project, name, b.request, progress, stop))}
+
+
+class CadParams(Project):
+    name: str = Field(max_length=60)
+    values: dict[str, str | float | bool] = Field(max_length=60)
+
+
+@app.post("/api/cad/params")
+def cad_params(b: CadParams):
+    pj.project_dir(b.project)
+    values = {k: ("true" if v else "false") if isinstance(v, bool) else v for k, v in b.values.items()}
+    return {"job": jobs.start("cad", b.project, lambda progress, stop: cad.set_params(b.project, b.name, values), gpu=False)}
+
+
+class CadCode(Project):
+    name: str = Field(max_length=60)
+    code: str = Field(max_length=cad.MAX_CODE)
+
+
+@app.post("/api/cad/code")
+def cad_code(b: CadCode):
+    pj.project_dir(b.project)
+    cad._check_name(b.name)
+    return {"job": jobs.start("cad", b.project, lambda progress, stop: cad.set_code(b.project, b.name, b.code), gpu=False)}
+
+
+class CadName(Project):
+    name: str = Field(max_length=60)
+
+
+@app.post("/api/cad/remove")
+def cad_remove(b: CadName):
+    cad.remove(b.project, b.name)
     return {"ok": True}
 
 

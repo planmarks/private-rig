@@ -4,6 +4,7 @@
 #   sudo bash install.sh         page opens on this computer only
 #   sudo bash install.sh --lan   page also opens from other devices at home
 #   sudo bash install.sh --kicad also installs KiCad 10 for Engineering (about 1.5 GB)
+#   sudo bash install.sh --cad   also installs OpenSCAD, for Engineering's 3D models (about 30 MB)
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
@@ -12,10 +13,12 @@ PERSON="${SUDO_USER:-}"
 [ -n "$PERSON" ] && [ "$PERSON" != root ] || { echo "Run this with sudo from your normal account."; exit 1; }
 HOST=127.0.0.1
 KICAD=
+CAD=
 for a in "$@"; do
   case "$a" in
     --lan) HOST=0.0.0.0 ;;
     --kicad) KICAD=1 ;;
+    --cad) CAD=1 ;;
     *) echo "Unknown option: $a"; exit 1 ;;
   esac
 done
@@ -54,6 +57,10 @@ if [ "$KICAD" ] && ! { command -v kicad-cli >/dev/null && kicad-cli version 2>/d
   fi
   apt-get install -y -q --no-install-recommends kicad kicad-symbols kicad-footprints kicad-templates python3
   kicad-cli version >/dev/null || { echo "KiCad did not install. Engineering works without it; try again later."; }
+fi
+if [ "$CAD" ] && ! command -v openscad >/dev/null; then
+  # OpenSCAD turns the AI's code into STL files; Ubuntu's own package
+  apt-get install -y -q --no-install-recommends openscad || echo "OpenSCAD did not install. Engineering works without it; try again later."
 fi
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "Python 3.10 or newer is needed."; exit 1; }
 

@@ -269,6 +269,8 @@ function drawOverview() {
 
 async function openFile(path) {
   if (/^kicad\/[^/]+\.kicad_(sch|pcb|pro)$/.test(path)) return setTab("kicad");
+  const m3 = /^cad\/([^/]+)\.(scad|stl)$/.exec(path);
+  if (m3) { cadOpen = m3[1]; return setTab("cad"); }
   setTab("files");
   const f = await get("/api/file", { project: cur.card.name, path });
   open = f; drawTree(); say("");
@@ -668,10 +670,13 @@ async function showFacts(x, into, ward) {
 // ---------- KiCad: the schematic and the board, as KiCad itself reads them
 function setTab(which) {
   tab = which;
-  $("tab-files").setAttribute("aria-selected", which === "files"); $("tab-kicad").setAttribute("aria-selected", which === "kicad");
-  $("viewer").hidden = which !== "files"; $("kicad").hidden = which !== "kicad";
+  for (const t of ["files", "kicad", "cad"]) $("tab-" + t).setAttribute("aria-selected", which === t);
+  $("viewer").hidden = which !== "files"; $("kicad").hidden = which !== "kicad"; $("cad").hidden = which !== "cad";
+  if (which !== "cad" && view3d) { view3d.destroy(); view3d = null; }
   if (which === "kicad") drawKicad().catch((e) => say(e.message, true));
+  if (which === "cad") drawCad().catch((e) => say(e.message, true));
 }
+$("tab-cad").onclick = () => setTab("cad");
 $("tab-files").onclick = () => { open = null; drawTree(); drawOverview(); };
 $("tab-kicad").onclick = () => setTab("kicad");
 
@@ -929,4 +934,215 @@ function drawProposal(box) {
   })));
   t.append(btn("Discard it", act(async () => { await post("/api/kicad/discard", { project: cur.card.name }); drawKicad(); })));
   d.append(t); box.append(d);
+}
+
+// ---------- 3D models: the AI writes OpenSCAD code, OpenSCAD makes the STL
+let cadOpen = "", view3d = null;
+
+async function cadJob(path, body, after) {
+  const j = await waitJob(await startJob(path, { project: cur.card.name, ...body }), (x) => say(x.step));
+  if (!j) return null;
+  if (j.state === "failed") say(j.error, true);
+  else say(after ? after(j.result) : "Done.");
+  await refresh(); await drawCad();
+  return j.state === "done" ? j.result : null;
+}
+const mm = (v) => v.map((x) => `${+x.toFixed(1)}`).join(" × ") + " mm";
+
+async function drawCad() {
+  const name = cur.card.name, box = $("cad");
+  const d = await get("/api/cad", { project: name });
+  if (tab !== "cad" || !cur || cur.card.name !== name) return;
+  if (view3d) { view3d.destroy(); view3d = null; }
+  box.textContent = "";
+  if (!d.installed) box.append(el("p", "OpenSCAD is not installed on this computer, so 3D models cannot be made yet. Install it with: sudo bash install.sh --cad", "notice"));
+  if (!d.models.some((m) => m.name === cadOpen)) cadOpen = d.models.length ? d.models[0].name : "";
+
+  // the models in this project
+  if (d.models.length) {
+    const list = el("div", undefined, "cad-list"); list.setAttribute("role", "list");
+    for (const m of d.models) {
+      const b = btn(m.name, () => { cadOpen = m.name; drawCad().catch((e) => say(e.message, true)); }, m.name === cadOpen ? "small on" : "small");
+      b.setAttribute("aria-pressed", m.name === cadOpen); b.setAttribute("role", "listitem");
+      list.append(b);
+    }
+    box.append(list);
+  }
+  if (cadOpen) await drawModel(box, name, cadOpen, d.installed);
+
+  // a new one
+  const nw = el("div", undefined, "cad-new");
+  nw.append(el("h3", d.models.length ? "A new model" : "Make a 3D model"));
+  nw.append(el("p", "Describe the part with its sizes in millimetres. The AI writes OpenSCAD code, OpenSCAD makes the shape, and you can turn it around, change its sizes and export the STL. The code and the STL are kept in the project's cad folder.", "hint"));
+  const n = el("input"); n.id = "cad-name"; n.maxLength = 60; n.placeholder = "enclosure";
+  const nl = el("label", "Name"); nl.htmlFor = n.id;
+  const q = el("textarea"); q.id = "cad-ask"; q.rows = 3; q.maxLength = 4000;
+  q.placeholder = "A box for an 80 × 50 mm board: 2 mm walls, 25 mm tall inside, four M3 posts 3 mm from the corners, a USB-C cut-out on one short side, and a lid that clicks on.";
+  const ql = el("label", "What should it be?"); ql.htmlFor = q.id;
+  nw.append(nl, n, ql, q, btn("Make it", act(async () => {
+    if (!n.value.trim() || !q.value.trim()) return say("Give a name and a description.", true);
+    if (d.models.some((m) => m.name.toLowerCase() === n.value.trim().toLowerCase()) && !(await question({ title: `Change ${n.value.trim()}?`, text: "A model with this name exists. Your description is taken as a change to it.", ok: "Change it" }))) return;
+    cadOpen = n.value.trim();
+    await cadJob("/api/cad/make", { name: n.value.trim(), request: q.value }, (m) => `Made ${m.name}: ${mm(m.measure.size)}.`);
+  }), "main"));
+  if (d.installed) box.append(nw);
+}
+
+async function drawModel(box, project, name, installed) {
+  const m = await get("/api/cad/model", { project, name });
+  const sec = el("section", undefined, "cad-model");
+  sec.append(el("h3", m.name));
+  if (m.request) sec.append(el("p", "Asked for: " + m.request, "hint"));
+  if (m.history && m.history.length > 1) sec.append(el("p", "Changes: " + m.history.slice(1).map((h) => h.ask).join(" · "), "hint"));
+  // the viewer
+  const wrap = el("div", undefined, "cad-view"), cv = el("canvas");
+  cv.tabIndex = 0; cv.setAttribute("role", "img");
+  cv.setAttribute("aria-label", `3D view of ${m.name}` + (m.measure ? `, ${mm(m.measure.size)}` : "") + ". Drag or use the arrow keys to turn it, scroll or + and − to zoom, double-click or 0 to reset.");
+  wrap.append(cv); sec.append(wrap);
+  if (m.measure) {
+    const x = m.measure;
+    sec.append(el("p", `Size ${mm(x.size)} · ${x.volume} cm³ (about ${Math.round(x.volume * 1.24)} g of PLA if solid) · ${x.triangles} triangles · ` + (x.closed ? "closed surface" : `${x.open_edges} open edges`), "hint"));
+    sec.append(el("small", "Drag to turn it, scroll to zoom, double-click to reset. The grid is 10 mm.", "hint"));
+  }
+  if (m.stale) sec.append(el("p", "The code changed since the STL was made (it was edited in the Files tab).", "notice"));
+  const warn = [...(m.checks || []), ...(m.warnings || [])];
+  if (warn.length) { const ul = el("ul", undefined, "checks circuit"); for (const w of warn) ul.append(el("li", w, "warn")); sec.append(ul); }
+  if (m.notes) { const n = el("div", undefined, "md"); markdown("**The AI's notes:** " + m.notes, n); sec.append(n); }
+
+  const t = el("div", undefined, "tools");
+  if (m.has_stl) t.append(btn("Export STL", act(async () => {
+    const blob = await (await call("/api/cad/stl?" + new URLSearchParams({ project, name }))).blob();
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${name}.stl`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }), "main"));
+  if (installed && m.stale) t.append(btn("Make the STL from the code", act(() => cadJob("/api/cad/code", { name, code: m.code }, () => "Made the STL from the code."))));
+  t.append(btn("Delete", act(async () => {
+    if (!(await question({ title: `Delete ${name}?`, text: "The code is kept in the project's .eng/versions folder; the STL is deleted.", ok: "Delete", danger: true }))) return;
+    await post("/api/cad/remove", { project, name }); cadOpen = ""; await refresh(); await drawCad();
+  }), "danger"));
+  sec.append(t);
+
+  if (installed) {
+    // sizes: no AI needed
+    if (m.params.length) {
+      const f = el("form", undefined, "cad-params"); f.append(el("h4", "Sizes and options"));
+      const grid = el("div", undefined, "grid");
+      for (const p of m.params) {
+        const id = "cp-" + p.name, l = el("label", p.name + (p.note ? ` · ${p.note}` : "")); l.htmlFor = id;
+        let i;
+        if (p.kind === "switch") { i = el("input"); i.type = "checkbox"; i.checked = p.value === "true"; }
+        else { i = el("input"); i.value = p.value; i.inputMode = p.kind === "number" ? "decimal" : "text"; i.maxLength = 80; }
+        i.id = id; i.dataset.name = p.name; i.dataset.kind = p.kind;
+        const row = el("div"); row.append(l, i); grid.append(row);
+      }
+      f.append(grid, el("small", "Changing these runs OpenSCAD again; the AI is not asked.", "hint"));
+      const run = act(async () => {
+        const values = {};
+        for (const i of grid.querySelectorAll("input")) values[i.dataset.name] = i.dataset.kind === "switch" ? i.checked : i.value;
+        await cadJob("/api/cad/params", { name, values }, (r) => `Made it again: ${mm(r.measure.size)}.`);
+      });
+      const go = el("button", "Make it with these sizes"); go.type = "submit";
+      f.onsubmit = (ev) => { ev.preventDefault(); run(); };
+      f.append(go); sec.append(f);
+    }
+    // a change by the AI
+    const c = el("div", undefined, "cad-change"), q = el("textarea"); q.id = "cad-change"; q.rows = 2; q.maxLength = 4000;
+    q.placeholder = "Make it 2 mm wider and add four M3 holes in the bottom.";
+    const ql = el("label", "Ask the AI for a change"); ql.htmlFor = q.id;
+    c.append(ql, q, btn("Change it", act(async () => {
+      if (!q.value.trim()) return;
+      await cadJob("/api/cad/make", { name, request: q.value }, (r) => `Changed: ${mm(r.measure.size)}.`);
+    })));
+    sec.append(c);
+    // the code
+    const det = el("details"), sum = el("summary", "The OpenSCAD code"), code = el("textarea", undefined, "code");
+    code.value = m.code; code.rows = 18; code.spellcheck = false; code.setAttribute("aria-label", "OpenSCAD code");
+    det.append(sum, code, btn("Make it from this code", act(() => cadJob("/api/cad/code", { name, code: code.value }, (r) => `Made it from the code: ${mm(r.measure.size)}.`))));
+    sec.append(det);
+  }
+  box.append(sec);
+  if (m.has_stl) {
+    const buf = await (await call("/api/cad/stl?" + new URLSearchParams({ project, name }))).arrayBuffer();
+    if (cadOpen === name && tab === "cad") { if (view3d) view3d.destroy(); view3d = stlViewer(cv, buf); }
+  } else wrap.append(el("p", "No STL yet.", "hint"));
+}
+
+// A small WebGL viewer for binary STL files: drag to turn, wheel to zoom, Z is up (as in OpenSCAD and slicers).
+function stlViewer(canvas, buf) {
+  const gl = canvas.getContext("webgl", { antialias: true });
+  if (!gl) { canvas.replaceWith(el("p", "This browser cannot show 3D (WebGL is off). Export the STL and open it in a slicer.", "hint")); return { destroy() {} }; }
+  const dv = new DataView(buf), n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
+  const pos = new Float32Array(n * 9), nor = new Float32Array(n * 9);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; i++) {
+    const o = 84 + i * 50 + 12, v = [];
+    for (let k = 0; k < 9; k++) { const x = dv.getFloat32(o + k * 4, true); pos[i * 9 + k] = x; v.push(x); lo[k % 3] = Math.min(lo[k % 3], x); hi[k % 3] = Math.max(hi[k % 3], x); }
+    const ax = v[3] - v[0], ay = v[4] - v[1], az = v[5] - v[2], bx = v[6] - v[0], by = v[7] - v[1], bz = v[8] - v[2];
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; const l = Math.hypot(nx, ny, nz) || 1;
+    nx /= l; ny /= l; nz /= l;
+    for (let k = 0; k < 3; k++) { nor[i * 9 + k * 3] = nx; nor[i * 9 + k * 3 + 1] = ny; nor[i * 9 + k * 3 + 2] = nz; }
+  }
+  if (!n) { lo.fill(0); hi.fill(1); }
+  const c = [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2), r = Math.max(1, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2);
+  // a 10 mm grid under the model
+  const g = [], step = 10, gx0 = Math.floor((lo[0] - r * 0.3) / step) * step, gx1 = Math.ceil((hi[0] + r * 0.3) / step) * step;
+  const gy0 = Math.floor((lo[1] - r * 0.3) / step) * step, gy1 = Math.ceil((hi[1] + r * 0.3) / step) * step, gz = lo[2] - 0.01;
+  for (let x = gx0; x <= gx1 + 1e-6; x += step) g.push(x, gy0, gz, x, gy1, gz);
+  for (let y = gy0; y <= gy1 + 1e-6; y += step) g.push(gx0, y, gz, gx1, y, gz);
+  const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const program = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); return p; };
+  const solid = program("attribute vec3 p; attribute vec3 q; uniform mat4 m; uniform mat4 v; varying vec3 nn; void main(){ nn = (v * vec4(q, 0.0)).xyz; gl_Position = m * vec4(p, 1.0); }",
+    "precision mediump float; varying vec3 nn; void main(){ vec3 n = normalize(nn); if (!gl_FrontFacing) n = -n; float d = max(dot(n, normalize(vec3(0.4, 0.5, 0.8))), 0.0); float b = max(dot(n, normalize(vec3(-0.6, -0.2, 0.3))), 0.0); vec3 col = vec3(0.42, 0.66, 0.95) * (0.28 + 0.62 * d + 0.18 * b); gl_FragColor = vec4(col, 1.0); }");
+  const flat = program("attribute vec3 p; uniform mat4 m; void main(){ gl_Position = m * vec4(p, 1.0); }",
+    "precision mediump float; uniform vec4 k; void main(){ gl_FragColor = k; }");
+  const buffer = (data) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
+  const bp = buffer(pos), bn = buffer(nor), bg = buffer(new Float32Array(g));
+  const mul = (a, b) => { const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; } return o; };
+  const rotX = (t) => new Float32Array([1, 0, 0, 0, 0, Math.cos(t), Math.sin(t), 0, 0, -Math.sin(t), Math.cos(t), 0, 0, 0, 0, 1]);
+  const rotZ = (t) => new Float32Array([Math.cos(t), Math.sin(t), 0, 0, -Math.sin(t), Math.cos(t), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const move = (x, y, z) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
+  const persp = (f, a, near, far) => { const t = 1 / Math.tan(f / 2); return new Float32Array([t / a, 0, 0, 0, 0, t, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]); };
+  const home = { yaw: -0.6, pitch: 1.05, zoom: 1 };
+  let { yaw, pitch, zoom } = home, frame = 0, drag = null, alive = true;
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  function draw() {
+    frame = 0;
+    if (!alive) return;
+    const w = Math.round(canvas.clientWidth * devicePixelRatio), h = Math.round(canvas.clientHeight * devicePixelRatio);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(...(dark ? [0.07, 0.08, 0.11, 1] : [0.95, 0.96, 0.98, 1])); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+    const dist = r * 3.2 / zoom;
+    const view = mul(move(0, 0, -dist), mul(rotX(-pitch), mul(rotZ(yaw), move(-c[0], -c[1], -c[2]))));
+    const mvp = mul(persp(0.6, w / Math.max(1, h), dist / 50, dist + r * 4), view);
+    gl.useProgram(flat);
+    gl.uniformMatrix4fv(gl.getUniformLocation(flat, "m"), false, mvp);
+    gl.uniform4fv(gl.getUniformLocation(flat, "k"), dark ? [0.35, 0.38, 0.45, 1] : [0.75, 0.78, 0.84, 1]);
+    const fp = gl.getAttribLocation(flat, "p"); gl.bindBuffer(gl.ARRAY_BUFFER, bg); gl.enableVertexAttribArray(fp); gl.vertexAttribPointer(fp, 3, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.LINES, 0, g.length / 3); gl.disableVertexAttribArray(fp);
+    gl.useProgram(solid);
+    gl.uniformMatrix4fv(gl.getUniformLocation(solid, "m"), false, mvp); gl.uniformMatrix4fv(gl.getUniformLocation(solid, "v"), false, view);
+    const sp = gl.getAttribLocation(solid, "p"), sq = gl.getAttribLocation(solid, "q");
+    gl.bindBuffer(gl.ARRAY_BUFFER, bp); gl.enableVertexAttribArray(sp); gl.vertexAttribPointer(sp, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bn); gl.enableVertexAttribArray(sq); gl.vertexAttribPointer(sq, 3, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, n * 3); gl.disableVertexAttribArray(sp); gl.disableVertexAttribArray(sq);
+  }
+  const later = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  const turn = (dx, dy) => { yaw += dx; pitch = Math.min(Math.PI, Math.max(0, pitch + dy)); later(); };
+  const zoomBy = (f) => { zoom = Math.min(20, Math.max(0.2, zoom * f)); later(); };
+  canvas.onpointerdown = (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); };
+  canvas.onpointermove = (e) => { if (!drag) return; turn((e.clientX - drag[0]) * 0.01, -(e.clientY - drag[1]) * 0.01); drag = [e.clientX, e.clientY]; };
+  canvas.onpointerup = canvas.onpointercancel = () => { drag = null; };
+  canvas.onwheel = (e) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12); };
+  canvas.ondblclick = () => { ({ yaw, pitch, zoom } = home); later(); };
+  canvas.onkeydown = (e) => {
+    const k = { ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, 0.12], ArrowDown: [0, -0.12] }[e.key];
+    if (k) { e.preventDefault(); turn(...k); }
+    else if (e.key === "+" || e.key === "=") zoomBy(1.15);
+    else if (e.key === "-") zoomBy(1 / 1.15);
+    else if (e.key === "0") { ({ yaw, pitch, zoom } = home); later(); }
+  };
+  const ro = new ResizeObserver(later); ro.observe(canvas);
+  later();
+  return { destroy() { alive = false; ro.disconnect(); if (frame) cancelAnimationFrame(frame); const x = gl.getExtension("WEBGL_lose_context"); if (x) x.loseContext(); } };
 }

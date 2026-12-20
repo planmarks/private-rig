@@ -24,6 +24,7 @@ TASKS = {
     "docs": "Writing the documentation",
     "vision": "Reading pictures",
     "code": "Code: firmware and KiCad scripts (used from the KiCad phase on)",
+    "cad": "3D models: OpenSCAD code",
 }
 SPACE_FOLDERS = {"documents": "Documents", "projects": "Projects", "work": "Work", "notes": "Notes", "portfolio": "Portfolio"}
 DEFAULTS = {"models": {}, "library": True, "space": ["documents", "projects", "work"], "context": 8192}

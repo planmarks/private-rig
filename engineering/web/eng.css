@@ -84,3 +84,10 @@ ul.facts li { padding:2px 0; overflow-wrap:anywhere; } ul.facts small { display:
 .part-row ul { margin:2px 0; padding-left:1.2em; font-size:.85rem; } .ok { color:var(--good); } .bad { color:var(--bad); }
 .checks li { padding:2px 0; } .checks .warn { color:var(--bad); }
 .checks.circuit .warn { color:#d9a441; } .checks.circuit .bad { font-weight:600; }
+.cad-list { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; } .cad-list .on { outline:2px solid var(--main); }
+.cad-view canvas { width:100%; height:min(60vh, 460px); display:block; border-radius:12px; border:1px solid var(--line); cursor:grab; touch-action:none; }
+.cad-view canvas:active { cursor:grabbing; } .cad-view canvas:focus-visible { outline:2px solid var(--main); outline-offset:2px; }
+.cad-params .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:8px 12px; margin:6px 0; }
+.cad-params label { display:block; font-size:.82rem; overflow-wrap:anywhere; } .cad-params input:not([type=checkbox]) { width:100%; }
+.cad-new, .cad-change, .cad-params { display:grid; gap:6px; margin-top:14px; } .cad-new > button, .cad-change > button, .cad-params > button, details > button { justify-self:start; } .cad-new textarea, .cad-change textarea { width:100%; }
+textarea.code { width:100%; font-family:ui-monospace, Consolas, monospace; font-size:.85rem; margin:6px 0; }

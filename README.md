@@ -112,7 +112,21 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
       shelf has the datasheet. KiCad loads every changed library; one it cannot load is put back. Projects that use
       these parts get entries in their own KiCad library tables, so KiCad finds them when the files are opened.
   - Not yet: simulation, automatic routing.
-- Later: 3D models with STL export and a viewer (phase 3), firmware, scanning, PCB debugging, renders.
+- **3D models** (install OpenSCAD with `sudo bash install.sh --cad`): in a project's 3D models tab, describe a part
+  with its sizes. The AI writes OpenSCAD code, OpenSCAD makes the shape, and you see it in a viewer you can turn with
+  the mouse or the arrow keys. Export STL downloads it for your slicer.
+  - Change it three ways: the sizes at the top of the code show as fields (changing them runs OpenSCAD again, no AI);
+    ask the AI for a change; or edit the code. The code and STL are in the project's `cad/` folder, and the code's
+    earlier versions in `.eng/versions`.
+  - If OpenSCAD reports an error, the error goes back to the AI, up to three tries.
+  - Every model is checked the same way: its size, its volume, whether its surface is closed (slicers need that), and,
+    when your description names sizes like 80 x 50 x 30 mm, whether the model has them.
+  - Safety: OpenSCAD's language cannot write files or reach the internet. Code that would read files (include, use,
+    import, surface) is refused before it runs, and each run is limited in memory, time and file size.
+  - For a device with a KiCad board, the AI is told the board's size and mounting holes.
+  - Pick the model for 3D in Settings ("3D models: OpenSCAD code"). Ubuntu's OpenSCAD (2021) can take minutes for
+    rounded shapes; newer OpenSCAD versions are used with their much faster engine automatically.
+- Later: firmware, scanning, PCB debugging, renders.
 
 ## Obsidian (on Linux)
 
@@ -581,6 +595,7 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
   nothing else is sent. When you press "Get it" with an LCSC number, only that number goes to the helper, which asks
   EasyEDA for the part. Claude Code, if you use it on a project, is online and sends what it reads to Anthropic.
 - KiCad (`--kicad`) is installed from the KiCad team's package source on Launchpad (ppa:kicad/kicad-10.0-releases).
+- OpenSCAD (`--cad`) is installed from Ubuntu's own packages. It runs offline.
 - Home: My Space talks only to the one Home Assistant address you allow with `local-ai-home`, on your home network.
 
 ## Add your own library files

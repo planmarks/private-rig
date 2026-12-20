@@ -83,6 +83,17 @@ def reply(b):
         bad = "short the battery" in user.lower()
         return json.dumps({"dangers": [{"where": "Test F", "danger": "Shorts a LiPo cell.", "fix": "Use an electronic load."}] if bad else []})
     last, system = b["messages"][-1]["content"], b["messages"][0]["content"]
+    if "OpenSCAD code" in system:  # Engineering: 3D models
+        if last.startswith("OpenSCAD said"):
+            return "```openscad\nwidth = 80; // outside\ndepth = 50;\nheight = 30;\ncube([width, depth, height]);\n```\nCheck the walls."
+        if "fails first" in last:
+            return "Here it is:\n```openscad\nwidth = 80;\nBROKEN(\n```"
+        if "wider" in last and "width = 80;" in last:
+            return "```openscad\nwidth = 90; // outside\ndepth = 50;\nheight = 30;\ncube([width, depth, height]);\n```"
+        if "reads a file" in last:
+            return "```openscad\ninclude <secret.scad>\ncube(1);\n```"
+        return ("```openscad\nwidth = 80; // outside width\ndepth = 50; // outside depth\nheight = 30; // outside height\n"
+                "lid = true; // with a lid\nlabel = \"Box\";\n$fn = 64;\ncube([width, depth, height]);\n```\nCheck the wall thickness.")
     if last.startswith("You stopped in the middle"):
         return "and the second part, with the power budget."
     if "Now write ELECTRONICS.md" in last:
