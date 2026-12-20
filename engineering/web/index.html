@@ -13,6 +13,7 @@
   <nav id="nav" hidden>
     <button id="go-projects" type="button" aria-current="page">Projects</button>
     <button id="go-sheets" type="button">Datasheets</button>
+    <button id="go-scan" type="button">Scan</button>
     <button id="go-settings" type="button">Settings</button>
     <button id="lock" type="button">Lock</button>
   </nav>
@@ -82,6 +83,7 @@
     </div>
     <div id="settings" class="panel" hidden></div>
     <div id="sheets" class="panel" hidden></div>
+    <div id="scan" class="panel" hidden></div>
   </section>
 
   <aside id="eng-chat" aria-label="Project chat" hidden>
@@ -97,6 +99,7 @@
 
 <input id="pick-parts" type="file" hidden accept=".zip,application/zip">
 <input id="pick-sheets" type="file" multiple hidden accept=".pdf,application/pdf">
+<input id="pick-scan" type="file" hidden accept="image/jpeg,image/png" capture="environment">
 <input id="pick" type="file" multiple hidden accept=".pdf,.docx,.odt,.epub,.txt,.md,.csv,.png,.jpg,.jpeg,.webp">
 
 <dialog id="new-dialog" aria-labelledby="new-title">

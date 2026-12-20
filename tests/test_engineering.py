@@ -783,3 +783,130 @@ def test_firmware_flow(e, monkeypatch):
     r = wait(e, e.post("/api/fw/monitor", json={"project": name, "port": "COM7", "baud": 115200, "seconds": 3}).json()["job"])
     assert r["state"] == "done" and r["result"]["text"] == "Hello from Engineering\nV=3.71\n" and opened == [("COM7", 115200)]
     assert e.get("/api/fw", params={"project": name}).json()["serial"]["text"].endswith("V=3.71\n")
+
+
+def test_scan_maths():
+    import math
+
+    import numpy as np
+
+    from engineering import scan
+    # a homography from four points, and back
+    src = [(100, 120), (900, 80), (950, 1300), (60, 1250)]
+    dst = [(0, 0), (210, 0), (210, 297), (0, 297)]
+    h = scan.homography(src, dst)
+    assert np.abs(scan.apply(h, src) - np.array(dst)).max() < 1e-6
+    # the smallest rectangle around a turned 60 x 40 rectangle
+    a = math.radians(25)
+    r = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    box = np.array([(0, 0), (60, 0), (60, 40), (0, 40)]) @ r.T + (80, 100)
+    edge = np.vstack([box[i] + t * (box[(i + 1) % 4] - box[i]) for i in range(4) for t in np.linspace(0, 1, 30)])
+    long_, short, angle = scan.min_rect(edge)
+    assert abs(long_ - 60) < 1e-4 and abs(short - 40) < 1e-4 and abs(abs(angle) - 25) < 1e-4
+    assert abs(scan.area(box) - 2400) < 1e-6
+    # a circle, and a square that is not one
+    t = np.linspace(0, 2 * math.pi, 50, endpoint=False)
+    cx, cy, d, off = scan.circle(np.c_[30 + 5 * np.cos(t), 40 + 5 * np.sin(t)])
+    assert abs(cx - 30) < 1e-6 and abs(cy - 40) < 1e-6 and abs(d - 10) < 1e-6 and off < 1e-6
+    assert scan.circle(edge)[3] > 5
+    # uneven light: the paper's brightness is fitted, the dark part stands out
+    yy, xx = np.mgrid[0:200, 0:300]
+    g = 250 - 0.2 * xx - 0.1 * yy
+    g[80:120, 100:160] -= 120
+    bg = scan.paper(g)
+    assert np.abs((bg - g)[:60, :]).max() < 8 and (bg - g)[100, 130] > 100
+    assert scan.status() == {"installed": scan.cv() is not None}
+
+
+def test_scan_flow(e, monkeypatch):
+    from pathlib import Path
+
+    from engineering import cad, scan
+    from engineering import projects as pj
+    monkeypatch.setenv("LOCALAI_OPENSCAD", str(Path(__file__).parent / "fake_openscad.py"))
+    monkeypatch.setattr(scan, "cv", lambda: None)
+    assert e.get("/api/scan").json()["installed"] is False
+    r = e.post("/api/scan/photo", params={"view": "top"}, content=b"\xff\xd8 not measured", headers={"Content-Type": "image/jpeg"})
+    assert r.status_code == 503 and "OpenCV is not installed" in r.json()["detail"]
+    monkeypatch.setattr(scan, "cv", lambda: True)
+
+    outline = [[80, 100], [140, 100], [140, 140], [80, 140]]
+    hole = [[105, 115], [115, 115], [115, 125], [105, 125]]
+
+    def fake_measure(raw, view="top"):
+        if raw.startswith(b"blank"):
+            return {"ok": False, "problems": ["No part was found on the sheet."]}
+        size = [60.0, 40.0] if view == "top" else [60.2, 12.4]
+        return {"ok": True, "view": view, "problems": [], "size": size, "angle": 0.0, "area": 2321.5, "outline": outline,
+                "holes": [{"x": 110, "y": 120, "d": 10.1, "round": True, "outline": hole}], "px_per_mm": 6.1, "error_mm": 0.2,
+                "accuracy": 0.9, "overlay": b"\x89PNG found"}
+    monkeypatch.setattr(scan, "measure", fake_measure)
+    up = lambda raw, view, sid="": e.post("/api/scan/photo", params={"view": view, "scan_id": sid}, content=raw,  # noqa: E731
+                                          headers={"Content-Type": "image/jpeg"})
+    assert up(b"x", "front").status_code == 400
+    assert up(b"x", "top", "../../etc").status_code == 400
+    s = up(b"blank photo", "top").json()
+    assert s["sizes"] is None and s["photos"][0]["ok"] is False
+    sid = s["id"]
+    assert e.post("/api/scan/project", json={"scan_id": sid, "project": "Nothing measured"}).status_code == 200  # the job fails
+    s = up(b"\xff\xd8 a part", "top", sid).json()
+    assert s["id"] == sid and s["sizes"] == [60.0, 40.0, None] and "outline" not in s["photos"][1]
+    assert e.get("/api/scan/image", params={"scan_id": sid, "n": 2}).content == b"\x89PNG found"
+    assert e.get("/api/scan/image", params={"scan_id": sid, "n": 2, "kind": "photo"}).content == b"\xff\xd8 a part"
+    assert e.get("/api/scan/image", params={"scan_id": sid, "n": 1}).status_code == 400  # nothing was found in it
+    assert up(b"\xff\xd8 side", "side", sid).json()["sizes"] == [60.0, 40.0, 12.4]
+    assert e.post("/api/scan/height", json={"scan_id": sid, "height": "abc"}).status_code == 400
+    assert e.post("/api/scan/height", json={"scan_id": sid, "height": "12,1"}).json()["sizes"] == [60.0, 40.0, 12.1]
+    s = e.post("/api/scan/photo/remove", json={"scan_id": sid, "n": 1}).json()
+    assert [p["n"] for p in s["photos"]] == [2, 3]
+
+    code = scan.scad(scan.load(sid))
+    assert "height = 12.1;" in code and "width = 60;" in code and "outline = [[0.0, 40.0], [60.0, 40.0], [60.0, 0.0], [0.0, 0.0]];" in code
+    assert "holes = [[[25.0, 25.0], [35.0, 25.0], [35.0, 15.0], [25.0, 15.0]]];" in code and cad.refused(code) == ""
+
+    r = wait(e, e.post("/api/scan/project", json={"scan_id": sid, "project": "Bracket", "kind": "part", "description": "A wall bracket."}).json()["job"])
+    assert r["state"] == "done", r["error"]
+    assert r["result"]["project"] == "Bracket" and r["result"]["model"].startswith("scan-")
+    src = sorted(p.name for p in (pj.root() / "Bracket" / "sources").iterdir())
+    assert len(src) == 3 and src[0].endswith("-side-3.jpg") and src[1].endswith("-sizes.md") and src[2].endswith("-top-2.jpg")
+    notes = next((pj.root() / "Bracket" / "sources").glob("*-sizes.md")).read_text(encoding="utf-8")
+    assert "Size: 60 × 40 mm × 12.1 mm high" in notes and "Round hole about 10.1 mm across" in notes
+    assert "Measured: 60 × 40 × 12.1 mm." in pj.card("Bracket")["description"]
+    assert e.get("/api/cad", params={"project": "Bracket"}).status_code == 200
+    # into a project that is there; a new one of that name is refused
+    assert wait(e, e.post("/api/scan/project", json={"scan_id": sid, "project": "Bracket"}).json()["job"])["state"] == "failed"
+    assert e.post("/api/scan/project", json={"scan_id": sid, "project": "No such", "new": False}).status_code == 400
+    assert wait(e, e.post("/api/scan/project", json={"scan_id": sid, "project": "Bracket", "new": False}).json()["job"])["state"] == "done"
+    assert [x["project"] for x in e.get("/api/scan").json()["scans"]] == ["Bracket"]
+    assert e.post("/api/scan/remove", json={"scan_id": sid}).json() == {"ok": True}
+    assert e.get("/api/scan").json()["scans"] == [] and (pj.root() / "Bracket" / "sources").is_dir()
+
+
+def test_scan_real_photo():
+    """On a computer with OpenCV: a made-up photo of the sheet, taken at a slant, with a 60 x 40 mm plate with a 10 mm hole."""
+    import pytest
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+
+    from engineering import scan
+    k = 8  # pixels per mm on the made-up sheet
+    sheet = np.full((scan.SHEET[1] * k, scan.SHEET[0] * k, 3), 245, np.uint8)
+    d = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    for mid, (x, y) in scan.MARKS.items():
+        m = cv2.aruco.generateImageMarker(d, mid, scan.MARK * k)
+        sheet[y * k:(y + scan.MARK) * k, x * k:(x + scan.MARK) * k] = m[:, :, None]
+    plate = cv2.boxPoints(((105 * k, 150 * k), (60 * k, 40 * k), 20)).astype(np.int32)
+    cv2.fillPoly(sheet, [plate], (60, 70, 160))
+    cv2.circle(sheet, (105 * k, 150 * k), 5 * k, (245, 245, 245), -1)
+    w, h = sheet.shape[1], sheet.shape[0]
+    tilt = cv2.getPerspectiveTransform(np.float32([(0, 0), (w, 0), (w, h), (0, h)]),
+                                       np.float32([(180, 140), (1650, 90), (1760, 2350), (90, 2280)]))
+    photo = cv2.warpPerspective(sheet, tilt, (1900, 2500), borderValue=(90, 80, 70))
+    photo = cv2.GaussianBlur(photo, (3, 3), 0)
+    raw = cv2.imencode(".jpg", photo, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
+    assert b"%PDF" in scan.sheet_pdf()[:8]
+    r = scan.measure(raw)
+    assert r["ok"], r["problems"]
+    assert abs(r["size"][0] - 60) < 0.8 and abs(r["size"][1] - 40) < 0.8 and abs(abs(r["angle"]) - 20) < 2
+    assert len(r["holes"]) == 1 and abs(r["holes"][0]["d"] - 10) < 0.8 and r["holes"][0]["round"]
+    assert r["error_mm"] < 0.5 and r["overlay"].startswith(b"\x89PNG")

@@ -14,3 +14,4 @@ pmtiles==3.8.1
 osmium==4.3.2
 easyeda2kicad==1.0.1
 pyserial==3.5
+opencv-python-headless==4.14.0.94

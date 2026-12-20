@@ -200,6 +200,7 @@ $("show-deleted").onclick = act(async () => {
 // ---------- one project
 function showCenter(which) {
   $("eng-welcome").hidden = true; $("settings").hidden = which !== "settings"; $("sheets").hidden = which !== "sheets"; $("project").hidden = which !== "viewer";
+  $("scan").hidden = which !== "scan"; $("go-scan").toggleAttribute("aria-current", which === "scan");
   $("go-settings").toggleAttribute("aria-current", which === "settings"); $("go-sheets").toggleAttribute("aria-current", which === "sheets");
   $("go-projects").toggleAttribute("aria-current", which === "viewer");
 }
@@ -1278,4 +1279,115 @@ async function drawFw() {
       btn("Ask the AI about this output", () => askChat("The board printed this on the serial port:\n" + d.serial.text.slice(-1500) + "\nIs it working as it should? What should I check?"), "small"));
   }
   box.append(us);
+}
+
+// ---------- Scan: photos of a part on the printed sheet, measured
+let scanNow = "", scanView = "top";
+const scanPics = new Map();
+async function scanPic(id, n, kind) {
+  const key = `${id}/${n}/${kind}`;
+  if (!scanPics.has(key)) scanPics.set(key, URL.createObjectURL(await (await call("/api/scan/image?" + new URLSearchParams({ scan_id: id, n, kind }))).blob()));
+  return scanPics.get(key);
+}
+$("go-scan").onclick = act(() => drawScan());
+$("pick-scan").onchange = async () => {
+  const f = $("pick-scan").files[0]; $("pick-scan").value = "";
+  if (!f) return;
+  const msg = $("scan-msg");
+  msg.textContent = "Measuring the photo…"; msg.className = "hint";
+  try {
+    const q = new URLSearchParams({ view: scanView }); if (scanNow) q.set("scan_id", scanNow);
+    const d = await (await call("/api/scan/photo?" + q, { method: "POST", body: f })).json();
+    scanNow = d.id;
+    await drawScan();
+  } catch (e) { msg.textContent = e.message; msg.className = "error"; }
+};
+async function drawScan() {
+  const d = await get("/api/scan");
+  showCenter("scan"); $("eng-chat").hidden = true;
+  const box = $("scan"); box.textContent = "";
+  box.append(el("h2", "Scan a part"), el("p", "Print the scan sheet at actual size (100%), lay the part on it between the four squares, and photograph it from straight above with the whole sheet in the picture. The squares give true sizes: about ±0.5–1 mm with a good phone photo. A photo of the part lying on its side gives its height, or type the height.", "hint"));
+  const msg = el("p", "", "hint"); msg.id = "scan-msg"; msg.setAttribute("role", "status");
+  const ward = (fn) => async (...a) => { try { await fn(...a); } catch (e) { msg.textContent = e.message; msg.className = "error"; } };
+  const tools = el("div", undefined, "tools");
+  tools.append(btn("Get the scan sheet (PDF)", ward(async () => {
+    const b = await (await call("/api/scan/sheet")).blob(), a = el("a"); a.href = URL.createObjectURL(b); a.download = "scan-sheet.pdf"; a.click();
+  })));
+  box.append(tools);
+  if (!d.installed) { box.append(el("p", "OpenCV is not installed, so photos cannot be measured. Run the installer again: sudo bash install.sh", "error"), msg); return; }
+  const s = d.scans.find((x) => x.id === scanNow);
+  const add = el("div", undefined, "tools");
+  add.append(btn(s ? "Add a top photo" : "New scan: top photo", () => { scanView = "top"; $("pick-scan").click(); }, "main"));
+  if (s) add.append(btn("Add a side photo", () => { scanView = "side"; $("pick-scan").click(); }), btn("New scan", () => { scanNow = ""; drawScan(); }));
+  box.append(add, msg);
+  if (s) await drawOneScan(s, box, ward, d.cad);
+  const old = d.scans.filter((x) => x.id !== scanNow);
+  if (old.length) {
+    box.append(el("h3", "Earlier scans"));
+    const ul = el("ul", undefined, "scan-list");
+    for (const x of old) {
+      const li = el("li"), z = x.sizes;
+      li.append(el("span", `${when(x.time)} · ${x.photos.length} photo${x.photos.length === 1 ? "" : "s"}` + (z ? ` · ${z[0]} × ${z[1]}${z[2] ? " × " + z[2] : ""} mm` : "") + (x.project ? ` · in ${x.project}` : "")),
+        btn("Open", () => { scanNow = x.id; drawScan(); }, "small"),
+        btn("Delete", ward(async () => { if (!(await question({ title: "Delete this scan?", text: "Its photos and sizes are removed. What was put into a project stays there.", ok: "Delete", danger: true }))) return; await post("/api/scan/remove", { scan_id: x.id }); drawScan(); }), "small"));
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+}
+async function drawOneScan(s, box, ward, haveCad) {
+  const z = s.sizes;
+  box.append(el("h3", "This scan"));
+  if (z) box.append(el("p", `Size: ${z[0]} × ${z[1]} mm` + (z[2] ? ` × ${z[2]} mm high` : ", height not known yet"), "scan-size"));
+  for (const p of s.photos) {
+    const fig = el("figure", undefined, "scan-photo"), cap = el("figcaption");
+    cap.append(el("strong", `Photo ${p.n} (${p.view === "top" ? "from the top" : "on its side"})`));
+    if (p.ok) {
+      cap.append(el("span", ` ${p.size[0]} × ${p.size[1]} mm, about ±${p.accuracy} mm (${p.px_per_mm} pixels per mm).`));
+      const img = el("img"); img.alt = `What was found in photo ${p.n}: the outline and holes`; img.src = await scanPic(s.id, p.n, "found");
+      fig.append(img);
+      if (p.holes.length) {
+        const ul = el("ul");
+        for (const h of p.holes) ul.append(el("li", `${h.round ? "Round hole" : "Opening"} about ${h.d} mm across`));
+        cap.append(ul);
+      }
+    }
+    const pr = el("ul");
+    for (const q of p.problems || []) pr.append(el("li", q, p.ok ? "warning" : "error"));
+    cap.append(pr, btn("Remove this photo", ward(async () => { await post("/api/scan/photo/remove", { scan_id: s.id, n: p.n }); drawScan(); }), "small"));
+    fig.prepend(cap);
+    box.append(fig);
+  }
+  const hf = el("form", undefined, "tools"), hi = el("input"), hl = el("label", "Height (mm), from calipers");
+  hi.id = "scan-h"; hi.inputMode = "decimal"; hi.maxLength = 10; hi.value = s.height || ""; hl.htmlFor = hi.id;
+  const hb = btn("Set the height", null); hb.type = "submit";
+  hf.addEventListener("submit", (ev) => ev.preventDefault());
+  hf.onsubmit = ward(async () => { await post("/api/scan/height", { scan_id: s.id, height: hi.value.trim() }); drawScan(); });
+  hf.append(hl, hi, hb);
+  box.append(hf);
+  if (!s.photos.some((p) => p.ok)) return;
+  box.append(el("h3", "Use it"));
+  if (!haveCad) box.append(el("p", "OpenSCAD is not installed, so no 3D model is made: the photos and sizes still go into the project. (sudo bash install.sh --cad)", "hint"));
+  else if (!z || !z[2]) box.append(el("p", "With a top photo and the height, a 3D model of the outline is made too.", "hint"));
+  const f = el("form", undefined, "scan-use"), nm = el("input"), nl = el("label", "Project"), kd = el("select"), ds = el("textarea"), dl = el("label", "What is it? (for a new project)");
+  nm.id = "scan-pn"; nm.maxLength = 120; nm.required = true; nm.value = s.project || ""; nl.htmlFor = nm.id;
+  const projectsNow = (await get("/api/projects")).projects.map((x) => x.name);
+  const list = el("datalist"); list.id = "scan-projects"; for (const n of projectsNow) list.append(el("option", n)); nm.setAttribute("list", list.id);
+  for (const [k, v] of Object.entries(kinds)) { const o = el("option", v); o.value = k; kd.append(o); }
+  kd.setAttribute("aria-label", "Kind of project");
+  ds.id = "scan-desc"; ds.rows = 2; ds.maxLength = 4000; dl.htmlFor = ds.id;
+  const go = btn("Put it in the project", null, "main"); go.type = "submit";
+  f.addEventListener("submit", (ev) => ev.preventDefault());
+  f.onsubmit = ward(async () => {
+    const name = nm.value.trim(), isNew = !projectsNow.includes(name);
+    const j = await waitJob((await post("/api/scan/project", { scan_id: s.id, project: name, new: isNew, kind: kd.value, description: ds.value })).job,
+      (x) => { $("scan-msg").textContent = x.step; });
+    if (!j || j.state === "failed") { $("scan-msg").textContent = j ? j.error : ""; $("scan-msg").className = "error"; return; }
+    await loadProjects();
+    await openProject(j.result.project);
+    if (j.result.model) { setTab("cad"); say(`The 3D model ${j.result.model} was made from the scan. The photos are in sources/; press Read on the new files to have the AI describe them.`); }
+    else say("The photos and sizes are in sources/." + (j.result.problem ? " The 3D model was not made: " + j.result.problem : ""), !!j.result.problem);
+  });
+  f.append(nl, nm, list, kd, dl, ds, go);
+  box.append(f, el("p", "A new name makes a new project; the name of a project there is adds the scan to it.", "hint"));
 }

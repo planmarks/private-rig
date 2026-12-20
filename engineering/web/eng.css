@@ -94,3 +94,8 @@ textarea.code { width:100%; font-family:ui-monospace, Consolas, monospace; font-
 pre.fw-log { max-height:320px; overflow:auto; background:var(--solid); border:1px solid var(--line); border-radius:10px; padding:8px 10px; font-size:.8rem; white-space:pre-wrap; overflow-wrap:anywhere; }
 .fw-size { display:flex; align-items:center; gap:10px; margin:4px 0; } .fw-size span { width:44px; } .fw-size meter { flex:1; max-width:320px; height:14px; }
 #fw section { margin-bottom:16px; }
+figure.scan-photo { margin:10px 0 16px; } figure.scan-photo img { width:100%; max-width:520px; display:block; border-radius:12px; border:1px solid var(--line); background:#fff; margin-top:6px; }
+figure.scan-photo ul { margin:4px 0; padding-left:1.2em; } figure.scan-photo .warning { color:#d9a441; } figure.scan-photo .error { color:var(--bad); }
+.scan-size { font-size:1.1rem; font-weight:600; } #scan-h { width:110px; flex:none; }
+.scan-use { display:grid; gap:6px; max-width:520px; } .scan-use > button { justify-self:start; } .scan-use textarea { width:100%; }
+ul.scan-list li { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:3px 0; }

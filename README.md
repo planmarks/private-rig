@@ -144,7 +144,20 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
   - With `--firmware`, Engineering may use USB serial ports and USB devices (for probes), and nothing else of the
     hardware.
   - Not yet: step-by-step debugging with breakpoints, Raspberry Pi (Linux) programs.
-- Later: scanning, PCB debugging, renders.
+- **Scan** (the Scan page at the top): measure a real part from photos.
+  - Print the scan sheet (Get the scan sheet) at 100%, actual size: its check line must measure 100 mm. Lay the part
+    between the four black squares and photograph it from straight above, the whole sheet in the picture. Put the
+    photo on the Scan page (on a phone, the button opens the camera).
+  - The squares give true sizes, whatever the angle and distance: OpenCV finds them, straightens the photo, and finds
+    the part's outline and its holes. The page shows what it found, with the size, and about how accurate it is
+    (about ±0.5–1 mm with a good phone photo). Check important sizes with calipers.
+  - A second photo with the part lying on its side gives the height, or type the height.
+  - Put it in a project (a new one, or one there is): the photos and a sizes note go into `sources/`, and with the
+    height and OpenSCAD (`--cad`), a 3D model of the outline raised to the height is made, with width, depth and
+    height you can set to what calipers say. Press Read for the vision model to describe the photos.
+  - Light parts on white paper are hard to see: put dark paper under them. Shapes that are not flat (a curved top,
+    side holes) are not measured; the model is only the outline.
+- Later: PCB debugging, renders.
 
 ## Obsidian (on Linux)
 
@@ -573,6 +586,7 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | Shared datasheets | `/srv/ai-workspace/engineering/Datasheets` (key facts in `/var/lib/local-engineering/datasheets`) |
 | Shared KiCad libraries | `/srv/ai-workspace/engineering/Libraries` (the list of added parts in `/var/lib/local-engineering/kicad-parts.json`) |
 | Engineering password, settings, Library index | `/var/lib/local-engineering` |
+| Scans (photos and sizes, before they go into a project) | `/var/lib/local-engineering/scans` |
 | Program | `/opt/local-ai` |
 | Settings, password, search key | `/var/lib/local-ai` |
 | Password vault (encrypted), Incognito results | `knowledge/me/.password-vault`, `knowledge/me/.incognito.json` |

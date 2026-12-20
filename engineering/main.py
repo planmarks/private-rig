@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import auth, config
 
-from . import brain, cad, design, firmware, jobs
+from . import brain, cad, design, firmware, jobs, scan
 from . import datasheets as ds
 from . import parts
 from . import kicad as kc
@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "eng.js": HERE / "web/eng.js", "eng.css": HERE / "web/eng.css",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
-RAW = {"/api/upload", "/api/datasheets/upload", "/api/parts/upload"}
+RAW = {"/api/upload", "/api/datasheets/upload", "/api/parts/upload", "/api/scan/photo"}
 
 
 @asynccontextmanager
@@ -788,6 +788,84 @@ def datasheets(q: str = ""):
 @app.post("/api/datasheets/read")
 def datasheets_read(_: dict = None):
     return {"job": jobs.start("datasheets", "", lambda progress, stop: {"read": ds.read_new(progress, stop)}, gpu=False)}
+
+
+# ---------- scanning: photos of a part on the printed sheet
+
+@app.get("/api/scan")
+def scan_list():
+    return {**scan.status(), "scans": scan.scans(), "cad": cad.status()["installed"]}
+
+
+@app.get("/api/scan/sheet")
+def scan_sheet():
+    return Response(scan.sheet_pdf(), media_type="application/pdf",
+                    headers={"Content-Disposition": 'attachment; filename="scan-sheet.pdf"'})
+
+
+@app.post("/api/scan/photo")
+async def scan_photo(req: Request, view: str, scan_id: str = ""):
+    size = req.headers.get("content-length", "")
+    if not size.isdigit() or int(size) > scan.MAX_PHOTO:
+        raise HTTPException(413, "Photos can be up to 25 MB.")
+    raw = bytearray()
+    async for chunk in req.stream():
+        raw += chunk
+        if len(raw) > int(size):
+            raise HTTPException(413, "The photo is bigger than it said.")
+    if len(raw) != int(size):
+        raise HTTPException(400, "The upload stopped early. Try again.")
+    return await run_in_threadpool(scan.add_photo, bytes(raw), view, scan_id or None)
+
+
+@app.get("/api/scan/image")
+def scan_image(scan_id: str, n: int, kind: str = "found"):
+    p = scan.image(scan_id, n, kind)
+    return FileResponse(p, media_type="image/png" if p.suffix == ".png" else "image/jpeg")
+
+
+class ScanId(BaseModel):
+    scan_id: str = Field(max_length=16)
+
+
+class ScanHeight(ScanId):
+    height: str = Field(max_length=20)
+
+
+class ScanPhoto(ScanId):
+    n: int
+
+
+class ScanProject(ScanId):
+    project: str = Name
+    new: bool = True
+    kind: str = Field("part", max_length=20)
+    description: str = Field("", max_length=4000)
+
+
+@app.post("/api/scan/height")
+def scan_height(b: ScanHeight):
+    return scan.set_height(b.scan_id, b.height)
+
+
+@app.post("/api/scan/photo/remove")
+def scan_photo_remove(b: ScanPhoto):
+    return scan.remove_photo(b.scan_id, b.n)
+
+
+@app.post("/api/scan/remove")
+def scan_remove(b: ScanId):
+    scan.remove(b.scan_id)
+    return {"ok": True}
+
+
+@app.post("/api/scan/project")
+def scan_project(b: ScanProject):
+    scan.load(b.scan_id)
+    if not b.new:
+        pj.project_dir(b.project)
+    return {"job": jobs.start("scan", b.project, lambda progress, stop: scan.to_project(
+        b.scan_id, b.project, progress, b.kind, b.description, b.new), gpu=False)}
 
 
 @app.post("/api/datasheets/upload")
