@@ -63,7 +63,7 @@ async def guard(req: Request, call_next):
     r = await call_next(req)
     r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; media-src blob:; "
                                             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
-                                            "frame-src http://localhost:8081 http://127.0.0.1:8081")
+                                            "frame-src http://localhost:8081 http://127.0.0.1:8081 http://localhost:8083 http://127.0.0.1:8083")
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
     # the map borders do not change, so the browser may keep them for a day

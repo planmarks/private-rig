@@ -556,6 +556,22 @@ Choose **My Space** below the message box, or let Auto choose it. The answer app
 The chat program cannot read inside it. It works only on the computer itself. Type the My Space password only on the
 page at port 8081. When My Space asks you for missing details, your next message in Auto goes to My Space too.
 
+## Engineering in Chat
+
+Choose **Tools → Engineering** below the message box. Type a command, such as `/help`, or say what you want in your own
+words ("make a new device project called Desk Lamp, a USB-C lamp"); the chat model picks one action from your words.
+The answer appears in a frame that belongs to Engineering, so the chat program cannot read it or click its buttons. It
+works only on the computer itself. The first time, click **Unlock Engineering** and type the password in the tab that opens.
+
+- Looking runs at once: `/projects`, `/open name`, `/status`, `/ask question`, `/erc`, `/drc`, `/stop`.
+- Anything that changes files, deletes, uploads to a board or runs a program shows what it will do and a **Run** button
+  first: `/new`, `/describe`, `/delete` (to Deleted), `/restore`, `/read`, `/plan`, `/docs`, `/setup board`, `/firmware`,
+  `/build`, `/upload port`, `/monitor seconds`, `/board`, `/outputs`, `/3d name: request`, `/logo`, `/picture`,
+  `/datasheets`, `/lcsc C-number`.
+- Commands work on the open project, which stays open between chats. Long work (a build, documents) shows its progress
+  and then a short result; the full result is on the Engineering page at port 8083.
+- A saved chat shows what each answer showed, without its Run buttons.
+
 ## Geonews (news on a world map)
 
 Open **Tools → Geonews** in the top menu and press **Update**. It reads the same news feeds and keeps only events that match your

@@ -23,6 +23,10 @@ def reply(b):
         return json.dumps({"requests": [{"tool": tool(p), "detail": "", "part": p.strip(" ?") + "?"} for p in parts], "ask": ask})
     if "title" in props:
         return json.dumps({"title": "About honey"})
+    if "action" in props and "reply" in props:  # Engineering from the chat page: one action from the words
+        said = user.split("Message:", 1)[-1].lower()
+        a = next((v for k, v in (("list", "projects"), ("build", "build"), ("delete", "delete"), ("weather", "none")) if k in said), "ask")
+        return json.dumps({"action": a, "reply": "Sure.", **({"project": said.split("delete", 1)[1].strip()} if a == "delete" else {})})
     if "ratings" in props:
         ids = [int(i) for i in re.findall(r"(?m)^(\d+)\.", user)]
         return json.dumps({"ratings": [{"id": i, "topic": 1, "score": 5 + i % 5} for i in ids] + [{"id": 9999, "topic": 1, "score": 10}]})

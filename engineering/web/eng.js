@@ -136,7 +136,15 @@ $("login-form").addEventListener("submit", async (ev) => {
 });
 $("lock").onclick = async () => { await post("/api/logout", {}).catch(() => {}); signedOut(); };
 
+// a tab opened from the chat page's Engineering frame, only to unlock it: it hands over the key and closes
+function handBack() {
+  if (location.search !== "?unlock" || !window.opener) return false;
+  try { window.opener.postMessage({ engToken: token }, location.origin); } catch { return false; }
+  window.close();
+  return true;
+}
 async function opened() {
+  if (handBack()) return;
   $("login-box").hidden = true; $("ide").hidden = $("nav").hidden = false;
   await loadProjects();
   const want = decodeURIComponent(location.hash.slice(1));

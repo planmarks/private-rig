@@ -9,8 +9,9 @@ const el = (tag, text, cls) => {
 const HINTS = {
   auto: "Ask anything", chat: "Chat with the model (offline)", news: "Special topic, or leave empty",
   geonews: "Ask about world events, such as what is happening in Gaza", weather: "Place and days, such as Tartu tomorrow, or leave empty", wikipedia: "Ask offline Wikipedia and your documents", web: "Search the web", research: "What should I research?", space: "Ask about your own files",
+  engineering: "Projects and actions, such as /projects, /open Lamp, /build, or in your own words",
 };
-const NAMES = { auto: "Auto", chat: "Chat", news: "News", geonews: "Geonews", weather: "Weather", wikipedia: "Library", web: "Web search", research: "Research", space: "My Space" };
+const NAMES = { auto: "Auto", chat: "Chat", news: "News", geonews: "Geonews", weather: "Weather", wikipedia: "Library", web: "Web search", research: "Research", space: "My Space", engineering: "Engineering" };
 const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
 let mode = "auto";
 let history = [];
@@ -316,6 +317,7 @@ $("ask").addEventListener("submit", async (ev) => {
   if (!text && mode !== "news" && mode !== "weather") return;
   const used = mode === "auto" && spaceWaiting && text ? "space" : mode, no = chatNo;
   if (used === "space" && text.length > 1000) { addMsg("ai").append(el("p", "Questions for My Space can be up to 1000 letters.", "error")); return; }
+  if (used === "engineering" && (!text || text.length > 4000)) { addMsg("ai").append(el("p", text ? "Messages for Engineering can be up to 4000 letters." : "Type a command, such as /help.", "error")); return; }
   closeNews();
   $("home").hidden = true;
   $("send").disabled = true;
@@ -334,6 +336,15 @@ $("ask").addEventListener("submit", async (ev) => {
     return;
   }
   spaceWaiting = false;
+  if (used === "engineering") {
+    try {
+      await saveChat();
+      if (no !== chatNo) return;
+      await engTurn(addMsg("ai"), text);
+    } catch (e) { if (no === chatNo) addMsg("ai").append(el("p", e.message, "error")); }
+    if (no === chatNo) $("send").disabled = false;
+    return;
+  }
   const box = addMsg("ai"), steps = el("div", "Starting", "steps"), stop = el("button", "Stop");
   stop.type = "button";
   box.append(steps, stop);
@@ -419,6 +430,34 @@ async function spaceTurn(box, q, text, tool, asked) {
   askSpace(box, q, key, files);
   if (chatId) { loadChats(); setTimeout(loadChats, 12000); }
 }
+// Engineering answers in its own frame, as My Space does: this page sends your words in, and cannot read what comes back
+// or click its Run buttons. The frame keeps what it showed, under the key, so a saved chat shows it again.
+async function engTurn(box, text) {
+  const key = newKey(), t = [{ role: "user", text, tool: "engineering" }, { role: "ai", text: "", tool: "engineering", key }];
+  if (chatId) await api(`/api/chats/${chatId}/add`, { turns: t });
+  else turn(...t);
+  askEng(box, text, key);
+  if (chatId) { loadChats(); setTimeout(loadChats, 12000); }
+}
+function askEng(box, text, key, again) {
+  box.textContent = "";
+  box.append(el("div", NAMES.engineering, "steps"));
+  if (!LOCAL) { box.append(el("p", "Engineering works only on the computer that runs Local AI.", "error")); return; }
+  const origin = `http://${location.hostname}:8083`, f = el("iframe", undefined, "space eng");
+  f.title = "Answer from Engineering"; f.src = origin + "/embed";
+  const on = (ev) => {
+    if (!f.isConnected) { window.removeEventListener("message", on); return; }
+    if (ev.origin !== origin || ev.source !== f.contentWindow) return;
+    const h = Number(ev.data?.height);
+    if (h > 0) {
+      f.style.height = Math.min(Math.max(h, 60), 4000) + "px";
+      if (!again && box === $("messages").lastElementChild) window.scrollTo(0, document.documentElement.scrollHeight);  // the newest answer stays in view as it grows
+    }
+  };
+  window.addEventListener("message", on);
+  f.onload = () => f.contentWindow.postMessage(again ? { show: true, key } : { cmd: text, key }, origin);
+  box.append(f);
+}
 function newChat() {
   chatNo++;
   if (typeof voStop === "function") voStop();
@@ -476,6 +515,7 @@ async function openChat(id) {
     if (t.role === "user") { addMsg("user").textContent = t.text || NAMES[t.tool] || ""; q = t; continue; }
     const box = addMsg("ai");
     if (t.error) box.append(el("p", t.error, "error"));
+    else if (t.key && t.tool === "engineering") askEng(box, "", t.key, true);
     else if (t.key) askSpace(box, "", t.key, t.scope, true);
     else { showAnswer(box, { ...t, text: t.text || "" }); if (q?.text) history.push(...pair(q.text, t.text || "")); }
   }
@@ -782,7 +822,7 @@ function setMode(k) {
   $("text").focus();
 }
 for (const k of Object.keys(NAMES)) {
-  if (k === "auto" || (k === "space" && !LOCAL)) continue;
+  if (k === "auto" || ((k === "space" || k === "engineering") && !LOCAL)) continue;
   const b = el("button", NAMES[k]);
   b.type = "button"; b.dataset.mode = k;
   b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", "false");

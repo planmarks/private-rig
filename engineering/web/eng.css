@@ -139,3 +139,15 @@ dialog.big { max-width:96vw; width:auto; padding:12px; } dialog.big img { displa
 .pick { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin:8px 0; font-weight:600; font-size:.92rem; } .pick select { flex:1; min-width:200px; max-width:460px; min-height:38px; padding:5px 10px; font-size:.92rem; }
 .pick3 { display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; margin:0 0 12px; } @media (max-width:640px) { .pick3 { grid-template-columns:1fr; } }
 .cad-new input[type=file] { flex:1; min-width:220px; }
+
+/* Engineering inside the chat page (embed.html) */
+body.embed { background:none; min-height:0; font-size:16px; } body.embed::before { display:none; }
+body.embed #locked, body.embed #out { padding:12px 16px; }
+body.embed #locked p { margin:0 0 8px; }
+body.embed .line { margin:0 0 8px; overflow-wrap:anywhere; } body.embed .line p { margin:0 0 6px; } body.embed .line ul { margin:0 0 6px; padding-left:22px; }
+body.embed .line.proj { display:inline-block; font-size:.8rem; font-weight:600; color:var(--soft); padding:2px 10px; border-radius:999px; background:var(--grey); }
+body.embed .line.what { font-weight:600; } body.embed .line.reply { color:var(--soft); }
+body.embed .line.head { display:block; margin-top:6px; }
+body.embed .propose { padding:10px 14px; border-radius:16px; border:1px solid var(--line); background:var(--card); }
+body.embed .propose .what { margin:0 0 10px; }
+body.embed pre { white-space:pre-wrap; font-size:.85rem; }

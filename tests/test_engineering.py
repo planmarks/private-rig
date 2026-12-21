@@ -1208,3 +1208,100 @@ def test_art_flow(e, monkeypatch, tmp_path):
     assert e.get("/api/cad", params={"project": name}).json()["models"] == []
     assert e.post("/api/art/remove", json={"project": name, "name": "picture-1.png"}).json()["items"][0]["name"] != "picture-1.png"
     assert not (pj.root() / name / "art" / "picture-1.png").exists()
+
+
+# ---------- Engineering from the chat page
+
+def say(e, text):
+    """What the frame does: a /command answers at once; plain words become a job, followed to its end."""
+    r = e.post("/api/cmd", json={"text": text})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    while d.get("job"):
+        j = wait(e, d["job"])
+        done = e.post("/api/cmd/done", json={"job": d["job"], "action": d["action"]}).json()
+        assert j["state"] == "done" or done.get("failed"), j
+        if d["action"] != "command" or done.get("failed"):
+            return {**{k: v for k, v in d.items() if k not in ("job", "action")}, **done}
+        d = done
+    return d
+
+
+def test_chat_commands(e):
+    from engineering import commands as cmd
+    # the page: only the chat page may show it in a frame; the rest stays closed
+    t = TestClient(main.app, base_url="http://localhost:8083")
+    r = t.get("/embed")
+    assert r.status_code == 200 and "frame-ancestors http://localhost:8080 http://127.0.0.1:8080" in r.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in t.get("/").headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in t.get("/embed.js").headers["content-security-policy"]
+    assert t.post("/api/cmd", json={"text": "/help"}).status_code == 401
+    js = t.get("/embed.js").text
+    assert "innerHTML" not in js and "CHAT.includes(ev.origin)" in js and "/api/cmd/run" in js
+    # typed commands
+    assert cmd.parse("hello") is None
+    assert cmd.parse("/new device Desk Lamp: a USB-C lamp") == ("new", {"kind": "device", "name": "Desk Lamp", "text": "a USB-C lamp"})
+    assert cmd.parse("/new Gadget") == ("new", {"kind": "other", "name": "Gadget", "text": ""})
+    assert cmd.parse("/3d bracket: L shape, two M3 holes") == ("3d", {"name": "bracket", "text": "L shape, two M3 holes"})
+    assert cmd.parse("/flash /dev/ttyUSB0") == ("upload", {"port": "/dev/ttyUSB0"})
+    assert "/build" in say(e, "/help")["text"]
+    assert e.post("/api/cmd", json={"text": "/nope"}).json()["detail"].startswith("There is no /nope")
+    assert e.post("/api/cmd", json={"text": "/build"}).status_code == 400  # no project open, or the open one is gone
+    # a change waits for Run, which works once
+    d = say(e, "/new device Chat Lamp: A USB-C desk lamp with an ESP32.")
+    assert d["propose"] and "Chat Lamp" in d["what"] and "Chat Lamp" not in [p["name"] for p in pj.projects()]
+    r = e.post("/api/cmd/run", json={"id": d["propose"]}).json()
+    assert r["project"] == "Chat Lamp" and pj.card("Chat Lamp")["kind"] == "device" and cmd.current() == "Chat Lamp"
+    assert e.post("/api/cmd/run", json={"id": d["propose"]}).status_code == 400
+    assert e.post("/api/cmd/run", json={"id": "made-up"}).status_code == 400
+    assert e.get("/api/cmd").json()["project"] == "Chat Lamp"
+    # looking runs at once
+    assert "Chat Lamp" in say(e, "/projects")["text"] and "(open)" in say(e, "/list")["text"]
+    s = say(e, "/status")
+    assert "Chat Lamp" in s["text"] and "ESP32" in s["text"] and "propose" not in s
+    assert e.post("/api/cmd", json={"text": "/describe"}).status_code == 400
+    d = say(e, "/describe A lamp with a dimmer.")
+    e.post("/api/cmd/run", json={"id": d["propose"]})
+    assert pj.card("Chat Lamp")["description"] == "A lamp with a dimmer."
+    assert e.post("/api/cmd", json={"text": "/lcsc 25804"}).status_code == 400
+    assert "Make the 3D model bracket of Chat Lamp" in say(e, "/3d bracket: an L bracket")["what"]
+    # the board, for building
+    assert "esp32dev" in e.post("/api/cmd", json={"text": "/setup toaster"}).json()["detail"]
+    d = say(e, "/setup S3 arduino")
+    assert d["what"] == "Use the board ESP32-S3 DevKitC-1 of Chat Lamp with arduino"
+    assert "ESP32-S3" in e.post("/api/cmd/run", json={"id": d["propose"]}).json()["text"]
+    # a job: the build is proposed, runs on Run, and comes back in a few lines
+    d = say(e, "/build")
+    assert d["what"] == "Build the firmware of Chat Lamp"
+    r = e.post("/api/cmd/run", json={"id": d["propose"]}).json()
+    assert r["job"] and r["action"] == "build"
+    wait(e, r["job"])
+    assert e.post("/api/cmd/done", json={"job": r["job"], "action": "build"}).json()["text"]
+    # plain words go to the model, which picks one action; questions are answered from the project
+    assert "Chat Lamp" in say(e, "list my projects")["text"]
+    assert say(e, "please build it")["what"] == "Build the firmware of Chat Lamp"
+    assert say(e, "how warm will the LED get?")["text"]
+    d = say(e, "what is the weather")  # nothing fits: the model's sentence, and nothing runs
+    assert d["text"] == "Sure." and "propose" not in d and "job" not in d
+    # open, delete and bring back; the open project follows
+    new(e, "Other Box", "enclosure", "A box")
+    assert say(e, "/open other")["project"] == "Other Box"
+    assert e.post("/api/cmd", json={"text": "/open zzz"}).status_code == 400
+    d = say(e, "delete chat lamp")
+    assert d["what"].startswith("Move the project Chat Lamp to Deleted")
+    e.post("/api/cmd/run", json={"id": d["propose"]})
+    assert "Chat Lamp" not in [p["name"] for p in pj.projects()] and cmd.current() == "Other Box"
+    d = say(e, "/restore chat lamp")
+    assert e.post("/api/cmd/run", json={"id": d["propose"]}).json()["text"] == "Chat Lamp is back."
+    # what a frame showed is kept for the saved chat, and only in a safe shape
+    k = "c" * 32
+    assert e.post("/api/cmd/log", json={"key": k, "entry": {"q": "/build", "lines": [{"kind": "text", "text": "Built."}]}}).status_code == 200
+    assert e.get("/api/cmd/log", params={"key": k}).json()["entry"]["lines"] == [{"kind": "text", "text": "Built."}]
+    assert e.get("/api/cmd/log", params={"key": "../x"}).json()["entry"] is None
+    assert e.post("/api/cmd/log", json={"key": "x", "entry": {}}).status_code == 422
+    assert e.post("/api/cmd/log", json={"key": k, "entry": {"lines": "no"}}).status_code == 400
+    # summaries
+    assert cmd.summary("erc", {"errors": 1, "problems": [{"severity": "error", "text": "Pin not connected"}]}).startswith("ERC: 1 errors, 0 warnings")
+    assert cmd.summary("build", {"ok": False, "errors": ["main.c:3: x"], "trouble": ""}) == "The build failed.\n- main.c:3: x"
+    for name in ("Chat Lamp", "Other Box"):
+        e.post("/api/projects/delete", json={"name": name})

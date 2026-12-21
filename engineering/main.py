@@ -2,8 +2,10 @@
 
 Like My Space, this program is closed off from the internet; it talks only to Ollama and My Space on this computer.
 """
+import re
 import secrets
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -17,6 +19,7 @@ from app import auth, config
 
 from . import brain, cad, design, firmware, jobs, scan
 from . import art, choices
+from . import commands as cmd
 from . import debug as dbg
 from . import datasheets as ds
 from . import parts
@@ -26,7 +29,8 @@ from . import projects as pj
 auth.AGE = 12 * 3600
 HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "eng.js": HERE / "web/eng.js", "eng.css": HERE / "web/eng.css",
-         "style.css": HERE.parent / "web/style.css"}
+         "style.css": HERE.parent / "web/style.css", "embed": HERE / "web/embed.html", "embed.js": HERE / "web/embed.js"}
+CHAT_FRAME = "http://localhost:8080 http://127.0.0.1:8080"  # only the chat page may show /embed, in its frame
 HOSTS = {"localhost", "127.0.0.1"}
 RAW = {"/api/upload", "/api/datasheets/upload", "/api/parts/upload", "/api/scan/photo"}
 
@@ -63,8 +67,9 @@ async def guard(req: Request, call_next):
                 return JSONResponse({"detail": "JSON only"}, 415)
     r = await call_next(req)
     if "Content-Security-Policy" not in r.headers:  # a file may bring a stricter one (art: sandbox)
+        frame = CHAT_FRAME if path == "/embed" else "'none'"
         r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                                                "img-src blob: data:; frame-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                                                f"img-src blob: data:; frame-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors {frame}")
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
     r.headers["Cache-Control"] = "no-store"
@@ -1170,6 +1175,150 @@ class Pull(BaseModel):
 def pull(b: Pull):
     name = b.name.strip()
     return {"job": jobs.start("pull:" + name, "", lambda progress, stop: brain.pull(name, progress), gpu=False)}
+
+
+# ---------- from the chat page: words or /commands become one action (engineering/commands.py)
+
+class Said(BaseModel):
+    text: str = Field(min_length=1, max_length=cmd.LONGEST)
+
+
+def _act(action, args, name):
+    """Runs one action now. Returns {text} for what is answered at once, or {job, action} for work that goes on."""
+    a = args
+    job = lambda r: {"job": r["job"], "action": action}  # noqa: E731
+    if action == "help":
+        return {"text": cmd.help_text()}
+    if action == "projects":
+        ps = pj.projects()
+        if not ps:
+            return {"text": "There are no projects yet. Make one: /new device Lamp: a USB-C desk lamp"}
+        return {"text": "\n".join(f"- {p['name']} · {pj.KINDS.get(p.get('kind'), 'Other')}" + (" (open)" if p["name"] == name else "") for p in ps)}
+    if action == "open":
+        cmd.set_current(a["project"])
+        return {"text": f"Working on {a['project']} now.", "project": a["project"]}
+    if action == "status":
+        return {"text": cmd.status_text(name, project(name), jobs.running(name))}
+    if action == "ask":
+        return job(chat(Ask(project=name, q=a["text"][:4000])))
+    if action in ("erc", "drc"):
+        return job(kicad_check(Check(project=name, what=action)))
+    if action == "stop":
+        running = jobs.running(name)
+        for j in running:
+            jobs.stop(j["id"])
+        return {"text": f"Stopping {len(running)} job{'s' if len(running) != 1 else ''}." if running else "Nothing is running on it."}
+    if action == "new":
+        made = project_new(NewProject(name=a["name"], kind=a["kind"], description=a.get("text", "")))["name"]
+        cmd.set_current(made)
+        return {"text": f"Made the project {made}, and it is open now." + ("" if a.get("text") else " Describe it: /describe and a few sentences."),
+                "project": made}
+    if action == "describe":
+        project_edit(Card(name=name, kind=pj.card(name).get("kind", "other"), description=a["text"]))
+        return {"text": "The description is changed."}
+    if action == "delete":
+        project_delete(One(name=a["project"]))
+        if cmd.current() == a["project"] or name == a["project"]:
+            cmd.set_current("")
+        return {"text": f"{a['project']} is in Deleted. /restore {a['project']} brings it back.", "project": cmd.current()}
+    if action == "restore":
+        return {"text": f"{restore(Id(id=a['id']))['name']} is back."}
+    if action == "setup":
+        v = fw_setup(FwSetup(project=name, board=a["name"], framework=a.get("text", "")))
+        return {"text": f"The board is {firmware.BOARDS[a['name']][0]}, with {v.get('framework') or 'its usual framework'}. Next: /firmware and what it should do, or /build."}
+    runs = {
+        "read": lambda: read_sources(Project(project=name)), "plan": lambda: make_plan(Project(project=name)),
+        "docs": lambda: write_docs(Docs(project=name)), "firmware": lambda: fw_write(FwWrite(project=name, request=a["text"])),
+        "build": lambda: fw_build(Project(project=name)), "upload": lambda: fw_upload(FwPort(project=name, port=a.get("port", ""))),
+        "monitor": lambda: fw_monitor(FwMonitor(project=name, seconds=a["seconds"])),
+        "board": lambda: kicad_board(Project(project=name)), "outputs": lambda: kicad_outputs(Project(project=name)),
+        "3d": lambda: cad_make(CadMake(project=name, name=a["name"], request=a["text"])),
+        "logo": lambda: art_logo(ArtLogo(project=name, request=a.get("text", ""))),
+        "picture": lambda: art_picture(ArtPicture(project=name, request=a["text"])),
+        "datasheets": lambda: datasheets_read(), "lcsc": lambda: parts_lcsc(Lcsc(code=a["code"].upper())),
+    }
+    return job(runs[action]())
+
+
+def _handle(action, args, name, reply=""):
+    """Looking runs now; a change waits for Run."""
+    if action == "none":
+        return {"text": reply or "I could not tell what to do. Type /help to see what works here.", "project": name}
+    action, args, name, what = cmd.prepare(action, args, name)
+    if cmd.ACTIONS[action][1]:
+        return {"propose": cmd.propose(action, args, name, what), "what": what, "reply": reply, "project": name}
+    return {"project": name, "reply": reply, **_act(action, args, name)}
+
+
+@app.get("/api/cmd")
+def cmd_state():
+    return {"project": cmd.current(), "projects": [p["name"] for p in pj.projects()]}
+
+
+@app.post("/api/cmd")
+def cmd_say(b: Said):
+    """A /command is understood here at once. Plain words go to the model, as a job."""
+    text, name = b.text.strip(), cmd.current()
+    got = cmd.parse(text)
+    if got:
+        return _handle(*got, name)
+
+    def work(progress, stop):
+        progress("Working out what you mean…")
+        action, args, reply = cmd.interpret(text, name, stop)
+        if action == "ask" and name and not args.get("project"):  # answered in this same turn of the model
+            progress("Reading the project…")
+            parts = []
+            r = brain.answer(name, text, lambda t: (parts.append(t), progress("Writing…", "".join(parts))), stop)
+            return {"text": r["text"], "project": name}
+        return _handle(action, args, name, reply)
+    return {"job": jobs.start("command", name, work), "action": "command"}
+
+
+@app.post("/api/cmd/run")
+def cmd_run(b: Id):
+    """Run was clicked inside Engineering's frame."""
+    p = cmd.take(b.id)
+    return {"project": p["project"], **_act(p["action"], p["args"], p["project"])}
+
+
+class Done(BaseModel):
+    job: str = Field(max_length=40)
+    action: str = Field(max_length=20)
+
+
+@app.post("/api/cmd/done")
+def cmd_done(b: Done):
+    """A finished job in a few lines."""
+    j = jobs.get(b.job)
+    if j["state"] == "failed":
+        return {"text": j["error"] or "It did not work.", "failed": True}
+    if j["state"] != "done":
+        return {"text": j["step"], "waiting": True}
+    r = j["result"]
+    if b.action in ("command", "ask") or (isinstance(r, dict) and "text" in r and "sources" in r):
+        return r if b.action == "command" else {"text": r.get("text", "")}
+    return {"text": cmd.summary(b.action, r)}
+
+
+class Kept(BaseModel):
+    key: str = Field(pattern="^[0-9a-f]{32}$")
+    entry: dict = Field(default_factory=dict)
+
+
+@app.get("/api/cmd/log")
+def cmd_log(key: str):
+    return {"entry": cmd.log_get(key) if re.fullmatch(r"[0-9a-f]{32}", key) else None}
+
+
+@app.post("/api/cmd/log")
+def cmd_log_put(b: Kept):
+    lines = b.entry.get("lines")
+    if not isinstance(lines, list) or len(lines) > 40 or not all(isinstance(x, dict) for x in lines):
+        raise pj.Bad("That cannot be kept.")
+    keep = [{"kind": str(x.get("kind", ""))[:10], "text": str(x.get("text", ""))[:20000]} for x in lines]
+    cmd.log_put(b.key, {"q": str(b.entry.get("q", ""))[:4000], "lines": keep, "time": time.time()})
+    return {"ok": True}
 
 
 @app.get("/{name:path}")
