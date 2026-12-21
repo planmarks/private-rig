@@ -1,6 +1,6 @@
 "use strict";
 // ---------- reading answers aloud with Kokoro, on this computer. The speaker button next to Rec turns it on and off.
-// An answer is cut into pieces of whole sentences; the next piece is made while the one before it plays.
+// An answer is cut into pieces of whole sentences; the next two are made while one plays.
 
 const VO = { on: false, n: 0, audio: new Audio(), stop: null };
 try { VO.on = localStorage.getItem("voice") === "1"; } catch { /* off */ }
@@ -50,17 +50,21 @@ async function voSpeak(text, force) {
   try { ({ pieces: parts } = await api("/api/voice/pieces", { text: text.slice(0, 60000) })); } catch (e) { spSay(e.message); return; }
   if (my !== VO.n || !parts.length) return;
   $("voice-on").classList.add("speaking");
-  let next = voPiece(parts[0]);
+  const made = [];  // the computer makes one at a time; two wait ready, so it never stands still
+  const ahead = (i) => { if (i < parts.length && !made[i]) (made[i] = voPiece(parts[i])).catch(() => {}); };  // its error is shown when its turn comes
   for (let i = 0; i < parts.length; i++) {
+    ahead(i);
     let blob;
-    try { blob = await next; } catch (e) { if (my === VO.n) { spSay(e.message); voStop(); } return; }
+    try { blob = await made[i]; } catch (e) { if (my === VO.n) { spSay(e.message); voStop(); } return; }
     if (my !== VO.n) return;
-    next = i + 1 < parts.length ? voPiece(parts[i + 1]) : null;
-    next?.catch(() => {});  // its error is shown when its turn comes
+    ahead(i + 1);
+    if (i + 1 < parts.length) made[i + 1].then?.(() => { if (my === VO.n) ahead(i + 2); }, () => {});  // in order, one after the other
+    made[i] = true;  // lets go of the sound
     await voPlay(blob, my);
     if (my !== VO.n) return;
   }
   $("voice-on").classList.remove("speaking");
+  if (chatId) setTimeout(loadChats, 25000);  // the chat gets its title after the reading
 }
 $("voice-on").onclick = async () => {
   VO.on = !VO.on;
@@ -69,7 +73,8 @@ $("voice-on").onclick = async () => {
   if (!VO.on) { voStop(); spSay(""); return; }
   try {  // load the model now, so the next answer is read without a wait
     const s = await api("/api/voice/prepare", {});
-    if (!s.models.find((m) => m.id === s.model)?.ready) spSay("Getting the voice ready. The first time it downloads once, about 140 MB.");
+    const m = s.models.find((x) => x.id === s.model);
+    if (!m?.ready) spSay(`Getting the voice ready. The first time it downloads once, about ${m?.size}.`);
   } catch (e) { spSay(e.message); }
 };
 voButton();
@@ -90,11 +95,16 @@ async function voOptions() {
   voSpeedText();
   voState(s);
 }
+function voPace(m) {
+  if (!m?.pace) return "";
+  return m.pace > 0.9 ? ` Too slow here: 10 seconds of speech took ${Math.round(m.pace * 10)} seconds to make, so there are gaps. Try another voice model.`
+    : ` 10 seconds of speech took ${Math.max(1, Math.round(m.pace * 10))} to make.`;
+}
 function voState(s) {
   const m = s.models.find((x) => x.id === s.model);
   $("vo-state").className = s.error ? "error" : "hint";
-  $("vo-state").textContent = s.error || s.loading || (s.loaded === s.model ? "Ready." : m?.ready
-    ? "Downloaded. It loads when it is first used." : `Not downloaded yet (${m?.size}). It downloads when you turn the speaker on or press Try this voice.`);
+  $("vo-state").textContent = s.error || s.loading || (s.loaded === s.model ? "Ready." + voPace(m) : m?.ready
+    ? "Downloaded. It loads when it is first used." + voPace(m) : `Not downloaded yet (${m?.size}). It downloads when you turn the speaker on or press Try this voice.`);
   clearTimeout(voState.t);
   if (s.loading) voState.t = setTimeout(async () => { if (!$("options").hidden) try { voState(await api("/api/voice")); } catch { /* later */ } }, 2000);
 }
@@ -111,7 +121,11 @@ $("vo-try").onclick = async () => {
   voStop();
   const my = VO.n;
   $("vo-try").disabled = true;
-  try { await voPlay(await voPiece("", $("vo-voice").value), my); }
+  try {
+    const blob = await voPiece("", $("vo-voice").value);
+    api("/api/voice").then(voState).catch(() => {});  // shows how quick it was
+    await voPlay(blob, my);
+  }
   catch (e) {
     $("vo-state").className = "hint"; $("vo-state").textContent = e.message;
     setTimeout(() => api("/api/voice").then(voState).catch(() => {}), 1500);

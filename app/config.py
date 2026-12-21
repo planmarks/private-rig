@@ -50,7 +50,7 @@ SERVICES = {
 }
 DEFAULTS["tickers"] = []
 DEFAULTS["speech"] = {"model": "small", "language": "", "preview": "small"}  # speech to text: a Whisper model, and the language ("" = detect)
-DEFAULTS["voice"] = {"model": "int8", "voice": "af_heart", "speed": 1.0}  # reading answers aloud: a Kokoro model, voice and speed
+DEFAULTS["voice"] = {"model": "fp32", "voice": "af_heart", "speed": 1.0}  # reading answers aloud: a Kokoro model, voice and speed
 DEFAULTS["parallel"] = False  # one model and one task at a time on the whole computer (app/turn.py)
 DEFAULTS["desktop"] = {"answers": True, "news": True, "geonews": True, "downloads": True}  # what the desktop notifier shows (app/desktop.py)
 DEFAULTS["home"] = home.clean([])  # the dashboard's tiles (app/home.py)

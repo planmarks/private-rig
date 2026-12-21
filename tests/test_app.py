@@ -703,8 +703,10 @@ def _wait(client, job):
         time.sleep(0.05)
 
 
-def test_saved_chats(client):
-    from app import chats
+def test_saved_chats(client, monkeypatch):
+    from app import chats, voice
+    monkeypatch.setattr(chats, "WAIT", 0)
+    monkeypatch.setattr(voice, "busy", lambda: False)
     client.post("/api/login", json={"password": "correct horse battery"})
     assert TestClient(main.app).get("/api/chats").status_code == 401
     i = client.post("/api/chats", json={"turns": [{"role": "user", "text": "Tell me about honey", "tool": "chat"}, {"role": "ai", "text": "It is sweet.", "tool": "chat"}]}).json()["id"]

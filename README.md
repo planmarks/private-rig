@@ -757,9 +757,11 @@ Click the **speaker** next to Rec to have answers read aloud; click it again to 
 on each device. Sending a new message, pressing Rec or starting a new chat stops the voice.
 
 - It uses **Kokoro**, which runs on the computer. The first time, it downloads the voice model and the voices once (about
-  140 MB for the small model).
-- In **Options → Avatar and voice** choose the model (small, medium or full), the voice and the speed. **Try this
-  voice** plays a short sample.
+  350 MB for the full model).
+- In **Options → Avatar and voice** choose the model (full, medium or small), the voice and the speed. **Try this
+  voice** plays a short sample and shows how long the speech took to make. The full model is usually the quickest: the
+  small one is only a smaller download, and on many processors it is several times slower.
+- A new chat gets its title after the reading ends, so the two do not slow each other down.
 - Voices: American and British English, Spanish, French, Hindi, Italian and Portuguese. Heart and Bella are the best.
   Kokoro cannot speak Estonian, so answers in Estonian are hard to follow when read aloud.
 - Links, code, pictures and source numbers are left out; tables are read row by row. My Space answers are not read

@@ -49,12 +49,32 @@ def test_answers_become_plain_sentences():
     one = "word " * 300  # one very long sentence is cut at spaces
     assert all(len(p) <= voice.PIECE for p in voice.pieces(one)) and "".join(voice.pieces(one)).replace(" ", "") == one.replace(" ", "") + "."
     assert voice.pieces("") == []
+    # each piece can be made while the one before it plays: it is not much longer
+    assert all(len(b) <= max(voice.FIRST, len(a) * voice.GROW) for a, b in zip(parts, parts[1:]))
+
+
+def test_the_title_waits_for_the_voice(monkeypatch):
+    from app import chats
+    started, talking = [], [True, True, False]
+    monkeypatch.setattr(chats.time, "sleep", lambda s: None)
+    monkeypatch.setattr(voice, "busy", lambda: talking.pop(0))
+    monkeypatch.setattr(chats.jobs, "start", lambda kind, fn: started.append((kind, len(talking))))
+    chats._title_later("0" * 16)
+    assert started == [("title", 0)]
+    monkeypatch.undo()
+    voice._talk[0] = 0
+    assert not voice.busy()
+    voice.pieces("Hello.")
+    assert voice.busy()
+    voice._talk[0] = 0
+    with voice._say:
+        assert voice.busy()
 
 
 def test_settings_and_status(client, no_downloads):
     s = client.get("/api/voice").json()
-    assert s["model"] == "int8" and s["voice"] == "af_heart" and s["speed"] == 1.0
-    assert [m["id"] for m in s["models"]] == ["int8", "fp16", "fp32"] and "American English" in s["voices"]
+    assert s["model"] == "fp32" and s["voice"] == "af_heart" and s["speed"] == 1.0
+    assert [m["id"] for m in s["models"]] == ["fp32", "int8", "fp16"] and "American English" in s["voices"]
     assert all(v["id"][0] in voice.LANGS for g in s["voices"].values() for v in g)
     called = no_downloads
     try:
@@ -64,7 +84,7 @@ def test_settings_and_status(client, no_downloads):
         for bad in ({"model": "x", "voice": "bf_emma"}, {"model": "int8", "voice": "jf_alpha"}, {"model": "int8", "voice": "af_heart", "speed": 3}):
             assert client.post("/api/voice/settings", json=bad).status_code in (400, 422), bad
     finally:
-        client.post("/api/voice/settings", json={"model": "int8", "voice": "af_heart", "speed": 1.0})
+        client.post("/api/voice/settings", json={"model": "fp32", "voice": "af_heart", "speed": 1.0})
 
 
 def test_speaking(client, monkeypatch, no_downloads):
@@ -72,16 +92,18 @@ def test_speaking(client, monkeypatch, no_downloads):
     started = no_downloads
     monkeypatch.setattr(voice, "_ready", lambda name: False)
     r = client.post("/api/voice/say", json={"text": "Hello there."})
-    assert r.status_code == 409 and "downloaded" in r.json()["detail"] and started == ["int8"]
+    assert r.status_code == 409 and "downloaded" in r.json()["detail"] and started == ["fp32"]
     # ready: WAV sound comes back, in the voice's own language
     fake = FakeKokoro()
     monkeypatch.setattr(voice, "_ready", lambda name: True)
-    monkeypatch.setitem(voice._loaded, "int8", fake)
+    monkeypatch.setitem(voice._loaded, "fp32", fake)
     r = client.post("/api/voice/say", json={"text": "Hello there."})
     assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
     with wave.open(io.BytesIO(r.content)) as w:
         assert w.getframerate() == 24000 and w.getnchannels() == 1 and w.getnframes() == 2400
     assert fake.said[-1] == ("Hello there.", "af_heart", 1.0, "en-us")
+    pace = {m["id"]: m["pace"] for m in client.get("/api/voice").json()["models"]}
+    assert pace["fp32"] is not None and pace["int8"] is None  # Options shows how quick it was
     # Try this voice: a sample sentence in that voice's language
     assert client.post("/api/voice/say", json={"text": "", "voice": "ff_siwis"}).status_code == 200
     assert fake.said[-1][1:] == ("ff_siwis", 1.0, "fr-fr") and "Bonjour" in fake.said[-1][0]

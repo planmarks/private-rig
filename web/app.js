@@ -357,7 +357,7 @@ $("ask").addEventListener("submit", async (ev) => {
       if (text) history.push(...pair(text, r.text));
       if (r.space && no === chatNo) await spaceTurn(addMsg("ai"), r.space, r.space, "space", true);  // the My Space part
     }
-    if (chatId) { loadChats(); setTimeout(loadChats, 8000); }
+    if (chatId) { loadChats(); setTimeout(loadChats, 12000); }
   } catch (e) {
     if (no !== chatNo) return;
     firstJob = null;
@@ -416,7 +416,7 @@ async function spaceTurn(box, q, text, tool, asked) {
   if (chatId) await api(`/api/chats/${chatId}/add`, { turns: asked ? t.slice(1) : t });
   else turn(...t);
   askSpace(box, q, key, files);
-  if (chatId) { loadChats(); setTimeout(loadChats, 8000); }
+  if (chatId) { loadChats(); setTimeout(loadChats, 12000); }
 }
 function newChat() {
   chatNo++;

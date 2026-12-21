@@ -5,11 +5,12 @@ import secrets
 import threading
 import time
 
-from . import config, jobs, llm
+from . import config, jobs, llm, voice
 
 ID = re.compile(r"[0-9a-f]{16}")
 MAX = 600  # messages in one chat
 SCHEMA = {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}}}
+WAIT, LONGEST = 3, 900  # seconds before a chat gets its title, and at most while an answer is read aloud
 _lock = threading.RLock()
 _running: dict = {}
 
@@ -76,10 +77,19 @@ def add(i, turns):
         d["time"] = time.time()
         _write(d)
     if not d["titled"] and turns[-1]["role"] == "ai":
-        try:
-            jobs.start("title", lambda j: make_title(i, j))
-        except jobs.queue.Full:
-            pass
+        threading.Thread(target=_title_later, args=(i,), daemon=True).start()
+
+
+def _title_later(i):
+    """The title needs the AI model, which would slow the voice down or push it out of memory. So the answer is read first."""
+    until = time.monotonic() + LONGEST
+    time.sleep(WAIT)  # the page asks for the voice a moment after the answer
+    while voice.busy() and time.monotonic() < until:
+        time.sleep(1)
+    try:
+        jobs.start("title", lambda j: make_title(i, j))
+    except jobs.queue.Full:
+        pass
 
 
 def running(i, job):
