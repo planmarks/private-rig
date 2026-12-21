@@ -83,17 +83,25 @@ voButton();
 async function voOptions() {
   let s;
   try { s = await api("/api/voice"); } catch { return; }
-  $("vo-model").replaceChildren(...s.models.map((m) => Object.assign(el("option", `${m.label} · ${m.ready ? "downloaded" : m.size} · ${m.note}`), { value: m.id })));
-  $("vo-voice").replaceChildren(...Object.entries(s.voices).map(([lang, list]) => {
-    const g = el("optgroup");
-    g.label = lang;
-    g.append(...list.map((v) => Object.assign(el("option", v.label), { value: v.id })));
-    return g;
-  }));
-  $("vo-model").value = s.model; $("vo-voice").value = s.voice;
+  $("vo-model").replaceChildren(...s.models.map((m) => Object.assign(el("option",
+    `${m.label} · ${m.id === "piper" ? `about ${m.size} a voice` : m.ready ? "downloaded" : m.size} · ${m.note}`), { value: m.id })));
+  voVoices(s);
+  $("vo-model").value = s.model;
   $("vo-speed").min = s.speeds[0]; $("vo-speed").max = s.speeds[1]; $("vo-speed").value = s.speed;
   voSpeedText();
   voState(s);
+}
+// Kokoro and Piper have their own voices; a Piper voice says whether it is downloaded
+function voVoices(s) {
+  const piper = s.model === "piper";
+  $("vo-voice").replaceChildren(...Object.entries(piper ? s.piper_voices : s.voices).map(([lang, list]) => {
+    const g = el("optgroup");
+    g.label = lang;
+    g.append(...list.map((v) => Object.assign(el("option", v.label + (piper && !v.ready ? " · download" : "")), { value: v.id })));
+    return g;
+  }));
+  $("vo-voice").value = s.voice;
+  $("vo-voice").dataset.model = s.model;
 }
 function voPace(m) {
   if (!m?.pace) return "";
@@ -111,7 +119,10 @@ function voState(s) {
 const voSpeedText = () => { $("vo-speed-n").textContent = Number(Number($("vo-speed").value).toFixed(2)) + "×"; };
 async function voSave() {
   try {
-    voState(await api("/api/voice/settings", { model: $("vo-model").value, voice: $("vo-voice").value, speed: Number($("vo-speed").value) }));
+    const model = $("vo-model").value, same = $("vo-voice").dataset.model === model;  // another model: the voice it had
+    const s = await api("/api/voice/settings", { model, voice: same ? $("vo-voice").value : "", speed: Number($("vo-speed").value) });
+    voVoices(s);
+    voState(s);
     note("Saved.");
   } catch (e) { note(e.message); }
 }

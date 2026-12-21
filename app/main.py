@@ -847,13 +847,13 @@ V_SPEEDS, V_LONGEST = voice.SPEEDS, voice.LONGEST  # a field called voice hides 
 
 class VoiceChoice(BaseModel):
     model: str = Field(max_length=10)
-    voice: str = Field(max_length=20)
+    voice: str = Field("", max_length=40)  # empty: the one this model had
     speed: float = Field(1.0, ge=V_SPEEDS[0], le=V_SPEEDS[1])
 
 
 class Say(BaseModel):
     text: str = Field(max_length=V_LONGEST)
-    voice: str = Field("", max_length=20)  # empty: the chosen one
+    voice: str = Field("", max_length=40)  # empty: the chosen one
 
 
 class Speak(BaseModel):
@@ -874,9 +874,10 @@ def voice_status():
 
 @app.post("/api/voice/settings")
 def voice_settings(b: VoiceChoice):
-    if b.model not in voice.MODELS or b.voice not in voice.VOICES:
-        raise HTTPException(400, "Unknown voice model or voice.")
-    config.update(lambda s: s["voice"].update(model=b.model, voice=b.voice, speed=round(b.speed, 2)))
+    try:
+        voice.remember(b.model, b.voice, b.speed)
+    except voice.Bad as e:
+        raise HTTPException(400, str(e))
     voice.prepare(b.model)
     return voice.status()
 

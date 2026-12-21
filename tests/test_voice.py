@@ -20,7 +20,7 @@ def client():
 def no_downloads(monkeypatch):
     """Nothing here may download or load the real model."""
     started = []
-    monkeypatch.setattr(voice, "prepare", lambda name="": started.append(name))
+    monkeypatch.setattr(voice, "prepare", lambda name="", v="": started.append(name + (":" + v if v else "")))
     monkeypatch.setattr(voice, "download", lambda *a, **k: pytest.fail("a test tried to download"))
     voice._loaded.clear()
     yield started
@@ -74,13 +74,13 @@ def test_the_title_waits_for_the_voice(monkeypatch):
 def test_settings_and_status(client, no_downloads):
     s = client.get("/api/voice").json()
     assert s["model"] == "fp32" and s["voice"] == "af_heart" and s["speed"] == 1.0
-    assert [m["id"] for m in s["models"]] == ["fp32", "int8", "fp16"] and "American English" in s["voices"]
+    assert [m["id"] for m in s["models"]] == ["fp32", "int8", "fp16", "piper"] and "American English" in s["voices"]
     assert all(v["id"][0] in voice.LANGS for g in s["voices"].values() for v in g)
     called = no_downloads
     try:
         r = client.post("/api/voice/settings", json={"model": "fp16", "voice": "bf_emma", "speed": 1.2})
         assert r.status_code == 200 and r.json()["voice"] == "bf_emma" and called == ["fp16"]
-        assert config.load()["voice"] == {"model": "fp16", "voice": "bf_emma", "speed": 1.2}
+        assert config.load()["voice"] == {"model": "fp16", "voice": "bf_emma", "piper_voice": "en_US-lessac-medium", "speed": 1.2}
         for bad in ({"model": "x", "voice": "bf_emma"}, {"model": "int8", "voice": "jf_alpha"}, {"model": "int8", "voice": "af_heart", "speed": 3}):
             assert client.post("/api/voice/settings", json=bad).status_code in (400, 422), bad
     finally:
@@ -90,12 +90,12 @@ def test_settings_and_status(client, no_downloads):
 def test_speaking(client, monkeypatch, no_downloads):
     # not downloaded yet: the download starts in the background and the page is told so
     started = no_downloads
-    monkeypatch.setattr(voice, "_ready", lambda name: False)
+    monkeypatch.setattr(voice, "_ready", lambda name, v="": False)
     r = client.post("/api/voice/say", json={"text": "Hello there."})
     assert r.status_code == 409 and "downloaded" in r.json()["detail"] and started == ["fp32"]
     # ready: WAV sound comes back, in the voice's own language
     fake = FakeKokoro()
-    monkeypatch.setattr(voice, "_ready", lambda name: True)
+    monkeypatch.setattr(voice, "_ready", lambda name, v="": True)
     monkeypatch.setitem(voice._loaded, "fp32", fake)
     r = client.post("/api/voice/say", json={"text": "Hello there."})
     assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
@@ -110,6 +110,78 @@ def test_speaking(client, monkeypatch, no_downloads):
     assert client.post("/api/voice/say", json={"text": "Hi", "voice": "zz_nobody"}).status_code == 409
     assert client.post("/api/voice/say", json={"text": "x" * 1501}).status_code == 422
     assert client.post("/api/voice/pieces", json={"text": "**One.** Two [3]."}).json() == {"pieces": ["One. Two."]}
+
+
+class FakePiper:
+    class config:
+        sample_rate = 22050
+
+    def __init__(self):
+        self.said = []
+
+    def synthesize(self, text, cfg):
+        import numpy as np
+        self.said.append((text, cfg.speaker_id, cfg.length_scale))
+        for _ in text.split(". "):  # a piece of sound for each sentence
+            yield type("Chunk", (), {"audio_float_array": np.zeros(2205, dtype="float32")})
+
+
+def test_piper(client, monkeypatch, no_downloads, tmp_path):
+    monkeypatch.setattr(voice, "folder", lambda: tmp_path)
+    s = client.get("/api/voice").json()
+    assert [m["id"] for m in s["models"]][-1] == "piper" and "Estonian" in s["piper_voices"]
+    est = [v["id"] for v in s["piper_voices"]["Estonian"]]
+    assert est == ["et_EE-news-medium:mari", "et_EE-news-medium:vesta", "et_EE-news-medium:albert", "et_EE-news-medium:kalev"]
+    assert not any(v["ready"] for g in s["piper_voices"].values() for v in g)
+    try:
+        # Kokoro and Piper keep their own voice; an empty voice is the one the model had
+        r = client.post("/api/voice/settings", json={"model": "piper", "voice": "et_EE-news-medium:vesta", "speed": 1.25}).json()
+        assert (r["model"], r["voice"], r["loaded"]) == ("piper", "et_EE-news-medium:vesta", "")
+        assert client.post("/api/voice/settings", json={"model": "fp32", "voice": "", "speed": 1.25}).json()["voice"] == "af_heart"
+        assert client.post("/api/voice/settings", json={"model": "piper", "voice": "", "speed": 1.25}).json()["voice"] == "et_EE-news-medium:vesta"
+        for bad in ({"model": "piper", "voice": "af_heart"}, {"model": "fp32", "voice": "en_US-amy-medium"}, {"model": "piper", "voice": "et_EE-news-medium:x"}):
+            assert client.post("/api/voice/settings", json=bad).status_code == 400, bad
+        # the files: from the fixed revision, the settings first
+        f = voice._pfiles("et_EE-news-medium:vesta")
+        assert [p.name for p, *_ in f] == ["et_EE-news-medium.onnx.json", "et_EE-news-medium.onnx"]
+        assert f[1][1] == voice.PIPER_AT + "et/et_EE/news/medium/et_EE-news-medium.onnx" and "/resolve/97f21836" in f[1][1]
+        assert voice._pfiles("en_GB-jenny_dioco-medium")[0][1].endswith("en/en_GB/jenny_dioco/medium/en_GB-jenny_dioco-medium.onnx.json")
+        # not downloaded: it starts, and the page is told
+        r = client.post("/api/voice/say", json={"text": "Tere."})
+        assert r.status_code == 409 and "downloaded" in r.json()["detail"] and no_downloads[-1] == "piper:et_EE-news-medium:vesta"
+        # ready: Estonian sound, from that speaker, at that speed, with the time it took
+        fake = FakePiper()
+        monkeypatch.setitem(voice._loaded, "piper:et_EE-news-medium", fake)
+        r = client.post("/api/voice/say", json={"text": "Tere. Kuidas läheb?"})
+        assert r.status_code == 200 and fake.said[-1] == ("Tere. Kuidas läheb?", 3, 0.8)
+        with wave.open(io.BytesIO(r.content)) as w:
+            assert w.getframerate() == 22050 and w.getnframes() == 4410
+        assert client.get("/api/voice").json()["models"][-1]["pace"] is not None
+        assert client.get("/api/voice").json()["loaded"] == "piper"
+        # Try this voice: an Estonian sentence for an Estonian voice, an English one for the others
+        client.post("/api/voice/say", json={"text": "", "voice": "et_EE-news-medium:albert"})
+        assert fake.said[-1][:2] == (voice.SAMPLES["et"], 0)
+        monkeypatch.setitem(voice._loaded, "piper:en_GB-alan-medium", fake)
+        voice._loaded.pop("piper:et_EE-news-medium")
+        client.post("/api/voice/say", json={"text": "", "voice": "en_GB-alan-medium"})
+        assert fake.said[-1][:2] == (voice.SAMPLES["b"], None)
+    finally:
+        client.post("/api/voice/settings", json={"model": "fp32", "voice": "af_heart", "speed": 1.0})
+        config.update(lambda s: s["voice"].update(piper_voice="en_US-lessac-medium"))
+
+
+def test_piper_files_are_checked(monkeypatch, tmp_path):
+    """The model is loaded from the two checked files, and a wrong file is thrown away before Piper sees it."""
+    monkeypatch.setattr(voice, "folder", lambda: tmp_path)
+    got = []
+    monkeypatch.setattr(voice, "download", lambda url, path, progress: (got.append(url), path.write_bytes(b"wrong")))
+    with pytest.raises(voice.Bad):
+        voice.model("piper", "en_US-amy-medium")
+    assert len(got) == 1 and got[0].endswith(".onnx.json") and not list((tmp_path / "piper").iterdir())
+    assert voice._state["error"] and not voice._state["loading"]
+    voice._state["error"] = ""
+    with pytest.raises(voice.Bad):
+        voice.model("piper", "af_heart")
 
 
 def test_a_wrong_download_is_thrown_away(monkeypatch, tmp_path):

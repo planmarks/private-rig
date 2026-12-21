@@ -144,6 +144,8 @@ cp -r app private engineering web assets requirements.txt "$D/"
 # reading answers aloud (Kokoro). Its package asks for Python up to 3.13, but it is plain Python and the parts it uses
 # have newer builds, so a newer Python is allowed. If it still fails, everything else works without it.
 "$D/venv/bin/pip" install -q --disable-pip-version-check --ignore-requires-python kokoro-onnx==0.6.1   || echo "Note: reading answers aloud could not be installed. Everything else works."
+# the lighter voice, Piper (GPL-3.0). One build serves every Python from 3.9 on; its voices download when first chosen.
+"$D/venv/bin/pip" install -q --disable-pip-version-check piper-tts==1.9.2 || echo "Note: the Piper voices could not be installed. Kokoro still reads answers aloud."
 # road routes for My Maps (Valhalla). It needs Python 3.12 or newer; without it the maps work, only road routes do not.
 "$D/venv/bin/pip" install -q --disable-pip-version-check pyvalhalla==3.9.3 || echo "Note: road routes for My Maps could not be installed (Python 3.12 or newer is needed). Maps, places and areas work."
 # free OSINT programs for Incognito, each in its own folder so their parts do not clash

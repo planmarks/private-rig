@@ -1,7 +1,7 @@
 "use strict";
 // ---------- The avatar view on the home screen: a face (visi, drawn with WebGL in this browser) that listens, sends what
 // you say through the same chat as the message box (so tools and commands work the same), and answers aloud with the
-// chosen Kokoro voice. Your words and the answers show as speech bubbles. Loaded after app.js, speech.js and voice.js.
+// chosen voice (Kokoro or Piper). Your words and the answers show as speech bubbles. Loaded after app.js, speech.js and voice.js.
 // Every name here starts with av. Nothing leaves this computer: sound goes to Local AI's own Whisper, as with Rec.
 
 const AV = {

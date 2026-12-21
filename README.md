@@ -761,9 +761,14 @@ on each device. Sending a new message, pressing Rec or starting a new chat stops
 - In **Options → Avatar and voice** choose the model (full, medium or small), the voice and the speed. **Try this
   voice** plays a short sample and shows how long the speech took to make. The full model is usually the quickest: the
   small one is only a smaller download, and on many processors it is several times slower.
+- **Piper** is the lighter choice for a slow computer: a smaller, quicker model that sounds less natural. Each voice is
+  its own download of about 63 MB, made when you choose it: American English (Lessac, Amy, HFC, Ryan, Joe), British
+  English (Alba, Cori, Jenny, Alan) and **Estonian** (Mari, Vesta, Albert, Kalev, one download for all four). The voices
+  come from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) at a fixed revision and are checked
+  before use. Kokoro and Piper each remember their own voice.
 - A new chat gets its title after the reading ends, so the two do not slow each other down.
 - Voices: American and British English, Spanish, French, Hindi, Italian and Portuguese. Heart and Bella are the best.
-  Kokoro cannot speak Estonian, so answers in Estonian are hard to follow when read aloud.
+  Kokoro cannot speak Estonian: for answers in Estonian choose Piper and an Estonian voice.
 - Links, code, pictures and source numbers are left out; tables are read row by row. My Space answers are not read
   aloud, because the chat program cannot see them.
 
