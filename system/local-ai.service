@@ -12,6 +12,8 @@ ExecStart=/opt/local-ai/venv/bin/uvicorn app.main:app --host @HOST@ --port 8080 
 Restart=on-failure
 RestartSec=5
 Environment=PYTHONDONTWRITEBYTECODE=1
+# the key the desktop notifier shows when it asks what is finished
+LoadCredential=notify-key:/etc/local-ai-notify/chat.key
 
 # What the program may touch. It reads web pages, so it cannot see private folders.
 StateDirectory=local-ai

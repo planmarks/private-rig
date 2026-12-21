@@ -7,6 +7,7 @@ import hashlib
 import io
 import re
 import threading
+import time
 import wave
 from pathlib import Path
 
@@ -45,6 +46,7 @@ FIRST, PIECE = 160, 420  # the first piece is short, so the voice starts soon
 _lock = threading.Lock()  # one model loads at a time
 _say = threading.Lock()  # one piece is spoken at a time; the processor is busy enough
 _loaded: dict = {}  # model id -> Kokoro
+_used = [0.0]  # when it was last asked for
 _state = {"loading": "", "error": ""}
 
 
@@ -115,6 +117,7 @@ def model(name):
     """The Kokoro model, loaded (and downloaded the first time). One stays in memory."""
     if name not in MODELS:
         raise Bad("Unknown voice model.")
+    _used[0] = time.time()
     with _lock:
         if name in _loaded:
             return _loaded[name]
@@ -143,6 +146,19 @@ def model(name):
         _loaded[name] = k
         activity.add("step", f"The {MODELS[name][0]} voice model is ready")
         return k
+
+
+def release(idle=0):
+    """Lets go of the voice after it was idle for so many seconds. A sentence being spoken keeps it until it ends."""
+    if not _loaded or time.time() - _used[0] < idle:
+        return False
+    if not _lock.acquire(blocking=False):  # being loaded or downloaded now
+        return False
+    try:
+        _loaded.clear()
+    finally:
+        _lock.release()
+    return True
 
 
 def prepare(name=""):

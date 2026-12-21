@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from app import auth, config
 
 from . import brain, cad, design, firmware, jobs, scan
-from . import art
+from . import art, choices
 from . import debug as dbg
 from . import datasheets as ds
 from . import parts
@@ -554,7 +554,8 @@ def job_stop(b: Id):
 @app.get("/api/cad")
 def cad_list(project: str):
     pj.project_dir(project)
-    return {**cad.status(), "models": cad.models(project),
+    return {**cad.status(), "choice": choices.view(project), "shapes": art.helper_status().get("shapes") or {"ready": False, "missing": "TripoSR"},
+            "models": cad.models(project),
             "jobs": [j for j in jobs.running(project) if j["what"].startswith("cad")]}
 
 
@@ -759,6 +760,36 @@ def fw_debug_explain(b: DbgExplain):
     return {"job": jobs.start("fw:explain", b.project, lambda progress, stop: dbg.explain(b.project, b.what, b.question, progress, stop))}
 
 
+class Shape(Project):
+    name: str = Field(max_length=60)
+    picture: str = Field(max_length=2_900_000)
+    longest: float = Field(100, ge=5, le=1000)
+    detail: str = Field("fine", pattern="^(quick|fine)$")
+    note: str = Field("", max_length=300)
+
+
+@app.post("/api/cad/picture")
+def cad_picture(b: Shape):
+    pj.project_dir(b.project)
+    name = cad._check_name(b.name)
+    return {"job": jobs.start("cad", b.project, lambda progress, stop: cad.from_picture(
+        b.project, name, b.picture, b.longest, b.detail, b.note, progress, stop))}
+
+
+class ProjectModels(Project):
+    logo: str | None = Field(None, max_length=200)
+    image: str | None = Field(None, pattern="^(|z-image|sd-turbo)$")
+    cad: str | None = Field(None, max_length=200)
+    shape: str | None = Field(None, max_length=10)
+
+
+@app.post("/api/choices")
+def choose(b: ProjectModels):
+    """Which models this project uses for logos, pictures and 3D."""
+    pj.project_dir(b.project)
+    return choices.save(b.project, b.model_dump(exclude={"project"}, exclude_none=True))
+
+
 # ---------- art: logos, pictures, renders
 
 @app.get("/api/art")
@@ -786,6 +817,7 @@ class ArtPicture(Project):
     seed: int = Field(-1, ge=-1, le=2**31 - 1)
     start: str = Field("", max_length=2_900_000)
     strength: float = Field(0.6, ge=0.2, le=0.95)
+    model: str = Field("", max_length=20)
 
 
 class ArtName(Project):
@@ -813,7 +845,7 @@ def art_picture(b: ArtPicture):
     if b.size not in art.SIZES:
         raise pj.Bad("Choose a size from the list.")
     return {"job": jobs.start("art", b.project, lambda progress, stop: art.picture(
-        b.project, b.request, progress, stop, b.size, b.enrich, b.seed, b.start, b.strength))}
+        b.project, b.request, progress, stop, b.size, b.enrich, b.seed, b.start, b.strength, b.model))}
 
 
 @app.post("/api/art/svg")
@@ -1105,6 +1137,7 @@ class Settings(BaseModel):
     library: bool | None = None
     space: list[str] | None = Field(None, max_length=10)
     context: int | None = None
+    parallel: bool | None = None
 
 
 @app.post("/api/settings")
@@ -1118,6 +1151,8 @@ def settings_set(b: Settings):
         ch["models"] = {k: v for k, v in b.models.items() if v}
     if b.library is not None:
         ch["library"] = b.library
+    if b.parallel is not None:
+        ch["parallel"] = b.parallel
     if b.space is not None:
         ch["space"] = [x for x in b.space if x in brain.SPACE_FOLDERS]
     if b.context is not None:

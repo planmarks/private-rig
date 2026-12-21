@@ -361,3 +361,10 @@ button.mm-opt b, button.mm-opt small { display:block; overflow-wrap:anywhere; } 
 .nt-editor .nt-checks li[data-done="1"]::before { content:"✓"; background:var(--main); border-color:var(--main); color:#fff; font-size:13px; line-height:14px; text-align:center; }
 a.nt-person { display:inline-block; padding:0 8px; border-radius:99px; background:color-mix(in srgb, var(--main) 16%, transparent); color:var(--main); text-decoration:none; font-weight:550; cursor:pointer; }
 a.nt-person.gone { color:var(--soft); background:var(--line); text-decoration:line-through; }
+
+/* Settings: one part at a time, with less air */
+#settings h3 { margin:18px 0 4px; } #settings h3:first-child { margin-top:0; } #settings .hint { margin:4px 0; }
+#settings .panel { margin:0 0 14px; padding:16px 20px; } #settings label { margin-top:8px; }
+#settings input:not([type=checkbox]), #settings select { min-height:42px; padding:7px 12px; }
+#settings .savebar { position:sticky; bottom:10px; z-index:1; width:fit-content; padding:8px; border-radius:99px; background:var(--solid); border:1px solid var(--line); box-shadow:var(--shadow); }
+#models-root .tool { padding:4px 0; margin:0; font-weight:500; } #models-root .tool select { min-height:38px; padding:5px 10px; border-radius:11px; font-size:.95rem; }

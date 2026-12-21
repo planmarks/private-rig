@@ -4,7 +4,7 @@ import re
 
 import httpx
 
-from . import activity, config
+from . import activity, config, speech, turn, voice
 
 
 class LLMError(Exception):
@@ -22,11 +22,18 @@ def chat(tool, messages, schema=None, max_tokens=700, cancelled=lambda: False):
     s = config.load()
     body = {
         "model": s["models"][tool], "messages": messages, "stream": True, "think": False,
-        "keep_alive": "10m",
+        "keep_alive": turn.KEEP_MANY if s["parallel"] else turn.KEEP_ONE,
         "options": {"num_ctx": s["context"], "num_predict": max_tokens, "temperature": 0.2},
     }
     if schema:
         body["format"] = schema
+    if not s["parallel"]:  # the speech and voice models and Ollama's other models leave first
+        speech.release()
+        voice.release()
+        try:
+            turn.make_room(body["model"])
+        except turn.TooBig as e:
+            raise LLMError(str(e))
     activity.begin(tool, body["model"])
     try:
         try:

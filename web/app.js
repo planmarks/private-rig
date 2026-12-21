@@ -47,7 +47,7 @@ function show(name) {
   if (name === "library") loadLibrary();
   if (name === "geo") geoOpen();
   if (name === "options") loadOptions();
-  if (name === "chat") { loadNow(); loadPrices(); loadChats(); }
+  if (name === "chat") { loadNow(); loadPrices(); loadChats(); hoLoad(); }
 }
 
 // Safe text display: builds elements, never uses raw HTML.
@@ -108,7 +108,7 @@ async function follow(id, onStep) {
   let misses = 0;
   for (;;) {
     let j;
-    try { j = await api("/api/job/" + id); misses = 0; }
+    try { j = await api("/api/job/" + id + (document.hasFocus() && !document.hidden ? "?seen=1" : "")); misses = 0; }
     catch (e) { if (++misses > 5 || !$("login").hidden) throw e; await sleep(2000); continue; }
     onStep(j);
     if (j.status === "done") { jobDone(j.kind); return j.result; }
@@ -127,7 +127,7 @@ function closeNews() {
   if (newsJob) stopJob(newsJob);
   newsJob = null;
   $("news").hidden = true; $("news-body").textContent = ""; $("news-steps").textContent = "";
-  $("welcome").hidden = false; $("home").className = "";
+  $("welcome").hidden = false;
 }
 
 function foldNews(fold) {
@@ -141,7 +141,7 @@ $("news-go").onclick = async () => {
   closeNews();
   const no = newsNo;
   foldNews(false);
-  $("welcome").hidden = true; $("home").className = "small";
+  $("welcome").hidden = true;
   $("news").hidden = false;
   $("news-steps").textContent = "Starting";
   try {
@@ -1018,15 +1018,15 @@ const lines = (t) => t.split("\n").map((x) => x.trim()).filter(Boolean);
 async function optSpeech() {
   let s;
   try { s = await api("/api/speech"); } catch { return; }
-  const box = el("div", undefined, "tool-speech"), row = el("label", "Transcription", "tool"), sel = el("select");
+  const box = el("div", undefined, "tool-speech"), row = el("label", "Speech model", "tool"), sel = el("select");
   const own = el("div", undefined, "tool-own"), repo = el("input"), hint = el("p", "", "hint");
-  for (const m of s.models) sel.append(Object.assign(el("option", `${m.hf ? m.id : m.label} · ${m.ready ? "ready" : m.size || "not downloaded"}`), { value: m.id, title: m.note }));
+  for (const m of s.models) sel.append(Object.assign(el("option", `${m.hf ? m.id : m.label} · ${m.ready ? "ready" : m.size || "not downloaded"}${m.note ? " · " + m.note : ""}`), { value: m.id, title: m.note }));
   sel.append(Object.assign(el("option", "Hugging Face model…"), { value: "" }));
   sel.value = s.model;
   repo.placeholder = "owner/name, such as TalTechNLP/whisper-large-v3-turbo-et-verbatim-2604";
   repo.setAttribute("aria-label", "Hugging Face model"); repo.maxLength = 200;
-  const save = async (model) => {
-    try { await api("/api/speech/settings", { model, language: s.language }); } catch (e) { note(e.message); return; }
+  const save = async (model, language = s.language) => {
+    try { await api("/api/speech/settings", { model, language }); } catch (e) { note(e.message); return; }
     note("Saved. The model downloads the first time it is used."); loadOptions();
     if (typeof spLoadInfo === "function") spLoadInfo();  // the Transcribe list in the side panel
   };
@@ -1042,7 +1042,11 @@ async function optSpeech() {
     own.hidden = hint.hidden = sel.value !== "";
     if (sel.value) save(sel.value); else repo.focus();
   };
-  row.append(sel); box.append(row, own, hint); $("tools").append(box);
+  const lrow = el("label", "Language you speak", "tool"), lang = el("select");
+  for (const [k, n] of Object.entries(s.languages)) lang.append(Object.assign(el("option", n), { value: k }));
+  lang.value = s.language; lang.onchange = () => save(s.model, lang.value);
+  lrow.append(lang);
+  row.append(sel); box.append(row, own, hint, lrow); $("avs-speech").replaceChildren(box);
 }
 
 let fillForms = true;
@@ -1063,8 +1067,10 @@ const loadOptions = act(async () => {
     sel.onchange = act(async () => { await api("/api/options/model", { tool: k, model: sel.value }); note("Saved."); });
     row.append(sel); $("tools").append(row);
   }
+  $("parallel").value = o.parallel ? "many" : "one";
   spaceModels();
   optSpeech();
+  deskOptions().catch(() => {});
   if (typeof voOptions === "function") voOptions();
   if (typeof avOptions === "function") avOptions();
   const hw = o.hardware;
@@ -1258,12 +1264,8 @@ window.addEventListener("message", (ev) => {
 });
 
 // ---------- your day from My Space on the home screen, in My Space's own frame. This page only sizes it.
-let todayOn = true;
-try { todayOn = localStorage.getItem("today") !== "0"; } catch { /* on */ }
 function todayFrame() {
   $("today").textContent = "";
-  $("today").hidden = !(LOCAL && todayOn);
-  if ($("today").hidden) return;
   const origin = `http://${location.hostname}:8081`, f = el("iframe", undefined, "today");
   f.title = "Your day, from My Space"; f.src = origin + "/today";
   $("today").append(f);
@@ -1274,17 +1276,22 @@ window.addEventListener("message", (ev) => {
   const h = Number(ev.data.today.h);
   if (h > 0) f.style.height = Math.min(h, 1600) + "px";
 });
-$("today-on").checked = todayOn;
-$("today-on").disabled = !LOCAL;
-$("today-on").onchange = () => {
-  todayOn = $("today-on").checked;
-  try { localStorage.setItem("today", todayOn ? "1" : "0"); } catch { /* not remembered */ }
-  todayFrame();
-};
-todayFrame();
-
 // ---------- a desktop pop-up when a job is done while this tab is in the background
 const JOB_NAMES = { ask: "Your answer is ready.", download: "A download is finished.", library: "A library download is finished.", geonews: "Geonews is updated." };
+// the desktop notifier: a small program in the desktop session, so it also works with the browser closed
+async function deskOptions(d) {
+  d ||= await api("/api/options/desktop");
+  const box = $("desk-kinds"); box.textContent = "";
+  for (const [k, name] of Object.entries(d.kinds)) {
+    const l = el("label", undefined, "check"), i = el("input");
+    i.type = "checkbox"; i.checked = d.show[k];
+    i.onchange = act(async () => { await deskOptions(await api("/api/options/desktop", { ...d.show, [k]: i.checked })); note("Saved."); });
+    l.append(i, " " + name); box.append(l);
+  }
+  $("desk-state").textContent = d.running ? "The desktop notifier is running."
+    : "The desktop notifier is not running. It starts when you sign in to Ubuntu, after the installer has set it up.";
+  $("browser-alert").hidden = d.running;  // else the same thing would pop up twice
+}
 let jobAlert = false;
 try { jobAlert = localStorage.getItem("job-alert") === "1"; } catch { /* off */ }
 function alertState() {
@@ -1301,12 +1308,25 @@ $("job-alert").onchange = async () => {
   alertState();
 };
 alertState();
-function jobDone(kind) {
+async function jobDone(kind) {
   if (!jobAlert || !document.hidden || !JOB_NAMES[kind] || !("Notification" in window) || Notification.permission !== "granted") return;
+  try { if ((await api("/api/options/desktop")).running) return; } catch { /* then show it here */ }
   try { new Notification("Local AI", { body: JOB_NAMES[kind], tag: "job-" + kind }); } catch { /* not allowed */ }
 }
+$("to-eng").hidden = !LOCAL;
+$("to-eng").onclick = () => { location.href = "http://localhost:8083/"; };
+$("parallel").onchange = act(async () => {
+  await api("/api/options/parallel", { parallel: $("parallel").value === "many" });
+  note("Saved. My Space and Engineering have their own setting.");
+});
+// Options: one part at a time
+function optTab(name) {
+  for (const b of $("opt-tabs").children) b.setAttribute("aria-selected", b.dataset.opt === name);
+  for (const p of document.querySelectorAll("#options > .opt")) p.hidden = p.id !== "opt-" + name;
+}
+for (const b of $("opt-tabs").children) b.onclick = () => optTab(b.dataset.opt);
 $("to-space").onclick = () => { location.href = "http://localhost:8081/"; };
 $("to-options").onclick = () => { note(""); if (newsDirty) autoSaveNews(); else fillForms = true; show("options"); };
 $("logout").onclick = act(async () => { await api("/api/logout", {}); newChat(); $("chats").textContent = ""; show("login"); });
 
-api("/api/options").then(() => show("chat")).catch(() => show("login"));
+addEventListener("DOMContentLoaded", () => api("/api/options").then(() => show("chat")).catch(() => show("login")));

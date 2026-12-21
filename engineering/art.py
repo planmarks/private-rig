@@ -18,14 +18,14 @@ import httpx
 
 from app import config
 
-from . import brain
+from . import brain, choices
 from . import projects as pj
 from .brain import ENGINEER, Trouble
 
 FOLDER = "art"
 IMAGES = os.environ.get("LOCALAI_IMAGES", "http://127.0.0.1:8084")
 TRIES = 3
-SIZES = ["768x768", "1024x1024", "1024x768", "768x1024"]
+SIZES = ["512x512", "768x768", "1024x1024", "1024x768", "768x1024"]
 NAME = re.compile(r"^[\w][\w .-]{0,79}\.(?:svg|png)$")
 SVG_NS = "http://www.w3.org/2000/svg"
 ELEMENTS = {"svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "defs",
@@ -94,8 +94,8 @@ def view(project):
             m = meta.get(p.name, {})
             items.append({"name": p.name, "kind": m.get("kind") or ("logo" if p.suffix == ".svg" else "picture"),
                           "size": p.stat().st_size, "time": p.stat().st_mtime, "request": m.get("request", ""),
-                          "prompt": m.get("prompt", ""), "notes": m.get("notes", ""), "seed": m.get("seed")})
-    return {"items": items, "images": helper_status(), "sizes": SIZES}
+                          "prompt": m.get("prompt", ""), "notes": m.get("notes", ""), "seed": m.get("seed"), "model": m.get("model", "")})
+    return {"items": items, "images": helper_status(), "sizes": SIZES, "choice": choices.view(project)}
 
 
 def file(project, name):
@@ -187,6 +187,7 @@ def logos(project, request, count, progress, stop=lambda: False):
     request = str(request).strip()
     count = max(1, min(int(count), 3))
     brief = brain.brief(project)[:3000]
+    use = choices.model(project, "logo")
     made = []
     for i in range(count):
         ideas = "" if not made else "\n\nMake it clearly different from these ideas: " + "; ".join(m["notes"] or m["name"] for m in made)
@@ -195,8 +196,8 @@ def logos(project, request, count, progress, stop=lambda: False):
         for n in range(1, TRIES + 1):
             if stop():
                 raise Trouble("Stopped.")
-            progress(f"Drawing logo {i + 1} of {count}" + (f" (try {n})" if n > 1 else ""))
-            text = brain.chat("code", msgs, limit=5000, stop=stop)
+            progress(f"Drawing logo {i + 1} of {count}" + (f" (try {n})" if n > 1 else ""), pct=100 * i // count)
+            text = brain.chat("code", msgs, limit=5000, stop=stop, model=use)
             svg, notes = svg_in(text)
             try:
                 if not svg:
@@ -280,6 +281,28 @@ def helper_status():
         return {"ready": False, "missing": "", "problem": str(e)}
 
 
+def run_helper(path, body, progress, stop=lambda: False):
+    """Starts a job in the image helper and follows it to its end. Returns the finished job."""
+    jid = ask_helper(path, body)["id"]
+    while True:
+        if stop():
+            try:
+                ask_helper("/cancel", {"id": jid})
+            except Trouble:
+                pass
+            raise Trouble("Stopped.")
+        s = ask_helper("/job", {"id": jid})
+        if s["state"] == "done":
+            return s
+        if s["state"] == "failed":
+            raise Trouble(s.get("error") or "The model failed.")
+        step = s.get("step") or "Working"
+        if step == "Drawing" and s.get("total"):
+            step = f"Drawing: step {s.get('done', 0)} of {s['total']}"
+        progress(step, pct=s.get("pct"), preview=s.get("preview"))
+        time.sleep(1)
+
+
 def describe(project, request, stop=lambda: False):
     msgs = [{"role": "system", "content": DESCRIBE},
             {"role": "user", "content": brain.brief(project)[:3000] + f"\n\nThe picture: {request}"}]
@@ -287,7 +310,7 @@ def describe(project, request, stop=lambda: False):
     return re.sub(r"\s+", " ", text)[:2500]
 
 
-def picture(project, request, progress, stop=lambda: False, size="768x768", enrich=True, seed=-1, start_png="", strength=0.6):
+def picture(project, request, progress, stop=lambda: False, size="768x768", enrich=True, seed=-1, start_png="", strength=0.6, model=""):
     request = str(request).strip()
     if len(request) < 3:
         raise pj.Bad("Describe the picture.")
@@ -308,27 +331,11 @@ def picture(project, request, progress, stop=lambda: False, size="768x768", enri
         except ValueError:
             raise pj.Bad("The starting picture must be a PNG.")
     progress("Sending it to the image model")
-    j = ask_helper("/draw", {"prompt": prompt, "width": w, "height": h, "seed": int(seed), "init": init, "strength": float(strength)})
-    jid, last = j["id"], None
-    while True:
-        if stop():
-            try:
-                ask_helper("/cancel", {"id": jid})
-            except Trouble:
-                pass
-            raise Trouble("Stopped.")
-        s = ask_helper("/job", {"id": jid})
-        if s["state"] == "done":
-            break
-        if s["state"] == "failed":
-            raise Trouble(s.get("error") or "The image model failed.")
-        step = s.get("step") or "Drawing"
-        if step == "Drawing" and s.get("total"):
-            step = f"Drawing (step {s.get('done', 0)} of {s['total']}; on this graphics card a picture takes 1–3 minutes)"
-        if step != last:
-            progress(step)
-            last = step
-        time.sleep(1)
+    model = model or choices.get(project)["image"]
+    if not model:  # nothing chosen: the best one that is installed
+        model = next((m["id"] for m in helper_status().get("models", []) if m["ready"]), "z-image")
+    s = run_helper("/draw", {"model": model, "prompt": prompt, "width": w, "height": h, "seed": int(seed), "init": init,
+                             "strength": float(strength)}, progress, stop)
     raw = base64.b64decode(s.get("png", ""))
     if not raw.startswith(b"\x89PNG"):
         raise Trouble("The image model gave no picture.")
@@ -336,6 +343,6 @@ def picture(project, request, progress, stop=lambda: False, size="768x768", enri
     p = folder(project) / name
     p.write_bytes(raw)
     os.chmod(p, 0o660)
-    _note(project, name, kind="mockup" if start_png else "picture", request=request, prompt=prompt, seed=s.get("seed"))
+    _note(project, name, kind="mockup" if start_png else "picture", request=request, prompt=prompt, seed=s.get("seed"), model=model)
     pj.update_card(project)
     return {**view(project), "name": name, "seconds": s.get("seconds")}

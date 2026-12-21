@@ -80,9 +80,10 @@
     if (!key()) { items = []; open = false; draw(true); }
     else {
       try {
-        items = (await call("/api/notifications")).items;
+        const got = await call("/api/notifications");
+        items = got.items;
         const fresh = items.filter((x) => !shown.has(x.id + ":" + x.snooze));
-        for (const x of fresh) { shown.add(x.id + ":" + x.snooze); desktop(x); }
+        for (const x of fresh) { shown.add(x.id + ":" + x.snooze); if (!got.desktop) desktop(x); }  // else the notifier shows it
         if (fresh.length) {
           ring = !open;
           try { sessionStorage.setItem("bell-shown", JSON.stringify([...shown].slice(-500))); } catch { /* shown again later */ }

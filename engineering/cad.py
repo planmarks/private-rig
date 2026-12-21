@@ -6,6 +6,7 @@ surface) are refused before it runs, and on Linux each run has limits on memory,
 
 Every model is checked the same way, whoever wrote the code: its size, whether its surface is closed (needed for
 printing), and, when the request names sizes like 80 x 50 x 30 mm, whether the model has them."""
+import base64
 import json
 import math
 import os
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from app import config
 
-from . import brain
+from . import art, brain, choices
 from . import kicad as kc
 from . import projects as pj
 from .brain import ENGINEER, Trouble
@@ -301,19 +302,21 @@ def model(project, name):
     try:
         code = scad.read_text(encoding="utf-8")
     except OSError:
-        raise pj.Bad("There is no such model.")
+        if not stl.exists():
+            raise pj.Bad("There is no such model.")
+        code = None  # made from a picture: only a shape
     info = _info(project, name)
-    stale = not stl.exists() or stl.stat().st_mtime < scad.stat().st_mtime - 1
-    return {"name": name, "code": code, "params": params(code), "stale": stale, "has_stl": stl.exists(),
+    stale = code is not None and (not stl.exists() or stl.stat().st_mtime < scad.stat().st_mtime - 1)
+    return {"name": name, "from_picture": code is None, "code": code or "", "params": params(code or ""), "stale": stale, "has_stl": stl.exists(),
             **{k: info.get(k) for k in ("request", "history", "notes", "measure", "checks", "warnings", "tries", "time")}}
 
 
 def models(project):
     d = pj.project_dir(project) / FOLDER
     out = []
-    for p in sorted(d.glob("*.scad")) if d.is_dir() else []:
-        if NAME.match(p.stem):
-            m = model(project, p.stem)
+    for n in sorted({p.stem for p in d.iterdir() if p.suffix in (".scad", ".stl")}) if d.is_dir() else []:
+        if NAME.match(n):
+            m = model(project, n)
             out.append({k: m[k] for k in ("name", "stale", "has_stl", "measure", "checks", "time")})
     return out
 
@@ -327,9 +330,10 @@ def stl_file(project, name):
 
 def remove(project, name):
     scad, stl, meta = _paths(project, _check_name(name))
-    if not scad.exists():
+    if not scad.exists() and not stl.exists():
         raise pj.Bad("There is no such model.")
-    pj.remove_file(project, f"{FOLDER}/{name}.scad")
+    if scad.exists():
+        pj.remove_file(project, f"{FOLDER}/{name}.scad")
     stl.unlink(missing_ok=True)
     meta.unlink(missing_ok=True)
     pj.update_card(project)
@@ -386,6 +390,9 @@ def make(project, name, request, progress, stop=lambda: False):
     if not request:
         raise pj.Bad("Describe the part, or the change.")
     have = _paths(project, name)[0].exists()
+    if not have and _paths(project, name)[1].exists():
+        raise pj.Bad("That model was made from a picture and has no code. Choose another name.")
+    use = choices.model(project, "cad")
     old = model(project, name) if have else None
     if have:
         task = (f"The OpenSCAD file now:\n```openscad\n{old['code'][:MAX_CODE]}\n```\n\nChange it: {request}\n\n"
@@ -398,7 +405,7 @@ def make(project, name, request, progress, stop=lambda: False):
         if stop():
             raise Trouble("Stopped.")
         progress("Writing the OpenSCAD code" if n == 1 else f"Fixing the code (try {n} of {TRIES})")
-        text = brain.chat("cad", msgs, limit=4000, stop=stop)
+        text = brain.chat("cad", msgs, limit=4000, stop=stop, model=use)
         code, notes = code_in(text)
         if not code:
             last = ["The answer had no OpenSCAD code."]
@@ -413,3 +420,30 @@ def make(project, name, request, progress, stop=lambda: False):
                  {"role": "user", "content": "OpenSCAD said:\n" + "\n".join(last) + "\n\nFix the code and give the whole file again."}]
     raise Trouble(f"The model did not write working code in {TRIES} tries. OpenSCAD's last answer: " + " ".join(last)[:400]
                   + " Try again with a simpler description, or pick a bigger model for 3D in Settings.")
+
+
+# ---------- a shape from a picture (TripoSR, in the image helper)
+
+def from_picture(project, name, picture, longest, detail, note, progress, stop=lambda: False):
+    """Keeps cad/<name>.stl, made from one PNG. It has no code: its sizes are guessed, except the longest side."""
+    name = _check_name(name)
+    scad, out, meta = _paths(project, name)
+    if scad.exists():
+        raise pj.Bad("A model made with code has this name. Choose another name.")
+    progress("Sending the picture to the 3D model", pct=0)
+    s = art.run_helper("/shape", {"picture": str(picture).split(",", 1)[-1], "longest": longest, "detail": detail}, progress, stop)
+    stl = base64.b64decode(s.get("stl", ""))
+    if len(stl) < 84 or len(stl) > MAX_STL:
+        raise Trouble("The 3D model gave no usable shape.")
+    m = measure(stl)
+    with pj._lock:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(".stl.tmp")
+        tmp.write_bytes(stl)
+        os.chmod(tmp, 0o660)
+        os.replace(tmp, out)
+    config.atomic_write(meta, json.dumps({"request": note, "history": [], "notes": "", "measure": m, "checks": checks(m, ""), "warnings": [
+        "Made from a picture: the sides the picture does not show are guessed, and only the longest side has the size you gave."],
+        "tries": 1, "time": time.time()}, ensure_ascii=False), 0o660)
+    pj.update_card(project)
+    return {**model(project, name), "seconds": s.get("seconds")}

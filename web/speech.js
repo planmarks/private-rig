@@ -28,12 +28,20 @@ async function spMic(onChunk) {
   catch (e) { throw new Error(e.name === "NotAllowedError" ? "The browser was not allowed to use the microphone. Allow it in the address bar, then try again." : "No microphone was found."); }
   const ctx = new AudioContext();
   await ctx.audioWorklet.addModule("/mic.js");
-  const src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, "mic16k"), quiet = ctx.createGain();
+  const src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, "mic16k"), quiet = ctx.createGain(), ear = ctx.createAnalyser();
+  ear.fftSize = 1024;
+  const wave = new Float32Array(ear.fftSize);
   quiet.gain.value = 0;  // the sound engine only runs what leads to the speakers; this leads there silently
   let last = null;
   node.port.onmessage = (e) => { if (e.data.done) { last?.(); return; } onChunk(e.data.pcm, e.data.level); };
-  src.connect(node); node.connect(quiet); quiet.connect(ctx.destination);
+  src.connect(ear); src.connect(node); node.connect(quiet); quiet.connect(ctx.destination);
   return {
+    loud() {  // how loud it is right now, on the same scale as the level above
+      ear.getFloatTimeDomainData(wave);
+      let top = 0;
+      for (const v of wave) top = Math.max(top, Math.abs(v));
+      return top;
+    },
     async stop() {  // hands over what is left, then lets the microphone go
       await new Promise((done) => { last = done; node.port.postMessage("flush"); setTimeout(done, 500); });
       src.disconnect(); node.disconnect();

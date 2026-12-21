@@ -9,7 +9,8 @@ const AV = {
   listening: false, mic: null, utter: null, pre: [], floor: 0.02, writing: false, quietUntil: 0,
   ctx: null, analyser: null, wave: null,
   cfg: null,  // the settings from Options → Avatar, kept on the computer
-  phase: "idle", level: 0, micLevel: 0, answeredUntil: 0,  // the glow behind the face
+  phase: "idle", level: 0, answeredUntil: 0,  // the glow behind the face
+  vol: 0, lowSince: 0,  // the ring: how loud you are next to how loud is enough
 };
 const AVP = { visi: null, view: null, raf: 0, activity: "", timer: 0 };  // the preview in Options
 const AV_OK = !!window.VisiCore;
@@ -27,6 +28,8 @@ function avSet(on, keep = true) {
   $("dash-switch").setAttribute("aria-checked", on);
   $("chat").classList.toggle("av", on);
   $("avatar").hidden = !on;
+  $("ho-edit").hidden = on;
+  if (on && spRec) spRecStop();
   if (on) avShow(); else { avListen(false); avHide(); }
 }
 $("dash-switch").onclick = () => { avSound(); avSet(!AV.on); };
@@ -69,11 +72,10 @@ async function avShow() {
     AV.view = avDraw($("av-canvas"), AV.visi, c);
     if (!AV.view) avNote("This browser cannot draw the avatar (it needs WebGL). Listening and speaking still work.");
   }
-  api("/api/voice/prepare", {}).catch(() => {});  // the voice loads now, so the first answer is spoken sooner
   if (!(SP_MIC_OK && LOCAL)) avNote(SP_NO_MIC + " Type below instead; the answers are still spoken.");
   cancelAnimationFrame(AV.raf);
   AV.raf = requestAnimationFrame(avTick);
-  avState(AV.listening ? "Listening" : "Press Start listening, or type below.");
+  avState(AV.listening ? "Listening" : "Press Rec and talk, or type below.");
   if (c.autolisten && SP_MIC_OK && LOCAL && !AV.listening && !$("chat").hidden) avListen(true);
 }
 function avHide() {
@@ -95,6 +97,7 @@ function avTick() {
   $("av-quiet").hidden = !talking;
   if (talking) AV.quietUntil = performance.now() + 700;  // a short pause after speaking, so it does not hear itself
   avGlow(talking);
+  avRing();
   if (!AV.visi) return;
   if (talking && !VO.audio.paused) {
     avDo("speak");
@@ -115,10 +118,30 @@ function avGlow(talking) {
     : AV.listening ? "waiting" : "idle";
   const box = $("avatar");
   if (phase !== AV.phase) { AV.phase = phase; box.dataset.phase = phase; }
-  const want = phase === "speaking" ? (playing ? avLoudness() : 0) : phase === "recording" ? Math.min(1, AV.micLevel * 2.5) : 0;
+  const want = phase === "speaking" ? (playing ? avLoudness() : 0) : phase === "recording" ? AV.vol / 2 : 0;
   AV.level += (want - AV.level) * (want > AV.level ? 0.5 : 0.12);  // quick to rise, slow to fall
   box.style.setProperty("--level", AV.level.toFixed(3));
   box.classList.toggle("no-glow", !avCfg().glow);
+}
+
+// the ring behind the face while it listens: it grows and shrinks with your voice, live. The dashed circle marks "loud
+// enough": past it the ring turns green. A voice that stays under it gets a hint in words.
+const avNeed = () => Math.max(0.12 - 0.1 * avCfg().sensitivity, AV.floor * 3);  // louder than this is speech
+function avRing() {
+  const box = $("avatar"), on = !!AV.mic && !AV.busy && !AV.writing && !avTalking();
+  box.classList.toggle("hearing", on);
+  if (!on) { $("av-loud").hidden = true; AV.vol = 0; AV.lowSince = 0; return; }
+  const now = performance.now(), want = Math.min(2, AV.mic.loud() / avNeed());
+  AV.vol += (want - AV.vol) * (want > AV.vol ? 0.6 : 0.08);  // quick to rise, slow to fall
+  box.style.setProperty("--vol", AV.vol.toFixed(3));
+  const how = AV.vol >= 1 ? "ok" : AV.vol > 0.45 ? "low" : "quiet";
+  if (box.dataset.loud !== how) box.dataset.loud = how;
+  if (how !== "low") AV.lowSince = 0; else if (!AV.lowSince) AV.lowSince = now;
+  const small = !AV.utter && AV.lowSince && now - AV.lowSince > 1000;
+  if (small) AV.hintUntil = now + 2500;
+  const hint = now < (AV.hintUntil || 0) && !AV.utter;
+  $("av-loud").hidden = !hint && !AV.utter;
+  $("av-loud").textContent = hint ? "Too quiet. Speak louder or closer, or raise the sensitivity in Options." : "Loud enough";
 }
 
 // the voice's loudness moves the face; the sound goes through the browser's sound engine for that
@@ -184,14 +207,15 @@ document.addEventListener("chat-space", () => {
 });
 
 // ---------- listening: it waits for speech, keeps it until you pause, then writes it down and sends it
+function avRecButton(on) {  // the Rec button by the message box starts and stops it
+  const b = $("rec");
+  b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.textContent = on ? "Stop" : "Rec";
+}
 async function avListen(on) {
-  const b = $("av-listen");
   if (on && !(SP_MIC_OK && LOCAL)) { avNote(SP_NO_MIC); return; }
   if (on === AV.listening) return;
   AV.listening = on;
-  b.setAttribute("aria-pressed", on);
-  b.textContent = on ? "Stop listening" : "Start listening";
-  $("av-level").hidden = !on;
+  avRecButton(on);
   if (!on) {
     AV.utter = null; AV.pre = [];
     const m = AV.mic; AV.mic = null;
@@ -200,22 +224,27 @@ async function avListen(on) {
     return;
   }
   api("/api/speech/prepare", {}).catch(() => {});  // Whisper gets ready while you start talking
-  try { AV.mic = await spMic(avHeard); }
-  catch (e) { AV.listening = false; b.setAttribute("aria-pressed", false); b.textContent = "Start listening"; $("av-level").hidden = true; avNote(e.message); return; }
-  if (!AV.listening) { AV.mic.stop(); AV.mic = null; return; }  // turned off while the microphone was starting
+  let mic;
+  try { mic = await spMic(avHeard); }
+  catch (e) { AV.listening = false; avRecButton(false); avNote(e.message); return; }
+  if (!AV.listening || AV.mic) { mic.stop(); return; }  // turned off while the microphone was starting
+  AV.mic = mic;
   avNote("");
   avState("Listening");
 }
-$("av-listen").onclick = () => { avSound(); avListen(!AV.listening); };
+$("rec").onclick = () => {
+  if (!AV.on) { spRecToggle(); return; }
+  avSound();
+  if (!AV.listening) voStop();
+  avListen(!AV.listening);
+};
 $("av-quiet").onclick = () => voStop();
 
 function avHeard(pcm, level) {
-  $("av-level").value = level;
-  AV.micLevel = level;
   if (!pcm.byteLength) return;
   // while it thinks, writes or speaks, what the microphone hears is not a new question
   if (AV.busy || AV.writing || avTalking() || performance.now() < AV.quietUntil) { AV.utter = null; AV.pre = []; return; }
-  const loud = level > Math.max(0.12 - 0.1 * avCfg().sensitivity, AV.floor * 3);
+  const loud = level > avNeed();
   if (!AV.utter) {
     AV.floor = 0.9 * AV.floor + 0.1 * Math.min(level, 0.2);  // how loud the room is
     AV.pre.push(pcm);
@@ -250,8 +279,6 @@ async function avWrite(chunks) {
   $("text").value = text;
   $("ask").requestSubmit();
 }
-
-$("av-settings").onclick = () => { AV.goSettings = true; $("to-options").click(); };
 
 // ---------- Options → Avatar: the form and a live preview
 const AV_NAME = (n) => n[0].toUpperCase() + n.slice(1).replace(/-/g, " ");
@@ -327,7 +354,7 @@ function avPreview(c) {
   AVP.raf = requestAnimationFrame(avPreviewTick);
 }
 function avPreviewTick() {
-  if ($("options").hidden) { AVP.view?.destroy(); AVP.view = null; AVP.visi = null; return; }  // Options closed: stop drawing
+  if ($("options").hidden || $("opt-avatar").hidden) { AVP.view?.destroy(); AVP.view = null; AVP.visi = null; return; }  // Options closed: stop drawing
   AVP.raf = requestAnimationFrame(avPreviewTick);
   const talking = !VO.audio.paused, a = talking ? "speak" : "idle";
   if (a !== AVP.activity) { AVP.activity = a; AVP.visi[a](); }
@@ -348,14 +375,12 @@ async function avOptions() {
   if (!AV_OK) { $("avs-state").textContent = "The avatar could not load in this browser."; return; }
   const c = await avLoad();
   avFormFill(c);
+  if ($("opt-avatar").hidden) return;  // drawn when its tab opens
   avPreview(c);
   if (!AVP.view) $("avs-state").textContent = "This browser cannot draw the avatar (it needs WebGL).";
-  if (AV.goSettings) {  // from the Avatar settings button; the panels above fill in a moment later, so once more then
-    AV.goSettings = false;
-    const go = () => { if (!$("options").hidden) $("avatar-panel").scrollIntoView({ block: "start" }); };
-    go(); setTimeout(go, 700);
-  }
 }
+
+document.querySelector("[data-opt=avatar]").addEventListener("click", avOptions);
 
 // the view chosen last time; the face itself is drawn only once the chat page shows
 try { if (localStorage.getItem("dash") === "avatar") avSet(true, false); } catch { /* the dashboard */ }

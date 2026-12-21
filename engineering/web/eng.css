@@ -48,7 +48,7 @@ ol.src { margin:4px 0 0; padding-left:1.6em; font-size:.8rem; color:var(--soft);
 #chat-form textarea { width:100%; }
 #chat-form label { display:block; font-size:.8rem; margin-bottom:4px; }
 .grid2 { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px; }
-.grid2 label, #settings > label:not(.check) { display:block; font-weight:600; font-size:.9rem; margin:6px 0 2px; }
+.grid2 label, #settings > label:not(.check):not(.tool) { display:block; font-weight:600; font-size:.9rem; margin:6px 0 2px; }
 .grid2 select, #settings select { width:100%; }
 .grid2 small { display:block; margin-top:2px; }
 #settings input#pull-name { flex:1; min-width:240px; }
@@ -124,3 +124,18 @@ ol.dbg-code button.gutter:focus-visible { outline:2px solid var(--main); outline
 .art-start { display:flex; gap:12px; align-items:flex-start; margin:8px 0; } .art-start img { width:140px; border-radius:10px; border:1px solid var(--line); background:#fff; }
 .art-start > div { display:grid; gap:4px; } .art-start input[type=range] { width:100%; max-width:320px; }
 .cad-render select { width:auto; flex:none; }
+
+/* Settings: two columns, one line for each choice */
+.nav-line { align-self:center; width:1px; height:20px; margin:0 4px; background:var(--line); }
+.set-cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap:4px 32px; } .set-cols section { min-width:0; } .set-cols h3 { margin:14px 0 4px; }
+#settings .tool { padding:4px 0; margin:0; font-weight:500; font-size:.95rem; } #settings .tool select { width:auto; min-width:46%; max-width:58%; min-height:36px; padding:4px 10px; border-radius:11px; font-size:.92rem; }
+#settings .check { margin:0; min-height:34px; }
+
+/* how far a job is, and choices kept per project */
+.work { margin:10px 0; } .work progress { width:100%; height:12px; accent-color:var(--main); } .work p { margin:4px 0; font-variant-numeric:tabular-nums; }
+.work img, .art-new img, .shp-pic { display:block; max-width:min(100%, 512px); border-radius:14px; border:1px solid var(--line); } .work img { width:min(100%, 512px); }
+.shp-pic { max-width:220px; margin:8px 0; } .art-new { margin:12px 0; } .art-new img, .art-card img { cursor:zoom-in; }
+dialog.big { max-width:96vw; width:auto; padding:12px; } dialog.big img { display:block; max-width:100%; max-height:82vh; margin-bottom:8px; border-radius:12px; }
+.pick { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin:8px 0; font-weight:600; font-size:.92rem; } .pick select { flex:1; min-width:200px; max-width:460px; min-height:38px; padding:5px 10px; font-size:.92rem; }
+.pick3 { display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; margin:0 0 12px; } @media (max-width:640px) { .pick3 { grid-template-columns:1fr; } }
+.cad-new input[type=file] { flex:1; min-width:220px; }

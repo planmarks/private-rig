@@ -18,6 +18,7 @@
         <button id="to-library" type="button" role="menuitem">Library</button>
         <button id="to-geo" type="button" role="menuitem">Geonews</button>
         <button id="to-trans" type="button" role="menuitem" aria-controls="trans">Transcribe</button>
+        <button id="to-eng" type="button" role="menuitem" hidden>Engineering</button>
       </div>
     </div>
     <button id="to-space" type="button" hidden>My Space</button>
@@ -150,19 +151,19 @@
       <button id="dash-switch" type="button" role="switch" aria-checked="false" aria-label="Avatar view">
         <span class="sw-text">Dashboard</span><span class="sw-track" aria-hidden="true"><span class="sw-knob"></span></span><span class="sw-text">Avatar</span>
       </button>
+      <button id="ho-edit" type="button">Customise</button>
     </div>
     <div id="avatar" hidden data-phase="idle">
       <div id="av-glow" aria-hidden="true"></div>
+      <div id="av-ring" aria-hidden="true"><i class="fill"></i><i class="need"></i></div>
       <div id="av-stage">
         <canvas id="av-canvas" role="img" aria-label="The AI's face"></canvas>
         <p id="av-state" class="st-head" role="status"></p>
+        <p id="av-loud" class="hint" hidden></p>
       </div>
       <div id="av-talk" aria-live="polite" aria-label="Conversation"></div>
       <div id="av-tools">
-        <button id="av-listen" type="button" class="main" aria-pressed="false">Start listening</button>
         <button id="av-quiet" type="button" hidden>Stop talking</button>
-        <meter id="av-level" min="0" max="1" aria-label="Microphone level" hidden></meter>
-        <button id="av-settings" type="button">Avatar settings</button>
       </div>
       <p id="av-note" class="hint" role="status"></p>
     </div>
@@ -173,8 +174,13 @@
           <div id="clock-date" class="soft"></div>
         </div>
         <div class="widget" id="now" aria-label="Current weather"></div>
-        <div class="widget wide" id="today" hidden></div>
-        <div class="widget wide" id="prices">
+        <div class="widget" id="month" aria-label="Calendar">
+          <div class="newshead"><button id="month-name" type="button" title="Back to this month"></button>
+            <div class="pair"><button id="month-back" type="button" class="small" aria-label="The month before">‹</button><button id="month-next" type="button" class="small" aria-label="The next month">›</button></div></div>
+          <div id="month-days"></div>
+        </div>
+        <div class="widget" id="today"></div>
+        <div class="widget" id="prices">
           <div class="newshead">
             <h2>Markets</h2>
             <button id="prices-edit" type="button" aria-expanded="false">Edit</button>
@@ -189,11 +195,10 @@
             <div id="prices-found" role="status"></div>
           </form>
         </div>
-      </div>
-      <div id="welcome">
-        <h1>How can I help?</h1>
-        <p class="hint">Ask anything, or pick a tool below. Auto picks one for you.</p>
-        <button id="news-go" type="button">Recent News</button>
+        <div class="widget" id="welcome">
+          <div><strong>Recent news</strong><div class="soft">A digest of your topics and places, from your news feeds.</div></div>
+          <button id="news-go" type="button">Read the news</button>
+        </div>
       </div>
       <section id="news" aria-label="Recent news" hidden>
         <div class="newshead">
@@ -251,85 +256,35 @@
 
   <section id="options" hidden>
     <h1>Options</h1>
+    <div id="opt-tabs" class="seg" role="tablist" aria-label="Options">
+      <button type="button" role="tab" data-opt="models" aria-selected="true">Models and memory</button>
+      <button type="button" role="tab" data-opt="avatar" aria-selected="false">Avatar and voice</button>
+      <button type="button" role="tab" data-opt="home" aria-selected="false">Dashboard and alerts</button>
+      <button type="button" role="tab" data-opt="news" aria-selected="false">News and weather</button>
+      <button type="button" role="tab" data-opt="search" aria-selected="false">Search and libraries</button>
+    </div>
     <p id="options-note" role="status"></p>
 
+    <div class="opt cols" id="opt-models" role="tabpanel">
     <div class="panel">
-    <h2>Model for each tool</h2>
+    <h2>Which model does what</h2>
     <div id="tools"></div>
     </div>
-
+    <div class="stack">
     <div class="panel">
-    <h2>Model for each part of My Space</h2>
+    <h2>Tasks and memory</h2>
+    <div class="tool"><label for="parallel">How AI tasks run</label><select id="parallel">
+      <option value="one">One model, one task at a time</option><option value="many">Several at once</option></select></div>
+    <p class="hint">One at a time suits 8 GB of memory: Chat, My Space and Engineering wait for each other, and a model leaves the memory
+      before the next one loads. Several at once is quicker with 16 GB or more; with less, the system may close programs.
+      My Space and Engineering have this setting too: choose the same in all three.</p>
+    </div>
+    <div class="panel">
+    <h2>Models for My Space</h2>
     <div id="space-models"></div>
     </div>
-
-    <div class="panel" id="avatar-panel">
-    <h2>Avatar</h2>
-    <p class="hint">The face on the home screen's Avatar view: how it looks, how it behaves, how it listens and how it speaks.
-      Changes save by themselves and apply on every device.</p>
-    <div id="avp">
-      <div id="avp-stage"><canvas id="avp-canvas" role="img" aria-label="A preview of the avatar"></canvas></div>
-      <div id="avp-try">
-        <label class="av-field">Show a feeling <select id="avp-feeling"></select></label>
-        <div class="pair"><button id="avp-feel" type="button">Show</button><button id="avp-gesture" type="button">Nod</button><button id="avp-say" type="button">Speak a sample</button></div>
-      </div>
     </div>
-
-    <h3>Look</h3>
-    <div class="tool"><label for="avs-figure">Figure</label><select id="avs-figure"></select></div>
-    <div class="tool" id="avs-parts"><label for="avs-head">Head and body</label>
-      <span class="pair"><select id="avs-head" aria-label="Head"></select><select id="avs-body" aria-label="Body"></select></span></div>
-    <div class="tool"><label for="avs-spikiness">Spikes <b id="avs-spikiness-n"></b></label><input id="avs-spikiness" type="range" min="0" max="1" step="0.05"></div>
-    <div class="tool"><label for="avs-turn">Colours <b id="avs-turn-n"></b></label><input id="avs-turn" type="range" min="-180" max="180" step="5"></div>
-    <div class="tool"><label for="avs-tint-on">Lean towards one colour</label>
-      <span class="pair"><input id="avs-tint-on" type="checkbox"><input id="avs-tint" type="color" value="#3b6cff" aria-label="The colour"></span></div>
-    <div class="tool"><label for="avs-framing">Show</label><select id="avs-framing">
-      <option value="bust">Head and shoulders</option><option value="face">The face only</option></select></div>
-
-    <h3>Behaviour</h3>
-    <div class="tool"><label for="avs-mood">Mood when nothing happens</label><select id="avs-mood"></select></div>
-    <div class="tool"><label for="avs-hearing">When it hears your question</label><select id="avs-hearing"></select></div>
-    <div class="tool"><label for="avs-answering">When it answers</label><select id="avs-answering"></select></div>
-    <div class="tool"><label for="avs-failing">When something goes wrong</label><select id="avs-failing"></select></div>
-    <label class="check"><input id="avs-gestures" type="checkbox"> Nods when an answer arrives</label>
-    <label class="check"><input id="avs-ball" type="checkbox"> Gathers into a ball while it works on an answer</label>
-    <label class="check"><input id="avs-follow" type="checkbox"> Its eyes follow the mouse</label>
-    <label class="check"><input id="avs-glow" type="checkbox"> A glow behind it shows what it is doing: green while it hears you,
-      a swirl while it works, a flash when the answer comes, pink while it speaks</label>
-
-    <h3>Listening</h3>
-    <div class="tool"><label for="avs-pause">Pause that ends what you say <b id="avs-pause-n"></b></label><input id="avs-pause" type="range" min="0.6" max="4" step="0.1"></div>
-    <div class="tool"><label for="avs-sensitivity">Sensitivity <b id="avs-sensitivity-n"></b></label><input id="avs-sensitivity" type="range" min="0" max="1" step="0.05"></div>
-    <label class="check"><input id="avs-autolisten" type="checkbox"> Start listening when the Avatar view opens (on this computer only)</label>
-    <p class="hint">A longer pause suits slow speech; higher sensitivity hears quiet speech but also more noise. Speech is
-      written down by Whisper: its model and language are chosen in Tools → Transcribe.</p>
-
-    <h3>Voice</h3>
-    <p class="hint">The answers the avatar speaks, and the speaker button next to Rec. Kokoro runs on this computer; the text is not sent anywhere.</p>
-    <div class="tool"><label for="vo-model">Voice model</label><select id="vo-model"></select></div>
-    <div class="tool"><label for="vo-voice">Voice</label><select id="vo-voice"></select></div>
-    <div class="tool"><label for="vo-speed">Speed <b id="vo-speed-n"></b></label><input id="vo-speed" type="range" step="0.05"></div>
-    <div class="pair"><button id="vo-try" type="button">Try this voice</button></div>
-    <p id="vo-state" class="hint" role="status"></p>
-    <p class="hint">Kokoro speaks English, Spanish, French, Hindi, Italian and Portuguese. It cannot speak Estonian: an answer in
-      another language is read with the chosen voice's sounds, which is hard to follow.</p>
-
-    <div class="pair"><button id="avs-reset" type="button">Back to the usual avatar</button></div>
-    <p id="avs-state" class="hint" role="status"></p>
-    </div>
-
-    <div class="panel" id="alert-panel">
-    <h2>Notifications</h2>
-    <p class="hint">Reminders, events, birthdays and check-ins from My Space appear under the bell at the top, on this computer.
-      They are shown by My Space inside a small frame: Chat cannot read them.</p>
-    <label class="check"><input id="today-on" type="checkbox"> Show my day from My Space on the home screen (calendar, reminders and
-      the to-do lists you choose)</label>
-    <label class="check"><input id="job-alert" type="checkbox"> Pop up on the desktop when an answer, a download or Geonews is
-      finished while this tab is in the background</label>
-    <p id="job-alert-state" class="hint" role="status"></p>
-    </div>
-
-    <div class="panel">
+    <div class="panel all">
     <h2>Downloaded models</h2>
     <p id="hardware" class="hint"></p>
     <p id="disk"></p>
@@ -348,7 +303,88 @@
     <div id="hf-files"></div>
     <p id="pull-status" role="status"></p>
     </div>
+    </div>
 
+    <div class="opt cols" id="opt-avatar" role="tabpanel" hidden>
+    <div class="stack">
+    <div class="panel" id="avatar-panel">
+    <h2>Avatar</h2>
+<div id="avp">
+      <div id="avp-stage"><canvas id="avp-canvas" role="img" aria-label="A preview of the avatar"></canvas></div>
+      <div id="avp-try">
+        <label class="av-field">Show a feeling <select id="avp-feeling"></select></label>
+        <div class="pair"><button id="avp-feel" type="button">Show</button><button id="avp-gesture" type="button">Nod</button><button id="avp-say" type="button">Speak a sample</button></div>
+      </div>
+    </div>
+    <h3>Look</h3>
+    <div class="tool"><label for="avs-figure">Figure</label><select id="avs-figure"></select></div>
+    <div class="tool" id="avs-parts"><label for="avs-head">Head and body</label>
+      <span class="pair"><select id="avs-head" aria-label="Head"></select><select id="avs-body" aria-label="Body"></select></span></div>
+    <div class="tool"><label for="avs-spikiness">Spikes <b id="avs-spikiness-n"></b></label><input id="avs-spikiness" type="range" min="0" max="1" step="0.05"></div>
+    <div class="tool"><label for="avs-turn">Colours <b id="avs-turn-n"></b></label><input id="avs-turn" type="range" min="-180" max="180" step="5"></div>
+    <div class="tool"><label for="avs-tint-on">Lean towards one colour</label>
+      <span class="pair"><input id="avs-tint-on" type="checkbox"><input id="avs-tint" type="color" value="#3b6cff" aria-label="The colour"></span></div>
+    <div class="tool"><label for="avs-framing">Show</label><select id="avs-framing">
+      <option value="bust">Head and shoulders</option><option value="face">The face only</option></select></div>
+    <div class="pair"><button id="avs-reset" type="button">Back to the usual avatar</button></div>
+    <p id="avs-state" class="hint" role="status"></p>
+    </div>
+    </div>
+    <div class="stack">
+    <div class="panel" id="speech-panel">
+    <h2>Speech and voice</h2>
+    <h3>Listening: speech to text</h3>
+    <div id="avs-speech"></div>
+    <div class="tool"><label for="avs-pause">Pause that ends what you say <b id="avs-pause-n"></b></label><input id="avs-pause" type="range" min="0.6" max="4" step="0.1"></div>
+    <div class="tool"><label for="avs-sensitivity">Sensitivity <b id="avs-sensitivity-n"></b></label><input id="avs-sensitivity" type="range" min="0" max="1" step="0.05"></div>
+    <label class="check"><input id="avs-autolisten" type="checkbox"> Start listening when the Avatar view opens (on this computer only)</label>
+    <p class="hint">Whisper writes your speech down, on this computer. A small model answers sooner; a large one makes fewer mistakes. Higher sensitivity hears quiet speech but also more noise.</p>
+    <h3>Speaking: text to speech</h3>
+    <p class="hint">Kokoro reads answers aloud on this computer, for the avatar and the speaker button. It speaks English, Spanish, French, Hindi, Italian and Portuguese, not Estonian.</p>
+    <div class="tool"><label for="vo-model">Voice model</label><select id="vo-model"></select></div>
+    <div class="tool"><label for="vo-voice">Voice</label><select id="vo-voice"></select></div>
+    <div class="tool"><label for="vo-speed">Speed <b id="vo-speed-n"></b></label><input id="vo-speed" type="range" step="0.05"></div>
+    <div class="pair"><button id="vo-try" type="button">Try this voice</button></div>
+    <p id="vo-state" class="hint" role="status"></p>
+    </div>
+    <div class="panel">
+    <h2>Behaviour</h2>
+    <div class="tool"><label for="avs-mood">Mood when nothing happens</label><select id="avs-mood"></select></div>
+    <div class="tool"><label for="avs-hearing">When it hears your question</label><select id="avs-hearing"></select></div>
+    <div class="tool"><label for="avs-answering">When it answers</label><select id="avs-answering"></select></div>
+    <div class="tool"><label for="avs-failing">When something goes wrong</label><select id="avs-failing"></select></div>
+    <label class="check"><input id="avs-gestures" type="checkbox"> Nods when an answer arrives</label>
+    <label class="check"><input id="avs-ball" type="checkbox"> Gathers into a ball while it works on an answer</label>
+    <label class="check"><input id="avs-follow" type="checkbox"> Its eyes follow the mouse</label>
+    <label class="check"><input id="avs-glow" type="checkbox"> A glow behind it shows what it is doing: green while it hears you,
+      a swirl while it works, a flash when the answer comes, pink while it speaks</label>
+    </div>
+    </div>
+    </div>
+
+    <div class="opt cols" id="opt-home" role="tabpanel" hidden>
+    <div class="panel">
+    <h2>Dashboard</h2>
+    <p class="hint">Choose which tiles show on the home screen, their order and width.</p>
+    <button id="ho-edit2" type="button">Customise the dashboard</button>
+    </div>
+    <div class="panel" id="alert-panel">
+    <h2>Notifications</h2>
+    <p class="hint">Reminders, events, birthdays and check-ins from My Space appear under the bell at the top, on this computer.
+      They are shown by My Space inside a small frame: Chat cannot read them.</p>
+    <h3>On the desktop, also with the browser closed</h3>
+    <p class="hint">Shown when one of these is finished and you are not looking at this page. My Space's reminders are set in My Space, Reminders.</p>
+    <div id="desk-kinds"></div>
+    <p id="desk-state" class="hint" role="status"></p>
+    <div id="browser-alert">
+    <label class="check"><input id="job-alert" type="checkbox"> Pop up on the desktop when an answer, a download or Geonews is
+      finished while this tab is in the background</label>
+    <p id="job-alert-state" class="hint" role="status"></p>
+    </div>
+    </div>
+    </div>
+
+    <div class="opt" id="opt-news" role="tabpanel" hidden>
     <div class="panel">
     <h2>News and weather</h2>
     <form id="interests">
@@ -380,7 +416,9 @@
       <button class="main">Save</button>
     </form>
     </div>
+    </div>
 
+    <div class="opt" id="opt-search" role="tabpanel" hidden>
     <div class="panel">
     <h2>Web search</h2>
     <label for="search-mode">How to search</label>
@@ -391,7 +429,6 @@
     <p class="hint">The top service is used first. Keys stay on this computer.</p>
     <div id="services"></div>
     </div>
-
     <div class="panel">
     <h2>Offline libraries</h2>
     <h3>On this computer</h3>
@@ -423,9 +460,16 @@
     <p id="library-status" role="status"></p>
     <button id="library-stop" type="button" hidden>Stop download</button>
     </div>
+    </div>
   </section>
 </main>
 
+<dialog id="ho-dialog" aria-labelledby="ho-title">
+  <div class="newshead"><h2 id="ho-title">Customise the dashboard</h2><button id="ho-close" type="button">Done</button></div>
+  <ul id="ho-list"></ul>
+  <p class="hint">Weather places are chosen in Options, News and weather. Markets are chosen with Edit in their own tile.</p>
+  <div class="pair"><button id="ho-reset" type="button">Back to the usual dashboard</button><span id="ho-state" class="hint" role="status"></span></div>
+</dialog>
 <dialog id="reader">
   <div class="pair"><button id="reader-close" type="button">Close</button><button id="reader-file" type="button" hidden>Open the file</button></div>
   <h1 id="reader-title"></h1>
@@ -440,6 +484,7 @@
   <div id="tr-save-body"></div>
 </dialog>
 <script src="/app.js"></script>
+<script src="/home.js"></script>
 <script src="/speech.js"></script>
 <script src="/geonews.js"></script>
 <script src="/voice.js"></script>

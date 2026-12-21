@@ -317,7 +317,7 @@ async function geoFollow(job) {
   GEO.job = job;
   $("geo-update").disabled = true; $("geo-stop").hidden = false;
   clearInterval(GEO.timer);
-  GEO.timer = setInterval(() => { if (!$("geo-page").hidden) api("/api/geonews").then((d) => { GEO.data = d; geoDraw(); }).catch(() => {}); }, 6000);
+  GEO.timer = setInterval(() => { if (!$("geo-page").hidden && !document.hidden) api("/api/geonews").then((d) => { GEO.data = d; geoDraw(); }).catch(() => {}); }, 6000);
   try {
     await follow(job, (j) => { $("geo-steps").textContent = j.status === "waiting" ? "Waiting for another job to finish…" : j.steps.at(-1) || "Starting"; });
     $("geo-steps").textContent = "";

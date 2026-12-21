@@ -15,7 +15,7 @@ from pathlib import Path
 
 import httpx
 
-from app import config
+from app import config, turn
 
 from . import projects as pj
 
@@ -23,11 +23,11 @@ TASKS = {
     "chat": "Chat and planning",
     "docs": "Writing the documentation",
     "vision": "Reading pictures",
-    "code": "Code: firmware and KiCad scripts (used from the KiCad phase on)",
+    "code": "Code: firmware and KiCad scripts",
     "cad": "3D models: OpenSCAD code",
 }
 SPACE_FOLDERS = {"documents": "Documents", "projects": "Projects", "work": "Work", "notes": "Notes", "portfolio": "Portfolio"}
-DEFAULTS = {"models": {}, "library": True, "space": ["documents", "projects", "work"], "context": 8192}
+DEFAULTS = {"models": {}, "library": True, "space": ["documents", "projects", "work"], "context": 8192, "parallel": False}
 SPACE = os.environ.get("LOCALAI_SPACE", "http://127.0.0.1:8081")
 OFF = "Ollama is not running. Start it, or restart the computer."
 PASSAGE = 1200
@@ -49,6 +49,7 @@ def settings():
     out["models"] = {k: v for k, v in (out["models"] if isinstance(out["models"], dict) else {}).items() if k in TASKS and isinstance(v, str)}
     out["space"] = [x for x in out["space"] if x in SPACE_FOLDERS] if isinstance(out["space"], list) else []
     out["library"] = bool(out["library"])
+    out["parallel"] = out["parallel"] is True
     out["context"] = out["context"] if out["context"] in (4096, 8192, 16384, 32768) else 8192
     return out
 
@@ -156,15 +157,22 @@ def pull(name, progress):
         raise Trouble("The download stopped. Try again; it continues where it left off.")
 
 
-def chat(task, messages, schema=None, limit=1500, each=None, stop=lambda: False, info=None):
+def chat(task, messages, schema=None, limit=1500, each=None, stop=lambda: False, info=None, model=None):
     """Asks the model for a task. each(piece) gets the text as it comes. Returns the whole text.
-    info, a dict, gets cut=True when the model stopped at the length limit rather than at its end."""
+    info, a dict, gets cut=True when the model stopped at the length limit rather than at its end.
+    model: use this one instead of the one Settings gives the task."""
     if _stranger():
         raise Trouble("Another program is using Ollama's place, so nothing was sent. Restart the computer.")
-    body = {"model": model_for(task), "messages": messages, "stream": True, "think": False, "keep_alive": "10m",
+    many = settings()["parallel"]
+    body = {"model": model or model_for(task), "messages": messages, "stream": True, "think": False, "keep_alive": turn.KEEP_MANY if many else turn.KEEP_ONE,
             "options": {"num_ctx": settings()["context"], "num_predict": limit, "temperature": 0.2}}
     if schema:
         body["format"] = schema
+    if not many:
+        try:
+            turn.make_room(body["model"])
+        except turn.TooBig as e:
+            raise Trouble(str(e))
     out = []
     try:
         for attempt in (1, 2):

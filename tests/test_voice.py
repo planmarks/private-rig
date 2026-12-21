@@ -142,7 +142,7 @@ def test_avatar_settings(client):
     assert client.post("/api/avatar", content=b"x", headers={"content-type": "application/json"}).status_code == 400
     page = client.get("/").text
     assert 'id="avatar-panel"' in page and 'id="vo-voice"' in page and 'id="voice-panel"' not in page
-    assert page.index('id="avatar-panel"') < page.index('id="vo-voice"') < page.index('id="avs-reset"')  # the voice is part of it
+    assert page.index('id="opt-avatar"') < page.index('id="vo-voice"') < page.index('id="opt-home"')  # the voice is on the avatar's tab
     # the names match the face's own
     v = client.get("/visi.js").text
     for n in [*avatar.FIGURES, *avatar.HEADS, *avatar.BODIES, *avatar.FEELINGS]:

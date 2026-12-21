@@ -86,27 +86,44 @@ async function showSettings() {
   if (setDirty || vaultDirty) return;  // typed but not saved: keep it on the screen
   const [m, c] = [await get("/api/me"), await loadFirms()], box = $("settings");
   box.textContent = "";
-  box.append(personal(m), vaultPanel(), businesses(c));
+  const vault = vaultPanel(), firmsBox = businesses(c), bar = el("div", undefined, "seg");
+  vault.dataset.part = "vault"; firmsBox.dataset.part = "firms";
+  bar.setAttribute("role", "tablist"); bar.setAttribute("aria-label", "Settings");
+  for (const [k, name] of Object.entries(SETS)) { const t = btn(name, () => showSet(k)); t.dataset.set = k; t.setAttribute("role", "tab"); bar.append(t); }
+  box.append(bar, personal(m), vault, firmsBox);
+  showSet(setShown);
+}
+const SETS = { about: "About me", cv: "CV", ai: "AI", vault: "Password vault", firms: "Companies" };
+let setShown = "about";  // one part of the settings shows at a time; what is typed in the others stays
+function showSet(k) {
+  setShown = k;
+  for (const t of $("settings").querySelectorAll("[data-set]")) t.setAttribute("aria-selected", t.dataset.set === k);
+  for (const e of $("settings").querySelectorAll("[data-part]")) e.hidden = !e.dataset.part.split(" ").includes(k);
+  const cv = [...$("settings").querySelectorAll("button")].find((b) => b.textContent === "Export CV");
+  if (cv) cv.hidden = k !== "about" && k !== "cv";
 }
 
 function personal(m) {
   const p = el("div", undefined, "panel"), msg = el("p");
   msg.setAttribute("role", "status");
-  p.append(el("h2", "Personal settings"));
+  const about = el("div"), cv = el("div"), ai = el("div");  // the parts of this panel; one shows at a time, one button saves them all
+  about.dataset.part = "about"; cv.dataset.part = "cv"; ai.dataset.part = "ai";
+  p.dataset.part = "about cv ai";
+  p.append(about, cv, ai);
   const dirty = () => { setDirty = true; msg.textContent = "Not saved yet."; msg.className = ""; };
-  const read = fields(p, [["name", "Name"], ["email", "Email", { type: "email" }], ["phone", "Phone number", { type: "tel" }], ["address", "Address"],
+  const read = fields(about, [["name", "Name"], ["email", "Email", { type: "email" }], ["phone", "Phone number", { type: "tel" }], ["address", "Address"],
     ["headline", "Profession", { max: 150, hint: "For example: Electrician and web designer" }], ["links", "Links", { max: 400, hint: "Website, LinkedIn, GitHub" }],
     ["about", "About me", { rows: 4, wide: true, max: 3000, hint: "A few sentences for the top of your CV" }]], m, dirty);
   // more of your details, for Incognito. They are not used in the CV.
-  p.append(el("h3", "More contact details"), el("p", "For Incognito, which checks where these show up online. They are not put in the CV.", "hint"));
+  about.append(el("h3", "More contact details"), el("p", "For Incognito, which checks where these show up online. They are not put in the CV.", "hint"));
   const lines = (v) => v.split("\n").map((x) => x.trim()).filter(Boolean);
-  const contact = fields(p, [["other_emails", "Other emails", { rows: 3, max: 6000, hint: "One per line" }],
+  const contact = fields(about, [["other_emails", "Other emails", { rows: 3, max: 6000, hint: "One per line" }],
     ["other_phones", "Other phone numbers", { rows: 3, max: 6000, hint: "One per line, such as +372 5123 4567" }],
     ["usernames", "Usernames", { rows: 3, max: 6000, hint: "One per line: names you use on websites and apps" }]],
   { other_emails: m.other_emails.join("\n"), other_phones: m.other_phones.join("\n"), usernames: m.usernames.join("\n") }, dirty);
-  p.append(el("h3", "Social media"), el("p", "Links to your profiles. Leave empty what you do not use.", "hint"));
-  const social = fields(p, Object.entries(m.social_names).map(([k, n]) => [k, n, { max: 300, hint: "https://" }]), m.social, dirty);
-  const others = fields(p, [["other_links", "Other profiles and links", { rows: 3, wide: true, max: 9000, hint: "One per line" }]], { other_links: m.other_links.join("\n") }, dirty);
+  about.append(el("h3", "Social media"), el("p", "Links to your profiles. Leave empty what you do not use.", "hint"));
+  const social = fields(about, Object.entries(m.social_names).map(([k, n]) => [k, n, { max: 300, hint: "https://" }]), m.social, dirty);
+  const others = fields(about, [["other_links", "Other profiles and links", { rows: 3, wide: true, max: 9000, hint: "One per line" }]], { other_links: m.other_links.join("\n") }, dirty);
   const extra = () => { const v = contact(); return { other_emails: lines(v.other_emails), other_phones: lines(v.other_phones), usernames: lines(v.usernames), other_links: lines(others().other_links), social: social() }; };
   // a list of cards, each with the same fields
   const cards = (title, hint, list, items, addText) => {
@@ -122,9 +139,9 @@ function personal(m) {
       if (fresh) Object.values(r.inputs)[0].focus();
     };
     items.forEach((i) => add(i));
-    p.append(el("h3", title));
-    if (hint) p.append(el("p", hint, "hint"));
-    p.append(box, btn(addText, () => add({}, true)));
+    cv.append(el("h3", title));
+    if (hint) cv.append(el("p", hint, "hint"));
+    cv.append(box, btn(addText, () => add({}, true)));
     return () => all.map((r) => r());
   };
   const when = [["start", "Start", { max: 7, hint: "2021 or 09.2021" }], ["end", "End", { max: 7, hint: "2024 or 06.2024" }], ["now", "It still continues", { type: "checkbox" }]];
@@ -134,7 +151,7 @@ function personal(m) {
     [["kind", "Type", { options: Object.entries(m.kinds), value: "job" }], ["title", "Job title or project name", { max: 150 }], ["org", "Company or client", { max: 150 }], ["place", "Place", { max: 100 }], ...when, ["link", "Link"],
       more("What you did and what came of it. Start a line with - to make a list.")], m.experience, "Add a job or project");
   const skills = cards("Skills", "Languages can go here too, such as: English, fluent", [["name", "Skill", { max: 100 }], ["detail", "Level or details (optional)"]], m.skills, "Add a skill");
-  p.append(el("h3", "Interests"), el("p", "Write keywords with commas between them, such as: hiking, maps, Lapland", "hint"));
+  cv.append(el("h3", "Interests"), el("p", "Write keywords with commas between them, such as: hiking, maps, Lapland", "hint"));
   const list = el("div"), rows = [];
   const add = (i = {}) => {
     const card = el("div", undefined, "cardrow"), r = fields(card, [["name", "Interest"], ["keywords", "Keywords", { max: 900 }]], { name: i.name, keywords: (i.keywords || []).join(", ") }, dirty);
@@ -143,17 +160,19 @@ function personal(m) {
     return r;
   };
   m.interests.forEach(add);
-  p.append(list, btn("Add an interest", () => { add().inputs.name.focus(); }));
-  p.append(el("h3", "AI tone"));
-  const tone = fields(p, [["tone", "How should the AI sound?", { options: Object.entries(m.tones) }],
+  cv.append(list, btn("Add an interest", () => { add().inputs.name.focus(); }));
+  ai.append(el("h3", "AI tone"));
+  const tone = fields(ai, [["tone", "How should the AI sound?", { options: Object.entries(m.tones) }],
     ["tone_own", "My own words", { hint: "For example: calm, no jokes, short sentences" }]], m, () => { own(); dirty(); });
   const own = () => { tone.inputs.tone_own.parentElement.hidden = tone.inputs.tone.value !== "own"; };
   own();
-  p.append(el("p", "This is used for answers about My Space, here and in Chat. The main Chat cannot see these settings.", "hint"));
+  ai.append(el("p", "This is used for answers about My Space, here and in Chat. The main Chat cannot see these settings.", "hint"), el("h3", "Tasks and memory"), parallelRow(),
+    el("p", "One at a time suits 8 GB of memory: My Space, Chat and Engineering wait for each other. Choose the same in all three. The models themselves are chosen in Chat: Options, Models and memory.", "hint"));
   const tools = el("div", undefined, "tools");
+  tools.classList.add("savebar");
   const save = () => post("/api/me", { ...read(), ...tone(), ...extra(), education: education(), experience: experience(), skills: skills(), interests: rows.map((r) => { const v = r(); return { name: v.name, keywords: v.keywords.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20) }; }) });
   const bad = (e) => { msg.textContent = e.message; msg.className = "error"; };
-  tools.append(btn("Save personal settings", async () => {
+  tools.append(btn("Save", async () => {
     try { await save(); setDirty = false; msg.textContent = "Saved."; msg.className = ""; } catch (e) { bad(e); }
   }, "main"), btn("Export CV", async () => {
     try {
@@ -171,6 +190,15 @@ function personal(m) {
   }));
   p.append(tools, msg);
   return p;
+}
+
+function parallelRow() {  // saved by itself, unlike the rest of the panel
+  const l = el("label", "How AI tasks run"), s = el("select");
+  for (const [v, t] of [["", "One model, one task at a time"], ["1", "Several at once"]]) { const o = el("option", t); o.value = v; s.append(o); }
+  get("/api/parallel").then((r) => { s.value = r.parallel ? "1" : ""; }).catch(() => {});
+  s.onchange = () => post("/api/parallel", { parallel: s.value === "1" }).catch(() => { s.value = s.value ? "" : "1"; });
+  l.append(s);
+  return l;
 }
 
 // ---------- password vault: its own password, and it locks by itself
@@ -244,7 +272,7 @@ function vaultPanel() {
 
 function businesses(c) {
   const p = el("div", undefined, "panel");
-  p.append(el("h2", "Business settings"), el("p", "Each company has its own folder, clients, services and invoices.", "hint"));
+  p.append(el("h2", "Companies"), el("p", "Each company has its own folder, clients, services and invoices.", "hint"));
   for (const b of c.broken) p.append(el("p", `The saved details in “${b}” cannot be read. Nothing was deleted.`, "error"));
   for (const f of firms) {
     const d = el("div", undefined, "item"), t = el("span"), open = btn("", () => openCompany(f.id), "open");

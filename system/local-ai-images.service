@@ -3,7 +3,7 @@ Description=Local AI: image helper (pictures for Engineering; graphics card, no 
 After=network.target ollama.service
 
 [Service]
-# its own user; it reads only the image model (in /opt/local-ai/sd) and writes nothing that lasts
+# its own user; it reads only the image model (in /opt/local-ai/sd and /opt/local-ai/shapes) and writes nothing that lasts
 User=aiimg
 Group=aiimg
 SupplementaryGroups=video render
@@ -53,7 +53,10 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 # the model needs about 6.5 GB while a picture is made; nothing stays loaded between pictures
 MemoryMax=7G
-TasksMax=64
+# when memory runs out, stop only the picture being made, before the browser, and keep the helper running to say so
+OOMPolicy=continue
+OOMScoreAdjust=800
+TasksMax=256
 
 [Install]
 WantedBy=multi-user.target

@@ -45,6 +45,7 @@ IDLE = 600  # a live session with no sound for this long is dropped
 
 _lock = threading.Lock()  # models load one at a time
 _loaded: dict = {}  # name -> model; at most two: the chosen one and its preview
+_used = [0.0]  # when a model was last asked for
 _state = {"loading": "", "error": ""}
 _live: dict = {}
 _live_lock = threading.Lock()
@@ -114,6 +115,7 @@ def model(name, small=False):
     """The model, loaded (and downloaded the first time). The chosen one and its preview stay in memory."""
     if not valid(name):
         raise Bad("Unknown speech model.")
+    _used[0] = time.time()
     with _lock:
         if name in _loaded:
             return _loaded[name]
@@ -141,6 +143,19 @@ def model(name, small=False):
             _state["loading"] = ""
         _loaded[name] = m
         return m
+
+
+def release(idle=0):
+    """Lets go of the models when nobody is talking, and only after they were idle for so many seconds."""
+    if not _loaded or time.time() - _used[0] < idle or any(time.time() - v.seen < 60 for v in list(_live.values())):
+        return False
+    if not _lock.acquire(blocking=False):  # being loaded or downloaded now
+        return False
+    try:
+        _loaded.clear()
+    finally:
+        _lock.release()
+    return True
 
 
 def prepare(name, preview=""):

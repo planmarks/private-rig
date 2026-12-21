@@ -1,0 +1,15 @@
+# Runs in your own desktop session (a user service), not in the background of the system.
+[Unit]
+Description=Local AI: desktop notifications
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/local-ai/app/notifier.py
+Restart=on-failure
+RestartSec=30
+StateDirectory=local-ai-notify
+MemoryMax=100M
+
+[Install]
+WantedBy=graphical-session.target

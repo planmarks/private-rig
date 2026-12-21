@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 from starlette.concurrency import run_in_threadpool
 
-from app import config
+from app import config, turn
 
 from . import business, files, store
 
@@ -148,9 +148,32 @@ def save_model(name, tool="ask"):
     config.atomic_write(config.STATE / "ask.json", json.dumps(d))
 
 
+def parallel():
+    return _saved().get("parallel") is True
+
+
+def save_parallel(on):
+    config.atomic_write(config.STATE / "ask.json", json.dumps({**_saved(), "parallel": bool(on)}))
+
+
 async def _chat(model, messages, limit, schema=None):
-    """Yields pieces of text, then None if the answer was cut off."""
-    body = {"model": model, "messages": messages, "stream": True, "think": False, "keep_alive": "10m",
+    """Yields pieces of text, then None if the answer was cut off. Waits for its turn (app/turn.py)."""
+    many = parallel()
+    try:
+        async with turn.aturn(not many):
+            if not many:
+                await run_in_threadpool(turn.make_room, model)
+            async for t in _talk(model, messages, limit, schema, turn.KEEP_MANY if many else turn.KEEP_ONE):
+                yield t
+    except TimeoutError:
+        raise Trouble("Chat or Engineering is still using the AI, and one task runs at a time. Try again when it is done, "
+                      "or allow tasks in parallel in Settings.")
+    except turn.TooBig as e:
+        raise Trouble(str(e))
+
+
+async def _talk(model, messages, limit, schema, keep):
+    body = {"model": model, "messages": messages, "stream": True, "think": False, "keep_alive": keep,
             "options": {"num_ctx": 4096, "num_predict": limit, "temperature": 0.1}}
     if schema:
         body["format"] = schema

@@ -5,6 +5,7 @@ import re
 import secrets
 import shutil
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,16 +15,17 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import activity, auth, avatar, chats, config, docs, geonews, jobs, library, llm, places, router, search, speech, status, thumbs, tickers, voice, weather, wiki
+from . import activity, auth, avatar, chats, config, desktop, docs, geonews, home, jobs, library, llm, places, router, search, speech, status, thumbs, tickers, voice, weather, wiki
 from . import netguard
 from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 FILES = {"": "index.html", "app.js": "app.js", "style.css": "style.css", "mic.js": "mic.js", "speech.js": "speech.js",
-         "geonews.js": "geonews.js", "voice.js": "voice.js", "world.json": "world.json", "visi.js": "visi.js", "avatar.js": "avatar.js"}
+         "geonews.js": "geonews.js", "voice.js": "voice.js", "world.json": "world.json", "visi.js": "visi.js", "avatar.js": "avatar.js",
+         "home.js": "home.js"}
 ASSETS = WEB.parent / "assets"
 LOGOS = {"logo.svg": "LocalAI icon.svg", "favicon.svg": "LocalAI favicon.svg"}
-OPEN = {"/", "/logo.svg", "/favicon.svg", "/app.js", "/speech.js", "/geonews.js", "/voice.js", "/visi.js", "/avatar.js", "/style.css", "/api/login"}
+OPEN = {"/", "/logo.svg", "/favicon.svg", "/app.js", "/speech.js", "/geonews.js", "/voice.js", "/visi.js", "/avatar.js", "/home.js", "/style.css", "/api/login"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,150}(:[A-Za-z0-9._-]{1,80})?")
 UPLOAD = "/api/library/upload"
 SOUND = re.compile(r"/api/speech/(once|live/[0-9a-f]{32}/audio)")  # plain sound from the microphone
@@ -53,7 +55,10 @@ async def guard(req: Request, call_next):
             return JSONResponse({"detail": "Length needed"}, 411)
         if size > 200_000 and not raw or sound and size > 40_000_000:  # 40 MB is about 20 minutes of sound
             return JSONResponse({"detail": "Too long"}, 413)
-    if req.url.path not in OPEN and not auth.valid(req.cookies.get("session")):
+    if req.url.path == "/api/desktop":  # the desktop notifier, with its own key
+        if not desktop.allowed(req.headers.get("x-notify-key", "")):
+            return JSONResponse({"detail": "Not allowed"}, 403)
+    elif req.url.path not in OPEN and not auth.valid(req.cookies.get("session")):
         return JSONResponse({"detail": "Please log in"}, 401)
     r = await call_next(req)
     r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; media-src blob:; "
@@ -208,10 +213,13 @@ def chat_delete(i: str):
 
 
 @app.get("/api/job/{i}")
-def job(i: str):
+def job(i: str, seen: bool = False):
     j = jobs.get(i)
     if not j:
         raise HTTPException(404, "This job is gone. The program may have restarted.")
+    if seen:
+        import time
+        j.seen = time.time()
     return j.view()
 
 
@@ -246,10 +254,60 @@ def options():
         models, error = llm.models(), None
     except llm.LLMError as e:
         models, error = [], str(e)
-    return {"models": models, "error": error, "tools": config.TOOLS, "chosen": s["models"], "context": s["context"],
+    return {"models": models, "error": error, "tools": config.TOOLS, "chosen": s["models"], "context": s["context"], "parallel": s["parallel"],
             "search": search.status(), "search_mode": s["search"]["mode"], "interests": config.load_interests(),
             "library": library.installed(), "documents": docs.listed(),
             "hardware": _hardware(), "library_job": jobs.active("library"), "free": shutil.disk_usage(config.STATE).free}
+
+
+@app.get("/api/desktop")
+def desktop_since(boot: str = "", after: int = 0):
+    return desktop.since(boot, after)
+
+
+class Desktop(BaseModel):
+    answers: bool
+    news: bool
+    geonews: bool
+    downloads: bool
+
+
+@app.get("/api/options/desktop")
+def desktop_options():
+    return {"show": config.load()["desktop"], "kinds": desktop.KINDS, "running": desktop.running()}
+
+
+@app.post("/api/options/desktop")
+def desktop_save(b: Desktop):
+    config.update(lambda s: s.update(desktop=b.model_dump()))
+    return desktop_options()
+
+
+class Parallel(BaseModel):
+    parallel: bool
+
+
+@app.post("/api/options/parallel")
+def set_parallel(b: Parallel):
+    config.update(lambda s: s.update(parallel=b.parallel))
+    return {"parallel": b.parallel}
+
+
+def _tidy():
+    """Speech and voice models that nobody used for 3 minutes leave the memory, and the memory goes back to the system."""
+    import ctypes
+    import gc
+    while True:
+        time.sleep(30)
+        if speech.release(180) | voice.release(180):
+            gc.collect()
+            try:
+                ctypes.CDLL("libc.so.6").malloc_trim(0)
+            except (OSError, AttributeError):
+                pass  # not Linux
+
+
+threading.Thread(target=_tidy, daemon=True).start()
 
 
 class Choice(BaseModel):
@@ -744,6 +802,22 @@ def speech_live_text(i: str):
     return _speech(speech.live_text, i)
 
 
+# ---------- the tiles of the dashboard
+
+class Tiles(BaseModel):
+    tiles: list[dict] = Field(max_length=20)
+
+
+@app.get("/api/home")
+def home_tiles():
+    return {"tiles": config.load()["home"]}
+
+
+@app.post("/api/home")
+def home_save(b: Tiles):
+    return {"tiles": config.update(lambda s: s.update(home=home.clean(b.tiles)))["home"]}
+
+
 # ---------- the avatar's settings (Options → Avatar)
 
 @app.get("/api/avatar")
@@ -875,5 +949,5 @@ def page(name: str = ""):
 
 
 @app.get("/")
-def home():
+def front():
     return FileResponse(WEB / "index.html")

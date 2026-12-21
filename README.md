@@ -29,6 +29,17 @@ Macs are not supported.
 
 **Sharing with friends:** `git archive --format=zip -o ../local-ai.zip HEAD` makes a zip of the program. It holds none of your files, passwords or keys.
 
+**One task at a time, or several.** Chat, My Space and Engineering each have the setting **How AI tasks run** (Chat:
+Options, Models and memory; My Space: Settings, AI; Engineering: Settings).
+
+- *One model, one task at a time* (the start setting, for 8 GB of memory): the three programs take turns, also with each
+  other. Before a model loads, the others are let go: other AI models, speech recognition and the voice. A model that
+  cannot fit is refused with a message.
+- *Several at once*: for computers with a lot of memory. Up to 3 jobs in Chat run side by side and models stay loaded.
+
+If memory still runs out, Ubuntu stops the AI model first and not your browser. To see if that happened:
+`journalctl -b | grep -iE "oom|killed process" | tail -20`
+
 ## Other devices at home (Linux only)
 
 To open the page from other devices at home, run `sudo bash install.sh --lan`.
@@ -124,7 +135,11 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
   - Safety: OpenSCAD's language cannot write files or reach the internet. Code that would read files (include, use,
     import, surface) is refused before it runs, and each run is limited in memory, time and file size.
   - For a device with a KiCad board, the AI is told the board's size and mounting holes.
-  - Pick the model for 3D in Settings ("3D models: OpenSCAD code"). Ubuntu's OpenSCAD (2021) can take minutes for
+  - **3D from a picture** (install with `sudo bash install.sh --shapes`, about 3.5 GB): choose *Free shape* and a picture
+    from the Art tab or from the computer. TripoSR makes a shape from it, with the longest side you give. It is for
+    figures and models to look at: the back is guessed, and other sizes are not exact, so use the code way for parts
+    that must fit. It runs on the processor, because it wants about 6 GB of graphics memory. *Quick* uses less memory.
+  - Pick the model for 3D code in Settings ("3D models: OpenSCAD code"), or for one project in its 3D models tab. Ubuntu's OpenSCAD (2021) can take minutes for
     rounded shapes; newer OpenSCAD versions are used with their much faster engine automatically.
 - **Firmware** (install PlatformIO with `sudo bash install.sh --firmware`, or `--firmware=esp32,stm32` for some chip
   families: esp32, stm32, pico, avr; all four, with their debuggers, take about 5 GB): in a project's Firmware tab, choose the board (ESP32,
@@ -171,8 +186,11 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
     different ideas at once. Download as SVG or PNG, or edit the SVG. Every SVG is cleaned before it is kept: only
     drawing, no scripts, links, outside pictures or fonts.
   - Renders: in the 3D models tab, choose the colour and background, then Save as a picture.
-  - Pictures and mockups (install with `sudo bash install.sh --images`, about 6.7 GB): Z-Image Turbo (4-bit) through
-    stable-diffusion.cpp. Describe the picture; the AI can add the project's details to the description. "Make it
+  - Each project can have its own model for logos and for pictures: choose them at the top of each part.
+  - Pictures and mockups (install with `sudo bash install.sh --images`, about 8.7 GB) through stable-diffusion.cpp, with
+    Z-Image Turbo (4-bit: better, slower) or SD-Turbo (a quick draft, best at 512 × 512, free for private use and small
+    companies under Stability AI's community licence). A bar shows the percent done and the time left, with a rough
+    preview after each step. Describe the picture; the AI can add the project's details to the description. "Make it
     look real…" in the 3D models tab starts from a render, so the shape stays close to the design. On the GTX 1650 a
     picture takes about 1–3 minutes, and the chat models are set aside meanwhile (the model needs about 6.5 GB of
     memory while it draws, so nothing else large can run then).
@@ -500,11 +518,27 @@ brought up, except reminders.
 
 The bell is in My Space's header, and in Chat's header on this computer. In Chat it is a small My Space frame: Chat
 cannot read what is in it. It needs My Space to be unlocked in that tab; click the grey bell to unlock. The bell checks
-every half minute while a page is open. Nothing comes when no page is open.
+every half minute while a page is open.
 
-**Desktop pop-ups:** in My Space's Reminders tab, **Show them as desktop pop-ups too** makes the browser show them while
-a My Space tab is open in the background. In Chat, Options, Notifications, you can get a pop-up when an answer, a
-download or Geonews is finished while the Chat tab is in the background.
+**On the desktop:** a small program, `local-ai-notify`, runs in your Ubuntu session and shows normal Ubuntu
+notifications, also with the browser closed. A click opens the page.
+
+- From My Space: reminders, events, birthdays, to-dos and check-ins. In the Reminders tab, under Notifications, choose
+  to show the title, only what kind it is, or nothing. Notes, places and the day's summary are never shown.
+- From Chat: finished answers, news digests, Geonews and downloads, unless you are looking at the page. Choose which in
+  Options, Dashboard and alerts. The text of an answer is never shown.
+- It has one key for Chat and another for My Space, in `/etc/local-ai-notify`, which only you can read. Chat cannot see
+  My Space's key. Nothing leaves the computer.
+- It starts when you sign in. Look at it with `systemctl --user status local-ai-notify`. To turn it off:
+  `systemctl --user mask --now local-ai-notify`
+
+Where it is not running (Windows, for example), the browser can still show pop-ups while a tab is open: turn them on in
+the same two places.
+
+## Chat's home screen
+
+**Customise** (on the home screen, or in Options, Dashboard and alerts) chooses which tiles show, their order and their
+width: clock, weather now, calendar, your day from My Space, markets and news.
 
 ## Today on Chat's home screen
 
@@ -608,7 +642,9 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | Shared KiCad libraries | `/srv/ai-workspace/engineering/Libraries` (the list of added parts in `/var/lib/local-engineering/kicad-parts.json`) |
 | Engineering password, settings, Library index | `/var/lib/local-engineering` |
 | Scans (photos and sizes, before they go into a project) | `/var/lib/local-engineering/scans` |
-| Image model (stable-diffusion.cpp and Z-Image Turbo) | `/opt/local-ai/sd` |
+| Image models (stable-diffusion.cpp, Z-Image Turbo, SD-Turbo) | `/opt/local-ai/sd` |
+| 3D from a picture (TripoSR) | `/opt/local-ai/shapes` |
+| Keys for the desktop notifier | `/etc/local-ai-notify` (only you) |
 | Program | `/opt/local-ai` |
 | Settings, password, search key | `/var/lib/local-ai` |
 | Password vault (encrypted), Incognito results | `knowledge/me/.password-vault`, `knowledge/me/.incognito.json` |
@@ -652,8 +688,11 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - OpenSCAD (`--cad`) is installed from Ubuntu's own packages. It runs offline.
 - PlatformIO (`--firmware`) is installed from PyPI, and the chip tools it needs from PlatformIO's registry, while the
   installer runs. Building and uploading are offline after that.
-- The image model (`--images`): stable-diffusion.cpp from its GitHub release, and the Z-Image Turbo files from
-  Hugging Face (leejet, Comfy-Org, unsloth), each checked against its published SHA-256, while the installer runs.
+- 3D from a picture (`--shapes`): TripoSR's code from GitHub (VAST-AI-Research) and its model from Hugging Face
+  (stabilityai), a small background remover from GitHub (rembg), and PyTorch and other Python packages from
+  pytorch.org and PyPI, while the installer runs. Making shapes is offline after that.
+- The image models (`--images`): stable-diffusion.cpp from its GitHub release, and the Z-Image Turbo and SD-Turbo files
+  from Hugging Face (leejet, Comfy-Org, unsloth, Green-Sky), each checked against its published SHA-256, while the installer runs.
   Making pictures is offline after that.
 - Home: My Space talks only to the one Home Assistant address you allow with `local-ai-home`, on your home network.
 
@@ -719,7 +758,7 @@ on each device. Sending a new message, pressing Rec or starting a new chat stops
 
 - It uses **Kokoro**, which runs on the computer. The first time, it downloads the voice model and the voices once (about
   140 MB for the small model).
-- In **Options → Avatar → Voice** choose the model (small, medium or full), the voice and the speed. **Try this
+- In **Options → Avatar and voice** choose the model (small, medium or full), the voice and the speed. **Try this
   voice** plays a short sample.
 - Voices: American and British English, Spanish, French, Hindi, Italian and Portuguese. Heart and Bella are the best.
   Kokoro cannot speak Estonian, so answers in Estonian are hard to follow when read aloud.
@@ -731,11 +770,12 @@ on each device. Sending a new message, pressing Rec or starting a new chat stops
 The switch at the top of the home screen changes between the **Dashboard** (clock, weather, markets, news) and the
 **Avatar**: a face that listens and answers aloud. It remembers the choice on each device.
 
-- Press **Start listening** and talk. When you pause for about 1.5 seconds, Whisper writes down what you said and it goes
+- Press **Rec** and talk. Press it again to stop listening. A ring round the face shows how loud you are: amber is too quiet
+  to be heard, green is loud enough. When you pause for about 1.5 seconds, Whisper writes down what you said and it goes
   through the same chat as the message box, so tools, Auto and commands work the same. Typing below works too.
 - The answer is spoken with the chosen Kokoro voice, and the face moves with the voice. Your words and the answers show
   as speech bubbles. **Stop talking** cuts the voice short.
-- **Avatar settings** (or Options → Avatar), with a live preview that can show each feeling and speak a sample:
+- **Options → Avatar and voice**, with a live preview that can show each feeling and speak a sample:
   - Look: one of 7 figures, or your own head (8 kinds) and body (7 kinds); spikes; colours turned round the colour wheel
     and leaning towards one colour; head and shoulders or the face only.
   - Behaviour: the mood when nothing happens, the feeling it shows when it hears you, when it answers and when something
@@ -744,6 +784,7 @@ The switch at the top of the home screen changes between the **Dashboard** (cloc
   - A glow behind the face (can be turned off): soft teal while the microphone waits, green and moving with your voice
     while it records you, an amber-violet swirl while it works on the answer, a blue-white flash when the answer comes,
     and pink-violet moving with its voice while it speaks.
+  - Hearing: the Whisper model that writes down your speech. A small one is quick, a big one makes fewer mistakes.
   - Voice: the Kokoro model, voice and speed (the same voice reads answers when the speaker button is on).
   - The settings are kept on the computer, so every device shows the same avatar.
 - While it thinks or speaks it does not listen, so it does not hear itself. Ask the next question after it has finished.
@@ -759,7 +800,7 @@ writing now, and a log of each step. Graphics card numbers come from a small hel
 itself may not see the card. What My Space asks is not shown, only that its model is loaded.
 
 **Shut down** (under the cog button, top right, with Options and Log out) stops the chat, My Space and Ollama. To start again: on Windows, open Local AI from the Start menu. On
-Ubuntu, restart the computer, or run `sudo systemctl start ollama local-ai local-private local-ai-check local-ai-gpu`.
+Ubuntu, restart the computer, or run `sudo systemctl start ollama local-ai local-private local-ai-check local-ai-gpu local-engineering`.
 
 ## Password vault and Incognito
 

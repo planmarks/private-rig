@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import time
@@ -617,7 +618,8 @@ def test_cad_models(e, monkeypatch):
     from pathlib import Path
     monkeypatch.setenv("LOCALAI_OPENSCAD", str(Path(__file__).parent / "fake_openscad.py"))
     name = new(e, "Enclosure", "enclosure", "A box for a board.")
-    assert e.get("/api/cad", params={"project": name}).json() == {"installed": True, "models": [], "jobs": []}
+    v = e.get("/api/cad", params={"project": name}).json()
+    assert v["installed"] and v["models"] == [] and v["jobs"] == [] and v["choice"]["shape"] == "code" and not v["shapes"]["ready"]
     assert e.post("/api/cad/make", json={"project": name, "name": "../x", "request": "a box"}).status_code == 400
 
     r = wait(e, e.post("/api/cad/make", json={"project": name, "name": "box", "request": "A box 80 x 50 x 30 mm."}).json()["job"])
@@ -1136,7 +1138,7 @@ def test_art_flow(e, monkeypatch, tmp_path):
     monkeypatch.setattr(art, "ask_helper", via_helper)
     r = wait(e, e.post("/api/art/picture", json={"project": name, "request": "On a workbench"}).json()["job"])
     assert r["state"] == "failed" and "sudo bash install.sh --images" in r["error"]
-    for f in images.MODELS.values():
+    for f in images.MODELS["z-image"]["files"].values():
         (home / "models" / f).write_bytes(b"x")
     assert e.get("/api/art", params={"project": name}).json()["images"]["ready"]
     assert e.post("/api/art/picture", json={"project": name, "request": "x y z", "size": "640x480"}).status_code == 400
@@ -1160,5 +1162,49 @@ def test_art_flow(e, monkeypatch, tmp_path):
     assert r["state"] == "failed" and "must be a PNG" in r["error"]
     r = wait(e, e.post("/api/art/picture", json={"project": name, "request": "OUT OF MEMORY please", "enrich": False}).json()["job"])
     assert r["state"] == "failed" and "ran out of memory" in r["error"]
+    # SD-Turbo, chosen for this project
+    ms = {m["id"]: m for m in e.get("/api/art", params={"project": name}).json()["images"]["models"]}
+    assert ms["z-image"]["ready"] and not ms["sd-turbo"]["ready"]
+    assert e.post("/api/choices", json={"project": name, "image": "other"}).status_code == 422
+    assert e.post("/api/choices", json={"project": name, "logo": "nope"}).status_code == 400
+    assert e.post("/api/choices", json={"project": name, "image": "sd-turbo", "logo": "big:8b"}).status_code == 200
+    r = wait(e, e.post("/api/art/picture", json={"project": name, "request": "A fox", "enrich": False}).json()["job"])
+    assert r["state"] == "failed" and "SD-Turbo is not installed" in r["error"]
+    (home / "models" / "sd_turbo-f16-q8_0.gguf").write_bytes(b"x")
+    monkeypatch.setenv("LOCALAI_SD_SLOW", "0.5")
+    monkeypatch.setattr(images, "_env", lambda: dict(os.environ))
+    jid, seen = e.post("/api/art/picture", json={"project": name, "request": "A fox", "enrich": False, "size": "512x512"}).json()["job"], []
+    while (r := e.get("/api/job", params={"id": jid}).json())["state"] in ("waiting", "running"):
+        seen.append((r["pct"], bool(r["preview"])))
+        time.sleep(0.1)
+    assert r["state"] == "done" and r["preview"] == "" and any(p and 10 < p < 100 and x for p, x in seen), seen
+    args = json.loads(log.read_text().splitlines()[-1])
+    assert args[args.index("--steps") + 1] == "4" and "--llm" not in args and "--preview" in args
+    x = e.get("/api/art", params={"project": name}).json()
+    assert x["items"][0]["model"] == "sd-turbo" and x["choice"]["logo"] == "big:8b"
+    r = wait(e, e.post("/api/art/logo", json={"project": name, "request": "A leaf."}).json()["job"])
+    assert r["state"] == "done" and fake_ollama.MODELS_USED[-1] == "big:8b"
+
+    # a 3D shape from a picture, with the stand-in for TripoSR
+    put = {"project": name, "name": "fox", "picture": b64, "longest": 40, "note": "From fox.jpg"}
+    r = wait(e, e.post("/api/cad/picture", json=put).json()["job"])
+    assert r["state"] == "failed" and "--shapes" in r["error"]
+    monkeypatch.setenv("LOCALAI_SHAPE", str(Path(__file__).parent / "fake_shape.py"))
+    monkeypatch.setattr(images, "SHAPE_HOME", tmp_path / "shapes")
+    (tmp_path / "shapes" / "models").mkdir(parents=True)
+    for f in images.SHAPE_FILES:
+        (tmp_path / "shapes" / "models" / f).write_bytes(b"x")
+    v = e.get("/api/cad", params={"project": name}).json()
+    assert v["shapes"]["ready"] and v["choice"]["shape"] == "code"
+    r = wait(e, e.post("/api/cad/picture", json=put).json()["job"])
+    assert r["state"] == "done", r["error"]
+    m = r["result"]
+    assert m["from_picture"] and m["measure"]["size"] == [40, 40, 40] and m["measure"]["closed"] and "guessed" in m["warnings"][0]
+    assert [x["name"] for x in e.get("/api/cad", params={"project": name}).json()["models"]] == ["fox"]
+    r = wait(e, e.post("/api/cad/picture", json={**put, "longest": 13}).json()["job"])
+    assert r["state"] == "failed" and "plain background" in r["error"]
+    assert e.post("/api/cad/picture", json={**put, "longest": 5000}).status_code in (400, 422)
+    assert e.post("/api/cad/remove", json={"project": name, "name": "fox"}).status_code == 200
+    assert e.get("/api/cad", params={"project": name}).json()["models"] == []
     assert e.post("/api/art/remove", json={"project": name, "name": "picture-1.png"}).json()["items"][0]["name"] != "picture-1.png"
     assert not (pj.root() / name / "art" / "picture-1.png").exists()

@@ -14,7 +14,9 @@ from . import business as biz
 from . import events, files, reminders
 
 SETTINGS = ".notify.json"
-DEFAULTS = {"lead": 15, "morning": "09:00", "checkins": ["08:00"], "events": True, "birthdays": True, "todos": True}
+DEFAULTS = {"lead": 15, "morning": "09:00", "checkins": ["08:00"], "events": True, "birthdays": True, "todos": True, "desktop": "titles"}
+DESKTOP = ("titles", "plain", "off")  # what the desktop notifier may show
+PLAIN = {"reminder": "⏰ A reminder", "event": "📅 An event", "birthday": "🎂 A birthday", "todo": "☐ A to-do", "checkin": "☀️ Your day"}
 LEADS = [0, 5, 10, 15, 30, 60, 120, 1440]  # minutes before an event
 STALE = timedelta(hours=12)  # when the computer was off, older things are not brought up
 KEEP = 300
@@ -30,6 +32,8 @@ def settings():
     out = {**DEFAULTS, **{k: d[k] for k in DEFAULTS if k in d}}
     if out["lead"] not in LEADS:
         out["lead"] = DEFAULTS["lead"]
+    if out["desktop"] not in DESKTOP:
+        out["desktop"] = "off"  # a broken file: show nothing
     return out
 
 
@@ -44,6 +48,8 @@ def save_settings(d):
         s["morning"] = clock(d["morning"], "Time for birthdays and to-dos") or DEFAULTS["morning"]
     if "checkins" in d:
         s["checkins"] = sorted({clock(t, "Check-in time") for t in d["checkins"][:8] if str(t).strip()})
+    if d.get("desktop") in DESKTOP:
+        s["desktop"] = d["desktop"]
     for k in ("events", "birthdays", "todos"):
         if k in d:
             s[k] = bool(d[k])
@@ -147,6 +153,15 @@ def refresh(now=None):
     t = now.timestamp()
     show = [x for x in d["items"] if not x["done"] and x["snooze"] <= t]
     return sorted(show, key=lambda x: -max(x["at"], x["snooze"]))
+
+
+def desktop():
+    """For the desktop notifier: titles, or only the kind of thing. Never notes, places or the day's summary."""
+    how = settings()["desktop"]
+    if how == "off":
+        return []
+    return [{"key": f"{x['id']}:{x['snooze']:g}", "tab": x["tab"], "title": x["title"] if how == "titles" else PLAIN.get(x["kind"], "Something")}
+            for x in refresh()]
 
 
 def _change(i, fn):

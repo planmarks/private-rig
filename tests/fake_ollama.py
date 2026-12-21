@@ -7,6 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MODELS = {"qwen3.5:4b": 3_300_000_000, "big:8b": 4_800_000_000}
 LAST_USER = []  # what the tests' programs last asked
 UNLOADED = []
+MODELS_USED = []  # the model of each chat call
+LOADED = None  # the models in memory; None: all of them
 
 
 def reply(b):
@@ -152,6 +154,8 @@ class H(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
 
     def do_GET(self):
+        if self.path == "/api/ps" and LOADED is not None:
+            return self._send([{"models": [{"name": k} for k in LOADED]}])
         self._send([{"models": [{"name": k, "size": v} for k, v in MODELS.items()]}])
 
     def do_POST(self):
@@ -165,6 +169,7 @@ class H(BaseHTTPRequestHandler):
             return self._send([{"done": True}])
         if b["model"] not in MODELS:
             return self._send([{"error": "model not found"}], 404)
+        MODELS_USED.append(b["model"])
         r = reply(b)
         text, why = r if isinstance(r, tuple) else (r, "stop")
         self._send([{"message": {"content": text}}, {"done": True, "done_reason": why}])

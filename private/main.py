@@ -63,6 +63,10 @@ async def guard(req: Request, call_next):
         if path == "/api/engineering/find":  # Engineering, with its own key: see engineering_find below
             if not _engineering_ok(req):
                 return JSONResponse({"detail": "Not allowed"}, 403)
+        elif path == "/api/desktop":  # the desktop notifier, with its own key: titles of what is due, nothing else
+            from app import desktop
+            if not desktop.allowed(req.headers.get("x-notify-key", "")):
+                return JSONResponse({"detail": "Not allowed"}, 403)
         elif path != "/api/login" and not auth.valid(token(req)):
             return JSONResponse({"detail": "Please log in"}, 401)
         if req.method == "POST" and not RAW.fullmatch(path):
@@ -447,7 +451,22 @@ async def models():
     except ask.Trouble as e:
         raise HTTPException(503, str(e))
     # per tool: its own choice, or "" when it follows Ask
-    return {"models": names, "chosen": ask.choose(names), "tools": ask.TOOLS, "per": ask.chosen_per_tool(names)}
+    return {"models": names, "chosen": ask.choose(names), "tools": ask.TOOLS, "per": ask.chosen_per_tool(names), "parallel": ask.parallel()}
+
+
+class Parallel(BaseModel):
+    parallel: bool
+
+
+@app.get("/api/parallel")
+def get_parallel():
+    return {"parallel": ask.parallel()}
+
+
+@app.post("/api/parallel")
+def set_parallel(b: Parallel):
+    ask.save_parallel(b.parallel)
+    return {"parallel": b.parallel}
 
 
 class Model(BaseModel):

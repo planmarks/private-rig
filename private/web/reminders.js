@@ -58,9 +58,11 @@ function notifyPanel(s) {
   p.append(el("h2", "Notifications"), el("p", "They appear under the bell, here and in Chat. Chat cannot read them. Snooze moves one to later.", "hint"));
   const read = fields(p, [["lead", "Tell me about events", { options: s.leads.map((m) => [String(m), LEAD_TEXT(m)]) }],
     ["morning", "Birthdays, all-day events and to-dos at", { type: "time" }],
-    ["events", "Events", { type: "checkbox" }], ["birthdays", "Birthdays", { type: "checkbox" }], ["todos", "To-dos due today", { type: "checkbox" }]],
+    ["events", "Events", { type: "checkbox" }], ["birthdays", "Birthdays", { type: "checkbox" }], ["todos", "To-dos due today", { type: "checkbox" }],
+    ["desktop", "On the desktop, also with the browser closed", { options: [["titles", "Show the title"], ["plain", "Show only what kind it is"], ["off", "Do not show"]] }]],
   { ...s, lead: String(s.lead) }, () => save());
   for (const i of Object.values(read.inputs)) i.onchange = () => save();
+  p.append(el("p", s.running ? "The desktop notifier is running." : "The desktop notifier is not running. It starts when you sign in to Ubuntu, after the installer has set it up.", "hint"));
   // check-ins: a summary of the day at set times
   p.append(el("h3", "Daily check-ins"), el("p", "At these times you get a short summary of your day: events, birthdays, to-dos and reminders.", "hint"));
   const times = el("div", undefined, "tools"), add = el("input");
@@ -79,7 +81,7 @@ function notifyPanel(s) {
   drawTimes();
   p.append(times, addRow);
   // the computer's own pop-ups, while this tab is open
-  if ("Notification" in window) {
+  if ("Notification" in window && !s.running) {  // the notifier does this better
     const st = el("p", "", "hint"), b = btn("Show them as desktop pop-ups too", async () => { await Notification.requestPermission(); desk(); });
     const desk = () => {
       b.hidden = Notification.permission !== "default";
@@ -93,7 +95,7 @@ function notifyPanel(s) {
   async function save() {
     const v = read();
     try {
-      Object.assign(s, await post("/api/notify/settings", { lead: Number(v.lead), morning: v.morning, events: v.events, birthdays: v.birthdays, todos: v.todos, checkins: s.checkins }));
+      Object.assign(s, await post("/api/notify/settings", { lead: Number(v.lead), morning: v.morning, events: v.events, birthdays: v.birthdays, todos: v.todos, desktop: v.desktop, checkins: s.checkins }));
       msg.textContent = "Saved."; msg.className = "";
       window.bellPoll?.();
     } catch (e) { msg.textContent = e.message; msg.className = "error"; }

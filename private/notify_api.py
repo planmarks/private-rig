@@ -4,6 +4,8 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from app import desktop
+
 from . import notify, reminders, store
 
 api = APIRouter(prefix="/api")
@@ -76,7 +78,14 @@ def today():
 
 @api.get("/notifications")
 def notifications():
-    return {"items": notify.refresh()}
+    return {"items": notify.refresh(), "desktop": desktop.running() and notify.settings()["desktop"] != "off"}
+
+
+@api.get("/desktop")
+def for_the_desktop():
+    """The desktop notifier asks here with its own key (see the guard in main.py)."""
+    desktop.since("", 0)  # notes that it is running
+    return {"items": notify.desktop()}
 
 
 class Snooze(BaseModel):
@@ -116,13 +125,14 @@ class Settings(BaseModel):
     events: bool = None
     birthdays: bool = None
     todos: bool = None
+    desktop: Literal["titles", "plain", "off"] = None  # type: ignore[assignment]
 
 
 @api.get("/notify/settings")
 def notify_settings():
-    return {**notify.settings(), "leads": notify.LEADS}
+    return {**notify.settings(), "leads": notify.LEADS, "running": desktop.running()}
 
 
 @api.post("/notify/settings")
 def notify_settings_save(b: Settings):
-    return {**notify.save_settings(b.model_dump(exclude_unset=True)), "leads": notify.LEADS}
+    return {**notify.save_settings(b.model_dump(exclude_unset=True)), "leads": notify.LEADS, "running": desktop.running()}

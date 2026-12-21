@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from . import avatar
+from . import avatar, home
 
 WORKSPACE = Path(os.environ.get("LOCALAI_WORKSPACE", "/srv/ai-workspace"))
 LIBRARY = Path(os.environ.get("LOCALAI_LIBRARY", "/srv/ai-library"))
@@ -51,6 +51,9 @@ SERVICES = {
 DEFAULTS["tickers"] = []
 DEFAULTS["speech"] = {"model": "small", "language": "", "preview": "small"}  # speech to text: a Whisper model, and the language ("" = detect)
 DEFAULTS["voice"] = {"model": "int8", "voice": "af_heart", "speed": 1.0}  # reading answers aloud: a Kokoro model, voice and speed
+DEFAULTS["parallel"] = False  # one model and one task at a time on the whole computer (app/turn.py)
+DEFAULTS["desktop"] = {"answers": True, "news": True, "geonews": True, "downloads": True}  # what the desktop notifier shows (app/desktop.py)
+DEFAULTS["home"] = home.clean([])  # the dashboard's tiles (app/home.py)
 DEFAULTS["avatar"] = dict(avatar.DEFAULTS)  # the avatar's look and behaviour (app/avatar.py)
 DEFAULTS["search"] = {
     "mode": "switch",
@@ -124,6 +127,9 @@ def load() -> dict:
             s["models"][k] = s["models"][older]
     s["context"] = saved.get("context", s["context"])
     s["tickers"] = saved.get("tickers", [])
+    s["home"] = home.clean(saved.get("home"))
+    s["parallel"] = saved.get("parallel") is True
+    s["desktop"].update({k: v for k, v in (saved.get("desktop") or {}).items() if k in s["desktop"] and isinstance(v, bool)})
     s["speech"].update({k: v for k, v in (saved.get("speech") or {}).items() if k in s["speech"] and isinstance(v, str)})
     s["voice"].update({k: v for k, v in (saved.get("voice") or {}).items() if k in s["voice"] and isinstance(v, (str, int, float))})
     s["avatar"] = avatar.clean(saved.get("avatar") if isinstance(saved.get("avatar"), dict) else {})

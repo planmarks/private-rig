@@ -40,6 +40,13 @@
       };
       row.append(sel); root.append(row);
     }
+    const prow = mk("label", "How AI tasks run", "tool"), ps = mk("select");
+    for (const [v, t] of [["", "One model, one task at a time"], ["1", "Several at once"]]) { const o = mk("option", t); o.value = v; ps.append(o); }
+    ps.value = r.parallel ? "1" : "";
+    ps.onchange = async () => {
+      try { await call("/api/parallel", { parallel: ps.value === "1" }); load("Saved."); } catch (e) { e.message === "locked" ? locked() : load(e.message, true); }
+    };
+    prow.append(ps); root.append(prow);
     const hint = "Food photos and lab report photos need a model that can read pictures. If the chosen one cannot, another downloaded one that can is used.";
     root.append(mk("p", hint, "hint"));
     if (!r.models.length) { msg = "No AI model is downloaded yet. Download one above."; bad = true; }

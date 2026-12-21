@@ -397,7 +397,7 @@ function drawJobs(list) {
   const box = $("p-jobs"); box.textContent = "";
   for (const j of list.filter((x) => x.what !== "chat")) {
     const row = el("div", undefined, "job");
-    row.append(el("span", undefined, "spin"), el("span", j.step), btn("Stop", act(() => post("/api/job/stop", { id: j.id })), "small"));
+    row.append(el("span", undefined, "spin"), el("span", j.step + (j.pct ? ` · ${j.pct} %` : "")), btn("Stop", act(() => post("/api/job/stop", { id: j.id })), "small"));
     box.append(row);
   }
 }
@@ -484,16 +484,20 @@ $("chat-clear").onclick = act(async () => {
 // ---------- settings
 $("go-projects").onclick = () => { if (cur) { showCenter("viewer"); $("eng-chat").hidden = false; } else { showCenter("viewer"); $("project").hidden = true; $("eng-welcome").hidden = false; } };
 $("go-settings").onclick = act(drawSettings);
+$("go-chat").onclick = () => { location.href = "http://localhost:8080/"; };
+$("go-space").onclick = () => { location.href = "http://localhost:8081/"; };
 async function drawSettings() {
   const s = await get("/api/settings");
   showCenter("settings"); $("eng-chat").hidden = true;
   const box = $("settings"); box.textContent = "";
-  box.append(el("h2", "Settings"));
+  const head = el("div", undefined, "side-head"), told = el("p", "", "hint"); told.setAttribute("role", "status");
+  head.append(el("h2", "Settings"), told); box.append(head);
+  const cols = el("div", undefined, "set-cols"), left = el("section"), right = el("section"); cols.append(left, right);
   if (s.problem) box.append(el("p", s.problem, "error"));
-  box.append(el("h3", "Which model does what"));
-  const grid = el("div", undefined, "grid2");
+  box.append(cols);
+  left.append(el("h3", "Which model does what"));
   for (const [task, label] of Object.entries(s.tasks)) {
-    const l = el("label", label), sel = el("select"); sel.id = "m-" + task; l.htmlFor = sel.id;
+    const l = el("label", undefined, "tool"), name = el("span", label), sel = el("select"); sel.id = "m-" + task;
     const none = el("option", task === "vision" ? "None: pictures are not read" : "Automatic"); none.value = ""; sel.append(none);
     for (const m of s.available) {
       if (task === "vision" && m.vision === false) continue;
@@ -501,20 +505,25 @@ async function drawSettings() {
     }
     sel.value = s.models[task] || "";
     sel.onchange = act(async () => { await post("/api/settings", { models: { ...s.models, [task]: sel.value } }); s.models[task] = sel.value; tell("Saved."); });
-    const now = el("small", task === "vision" && !s.chosen.vision ? "" : `Now: ${s.chosen[task] || "none"}`, "hint");
-    const cell = el("div"); cell.append(l, sel, now); grid.append(cell);
+    if (!s.models[task] && s.chosen[task]) none.textContent = `Automatic: ${s.chosen[task]}`;
+    l.append(name, sel); left.append(l);
   }
-  box.append(grid);
   const ctx = el("select"); ctx.id = "ctx";
   for (const n of [4096, 8192, 16384, 32768]) { const o = el("option", `${n / 1024}K tokens${n === 8192 ? " (suggested)" : ""}`); o.value = n; ctx.append(o); }
   ctx.value = s.context;
   ctx.onchange = act(async () => { await post("/api/settings", { context: +ctx.value }); tell("Saved."); });
-  const cl = el("label", "How much the model reads at once"); cl.htmlFor = "ctx";
-  box.append(cl, ctx, el("p", "More lets it read more of the project, but needs more memory and is slower. 8K suits a 4 GB graphics card.", "hint"));
+  const cl = el("label", undefined, "tool"); cl.append(el("span", "How much the model reads at once"), ctx);
+  const par = el("select"), pr = el("label", undefined, "tool"); par.id = "parallel";
+  for (const [v, t] of [["", "One model, one task at a time"], ["1", "Several at once"]]) { const o = el("option", t); o.value = v; par.append(o); }
+  par.value = s.parallel ? "1" : "";
+  par.onchange = act(async () => { await post("/api/settings", { parallel: par.value === "1" }); tell("Saved."); });
+  pr.append(el("span", "How AI tasks run"), par);
+  right.append(el("h3", "Tasks and memory"), pr, cl,
+    el("p", "One at a time suits 8 GB of memory: Engineering, Chat and My Space wait for each other. Choose the same in all three. Reading more at once needs more memory; 8K suits a 4 GB graphics card.", "hint"));
 
-  box.append(el("h3", "Download a model"));
+  left.append(el("h3", "Download a model"));
   const row = el("div", undefined, "tools"), name = el("input"); name.id = "pull-name"; name.placeholder = "qwen3.5:4b or hf.co/<user>/<repo>:Q4_K_M"; name.maxLength = 200;
-  const pl = el("label", "Model name"); pl.htmlFor = name.id;
+  name.setAttribute("aria-label", "Model name");
   const msg = el("p", "", "hint"); msg.setAttribute("role", "status");
   row.append(name, btn("Download", act(async () => {
     if (!name.value.trim()) return;
@@ -523,25 +532,24 @@ async function drawSettings() {
     msg.textContent = j && j.state === "done" ? "Downloaded." : j ? j.error : "";
     if (j && j.state === "done") drawSettings();
   }), "main"));
-  box.append(pl, row, msg, el("p", `Ollama downloads it, from ollama.com or from Hugging Face (GGUF files: hf.co/<user>/<repo>, with :Q4_K_M or another size after it). The suggested model for this computer is ${s.suggested}.`, "hint"));
+  left.append(row, msg, el("p", `Ollama downloads it, from ollama.com or from Hugging Face (GGUF files: hf.co/<user>/<repo>, with :Q4_K_M or another size after it). The suggested model for this computer is ${s.suggested}.`, "hint"));
 
-  box.append(el("h3", "What the AI may read"));
+  right.append(el("h3", "What the AI may read"));
   const lib = el("label", undefined, "check"), libBox = el("input"); libBox.type = "checkbox"; libBox.checked = s.library;
   libBox.onchange = act(async () => { await post("/api/settings", { library: libBox.checked }); tell("Saved."); });
-  lib.append(libBox, " The Library (the documents in Chat's Library)"); box.append(lib);
-  if (!s.linked) box.append(el("p", "My Space is not linked. Run the installer again to link it.", "hint"));
+  lib.append(libBox, " The Library (the documents in Chat's Library)"); right.append(lib);
+  if (!s.linked) right.append(el("p", "My Space is not linked. Run the installer again to link it.", "hint"));
   else {
-    box.append(el("p", "Folders of My Space it may search. About me, Companies, Inbox and Essays are never given.", "hint"));
+    right.append(el("p", "Folders of My Space it may search. About me, Companies, Inbox and Essays are never given.", "hint"));
     for (const [k, v] of Object.entries(s.folders)) {
       const l = el("label", undefined, "check"), c = el("input"); c.type = "checkbox"; c.checked = s.space.includes(k);
       c.onchange = act(async () => {
         const want = Object.keys(s.folders).filter((x) => (x === k ? c.checked : s.space.includes(x)));
         s.space = (await post("/api/settings", { space: want })).space; tell("Saved.");
       });
-      l.append(c, " " + v); box.append(l);
+      l.append(c, " " + v); right.append(l);
     }
   }
-  const told = el("p", "", "hint"); told.setAttribute("role", "status"); box.append(told);
   function tell(t) { told.textContent = t; }
 }
 
@@ -942,11 +950,41 @@ function drawProposal(box) {
   d.append(t); box.append(d);
 }
 
-// ---------- 3D models: the AI writes OpenSCAD code, OpenSCAD makes the STL
+// ---------- how far a job is: a bar with percent, the time, and for pictures the picture as it grows
+function progressBox() {
+  const box = el("div", undefined, "work"), bar = el("progress"), text = el("p"), img = el("img"), note = el("small", "A rough preview. It sharpens with each step.", "hint");
+  box.hidden = img.hidden = note.hidden = true; bar.max = 100; img.alt = "The picture so far"; text.setAttribute("role", "status");
+  box.append(bar, text, img, note);
+  const start = Date.now(), clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  let first = null;  // when the real work began: loading says nothing about how long the rest takes
+  return { box, show(j) {
+    box.hidden = false;
+    const p = j.pct, now = Date.now();
+    if (p == null) bar.removeAttribute("value"); else bar.value = p;
+    if (p >= 10 && !first) first = { at: now, p };
+    const left = first && p > first.p && p < 100 ? ((now - first.at) / (p - first.p)) * (100 - p) / 1000 : 0;
+    text.textContent = (p == null ? "" : `${p} % · `) + `${j.step} · ${clock((now - start) / 1000)}` + (left > 2 ? ` · about ${clock(left)} left` : "");
+    if (j.preview) { img.src = "data:image/png;base64," + j.preview; img.hidden = note.hidden = false; }
+  }, end() { box.hidden = true; } };
+}
+// a choice kept for this project
+function choiceRow(label, what, value, options) {
+  const l = el("label", undefined, "pick"), s = el("select");
+  for (const [v, t, off] of options) { const o = el("option", t); o.value = v; o.disabled = !!off; s.append(o); }
+  s.value = value;
+  if (s.selectedIndex < 0) s.value = "";
+  s.onchange = act(async () => { await post("/api/choices", { project: cur.card.name, [what]: s.value }); say("Saved for this project."); });
+  l.append(el("span", label), s);
+  return l;
+}
+const textModels = (c, what) => [["", c.usual[what] ? `As in Settings: ${c.usual[what]}` : "As in Settings"], ...c.models.map((m) => [m, m])];
+
+// ---------- 3D models: the AI writes OpenSCAD code, or TripoSR makes a shape from a picture
 let cadOpen = "", view3d = null;
 
-async function cadJob(path, body, after) {
-  const j = await waitJob(await startJob(path, { project: cur.card.name, ...body }), (x) => say(x.step));
+async function cadJob(path, body, after, prog) {
+  const j = await waitJob(await startJob(path, { project: cur.card.name, ...body }), (x) => (prog ? prog.show(x) : say(x.step)));
+  prog?.end();
   if (!j) return null;
   if (j.state === "failed") say(j.error, true);
   else say(after ? after(j.result) : "Done.");
@@ -961,7 +999,6 @@ async function drawCad() {
   if (tab !== "cad" || !cur || cur.card.name !== name) return;
   if (view3d) { view3d.destroy(); view3d = null; }
   box.textContent = "";
-  if (!d.installed) box.append(el("p", "OpenSCAD is not installed on this computer, so 3D models cannot be made yet. Install it with: sudo bash install.sh --cad", "notice"));
   if (!d.models.some((m) => m.name === cadOpen)) cadOpen = d.models.length ? d.models[0].name : "";
 
   // the models in this project
@@ -977,21 +1014,72 @@ async function drawCad() {
   if (cadOpen) await drawModel(box, name, cadOpen, d.installed);
 
   // a new one
-  const nw = el("div", undefined, "cad-new");
+  const nw = el("div", undefined, "cad-new"), byCode = el("div"), byPic = el("div"), way = el("div", undefined, "seg ways");
+  const show = (w) => { byCode.hidden = w !== "code"; byPic.hidden = w === "code"; for (const b of way.children) b.setAttribute("aria-selected", b.dataset.w === w); };
+  for (const [w, t] of [["code", "Exact part: AI writes CAD code"], ["picture", "Free shape: 3D from a picture"]]) {
+    const b = btn(t, act(async () => { show(w); await post("/api/choices", { project: name, shape: w }); })); b.dataset.w = w; way.append(b);
+  }
+  way.setAttribute("role", "group"); way.setAttribute("aria-label", "How the model is made");
   nw.append(el("h3", d.models.length ? "A new model" : "Make a 3D model"));
-  nw.append(el("p", "Describe the part with its sizes in millimetres. The AI writes OpenSCAD code, OpenSCAD makes the shape, and you can turn it around, change its sizes and export the STL. The code and the STL are kept in the project's cad folder.", "hint"));
+  nw.append(way, byCode, byPic); show(d.choice.shape);
+  drawFromPicture(byPic, d, name);
+  if (!d.installed) byCode.append(el("p", "OpenSCAD is not installed on this computer, so this way does not work yet. Install it with: sudo bash install.sh --cad", "notice"));
+  byCode.append(el("p", "Describe the part with its sizes in millimetres. The AI writes OpenSCAD code, OpenSCAD makes the shape, and you can turn it around, change its sizes and export the STL. The code and the STL are kept in the project's cad folder.", "hint"));
   const n = el("input"); n.id = "cad-name"; n.maxLength = 60; n.placeholder = "enclosure";
   const nl = el("label", "Name"); nl.htmlFor = n.id;
   const q = el("textarea"); q.id = "cad-ask"; q.rows = 3; q.maxLength = 4000;
   q.placeholder = "A box for an 80 × 50 mm board: 2 mm walls, 25 mm tall inside, four M3 posts 3 mm from the corners, a USB-C cut-out on one short side, and a lid that clicks on.";
   const ql = el("label", "What should it be?"); ql.htmlFor = q.id;
-  nw.append(nl, n, ql, q, btn("Make it", act(async () => {
+  const go = btn("Make it", act(async () => {
     if (!n.value.trim() || !q.value.trim()) return say("Give a name and a description.", true);
     if (d.models.some((m) => m.name.toLowerCase() === n.value.trim().toLowerCase()) && !(await question({ title: `Change ${n.value.trim()}?`, text: "A model with this name exists. Your description is taken as a change to it.", ok: "Change it" }))) return;
     cadOpen = n.value.trim();
     await cadJob("/api/cad/make", { name: n.value.trim(), request: q.value }, (m) => `Made ${m.name}: ${mm(m.measure.size)}.`);
-  }), "main"));
-  if (d.installed) box.append(nw);
+  }), "main");
+  go.disabled = !d.installed;
+  byCode.append(choiceRow("Model that writes the code", "cad", d.choice.cad, textModels(d.choice, "cad")), nl, n, ql, q, go);
+  box.append(nw);
+}
+
+// a picture made smaller, as PNG
+async function pngOf(url, px) {
+  const img = new Image(); img.src = url; await img.decode();
+  const k = Math.min(1, px / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas");
+  c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/png");
+}
+function drawFromPicture(box, d, project) {
+  box.append(el("p", "TripoSR turns one picture of an object into a 3D shape: good for figures, handles and models to look at, not for parts that must fit. The back is guessed. It runs on the processor, so it is slower than a picture.", "hint"));
+  if (!d.shapes.ready) box.append(el("p", `TripoSR is not installed${d.shapes.missing && d.shapes.missing !== "TripoSR" ? ` (${d.shapes.missing})` : ""}. Install it on this computer with: sudo bash install.sh --shapes`, "notice"));
+  const n = el("input"), nl = el("label", "Name"), side = el("input"), sl = el("label", "Longest side (mm)"), det = el("select"), dl = el("label", "Detail");
+  n.id = "shp-name"; n.maxLength = 60; n.placeholder = "figure"; nl.htmlFor = n.id;
+  side.id = "shp-side"; side.type = "number"; side.min = 5; side.max = 1000; side.value = 100; sl.htmlFor = side.id;
+  det.id = "shp-detail"; dl.htmlFor = det.id;
+  for (const [v, t] of [["fine", "Fine"], ["quick", "Quick, uses less memory"]]) { const o = el("option", t); o.value = v; det.append(o); }
+  const pic = el("img", undefined, "shp-pic"), file = el("input"), from = el("select"), prog = progressBox();
+  let png = "", note = "";
+  const set = act(async (url, what) => { png = await pngOf(url, 768); note = what; pic.src = png; pic.hidden = false; });
+  pic.hidden = true; pic.alt = "The picture the shape is made from";
+  file.type = "file"; file.accept = "image/png,image/jpeg,image/webp"; file.setAttribute("aria-label", "A picture from this computer");
+  file.onchange = async () => { const f = file.files[0]; if (!f) return; const u = URL.createObjectURL(f); from.value = ""; await set(u, "From the picture " + f.name); URL.revokeObjectURL(u); };
+  from.setAttribute("aria-label", "A picture from the Art tab");
+  from.append(Object.assign(el("option", "Or a picture from the Art tab…"), { value: "" }));
+  get("/api/art", { project }).then((a) => { for (const x of a.items.filter((i) => i.name.endsWith(".png"))) { const o = el("option", x.name); o.value = x.name; o.item = x; from.append(o); } }).catch(() => {});
+  from.onchange = act(async () => { const o = from.selectedOptions[0]; if (!o.item) return; file.value = ""; await set(await artUrl(project, o.item), "From " + o.value); });
+  const src = el("div", undefined, "tools"); src.append(file, from);
+  const row = el("div", undefined, "pick3"), cell = (l, i) => { const c = el("div"); c.append(l, i); row.append(c); };
+  cell(nl, n); cell(sl, side); cell(dl, det);
+  const go = btn("Make the shape", act(async () => {
+    if (!n.value.trim()) return say("Give the model a name.", true);
+    if (!png) return say("Choose a picture first.", true);
+    if (d.models.some((m) => m.name.toLowerCase() === n.value.trim().toLowerCase()) && !(await question({ title: `Replace ${n.value.trim()}?`, text: "A model with this name exists. A shape made from a picture is replaced; a model made with code is kept.", ok: "Replace it" }))) return;
+    const nm = n.value.trim(); go.disabled = true;
+    const r = await cadJob("/api/cad/picture", { name: nm, picture: png, longest: +side.value || 100, detail: det.value, note }, (m) => `Made ${m.name}: ${mm(m.measure.size)}.`, prog).finally(() => { go.disabled = false; });
+    if (r) { cadOpen = nm; await drawCad(); }
+  }), "main");
+  go.disabled = !d.shapes.ready;
+  box.append(el("p", "Use a picture of one object, whole, on a plain background, seen a little from above.", "hint"), src, pic, row, go, prog.box);
 }
 
 async function drawModel(box, project, name, installed) {
@@ -1045,7 +1133,7 @@ async function drawModel(box, project, name, installed) {
   }), "danger"));
   sec.append(t);
 
-  if (installed) {
+  if (installed && !m.from_picture) {
     // sizes: no AI needed
     if (m.params.length) {
       const f = el("form", undefined, "cad-params"); f.append(el("h4", "Sizes and options"));
@@ -1595,21 +1683,26 @@ async function svgToPng(url, px) {
   c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL("image/png");
 }
-async function artJob(path, body, log, after) {
-  log.hidden = false; log.textContent = "";
-  const j = await waitJob(await startJob(path, { project: cur.card.name, ...body }), (x) => { say(x.step); if (x.partial) log.textContent = x.partial; });
-  log.hidden = true;
+async function artJob(path, body, prog, after) {
+  const j = await waitJob(await startJob(path, { project: cur.card.name, ...body }), prog.show);
+  prog.end();
   if (!j) return null;
   if (j.state === "failed") say(j.error, true); else say(after(j.result));
   await refresh(); await drawArt();
   return j.state === "done" ? j.result : null;
+}
+let artNew = "";
+function bigPicture(url, name) {
+  const dl = el("dialog", undefined, "big"), im = el("img"); im.src = url; im.alt = name;
+  dl.append(im, btn("Close", () => dl.close())); dl.onclose = () => dl.remove();
+  document.body.append(dl); dl.showModal();
 }
 async function drawArt() {
   const name = cur.card.name, box = $("art");
   const d = await get("/api/art", { project: name });
   if (tab !== "art" || !cur || cur.card.name !== name) return;
   box.textContent = "";
-  const log = el("pre", undefined, "fw-log"); log.hidden = true;
+  const lprog = progressBox(), pprog = progressBox();
 
   // logos
   const ls = el("section", undefined, "cad-change"), lq = el("textarea"), ll = el("label", "Logo: what should it show? (optional)"), cnt = el("select");
@@ -1618,8 +1711,8 @@ async function drawArt() {
   for (const n of [1, 2, 3]) { const o = el("option", n === 1 ? "1 logo" : `${n} logos, each a different idea`); o.value = n; cnt.append(o); }
   cnt.setAttribute("aria-label", "How many logos");
   const lt = el("div", undefined, "tools");
-  lt.append(cnt, btn("Draw logos", act(() => artJob("/api/art/logo", { request: lq.value, count: +cnt.value }, log, (r) => `Drew ${r.made.join(", ")}.`)), "main"));
-  ls.append(el("h3", "Logo"), el("p", "The AI draws the logo as SVG: sharp at any size and the name spelled right. You can download it as SVG or PNG, or edit the SVG.", "hint"), ll, lq, lt);
+  lt.append(cnt, btn("Draw logos", act(() => artJob("/api/art/logo", { request: lq.value, count: +cnt.value }, lprog, (r) => `Drew ${r.made.join(", ")}.`)), "main"));
+  ls.append(el("h3", "Logo"), el("p", "The AI draws the logo as SVG: sharp at any size and the name spelled right. You can download it as SVG or PNG, or edit the SVG.", "hint"), choiceRow("Model that draws logos", "logo", d.choice.logo, textModels(d.choice, "logo")), ll, lq, lt, lprog.box);
   box.append(ls);
 
   // pictures
@@ -1628,10 +1721,16 @@ async function drawArt() {
   pq.placeholder = "The device on a wooden workbench, soft daylight, product photo.";
   ps.append(el("h3", "Pictures and mockups"));
   const im = d.images || {};
-  if (!im.ready) ps.append(el("p", im.problem || `The image model is not installed${im.missing ? ` (${im.missing})` : ""}. Install it on this computer with: sudo bash install.sh --images`, "notice"));
-  else ps.append(el("p", `${im.model}. A picture takes about 1–3 minutes on this graphics card; the chat models are set aside meanwhile.`, "hint"));
+  if (!im.ready) ps.append(el("p", im.problem || `No image model is installed${im.missing ? ` (${im.missing})` : ""}. Install it on this computer with: sudo bash install.sh --images`, "notice"));
+  else {
+    const best = im.models.find((m) => m.ready);
+    ps.append(el("p", "The chat models are set aside while a picture is made.", "hint"),
+      choiceRow("Model that makes pictures", "image", d.choice.image, [["", `Automatic: ${best.label}`], ...im.models.map((m) => [m.id, `${m.label}: ${m.ready ? m.note : "not installed"}`, !m.ready])]));
+  }
   const size = el("select"); size.setAttribute("aria-label", "Size");
   for (const v of d.sizes) { const o = el("option", v.replace("x", " × ") + " px"); o.value = v; size.append(o); }
+  size.value = d.choice.image === "sd-turbo" ? "512x512" : "768x768";
+  ps.querySelector(".pick select")?.addEventListener("change", (ev) => { size.value = ev.target.value === "sd-turbo" ? "512x512" : "768x768"; });
   const en = el("input"), enl = el("label", "Let the AI add the project's details to the description"); en.type = "checkbox"; en.checked = true; en.id = "art-enrich"; enl.htmlFor = en.id;
   const seed = el("input"), sl = el("label", "Seed (empty: new each time)"); seed.id = "art-seed"; seed.inputMode = "numeric"; seed.maxLength = 10; sl.htmlFor = seed.id;
   ps.append(pl, pq);
@@ -1650,14 +1749,21 @@ async function drawArt() {
     if (pq.value.trim().length < 3) return say("Describe the picture.", true);
     const body = { request: pq.value, size: size.value, enrich: en.checked, seed: seed.value.trim() ? +seed.value : -1 };
     if (artStart) Object.assign(body, { start: artStart.png, strength: +strength.value });
-    const r = await artJob("/api/art/picture", body, log, (x) => `Drew ${x.name}${x.seconds ? ` in ${x.seconds} s` : ""}.`);
-    if (r) artStart = null;
+    const r = await artJob("/api/art/picture", body, pprog, (x) => `Drew ${x.name}${x.seconds ? ` in ${x.seconds} s` : ""}.`);
+    if (r) { artStart = null; artNew = r.name; await drawArt(); $("art-new")?.scrollIntoView({ block: "nearest" }); }
   }), "main"));
   const opts = el("div", undefined, "tools"); opts.append(en, enl);
   const so = el("div", undefined, "tools"); so.append(sl, seed);
   if (im.ready) ps.append(opts, so, pt);
   ps.append(el("small", "Tip: in the 3D models tab, “Make it look real…” starts a picture from a model's render, so the shape stays close to your design.", "hint"));
-  box.append(ps, log);
+  ps.append(pprog.box);
+  const fresh = d.items.find((x) => x.name === artNew);
+  if (fresh) {  // the picture just made, large
+    const f = el("figure", undefined, "art-new"), im2 = el("img"); f.id = "art-new"; im2.alt = fresh.request;
+    im2.src = await artUrl(name, fresh); im2.onclick = () => bigPicture(im2.src, fresh.name);
+    f.append(im2, el("figcaption", `${fresh.name}: click it to see it full size.`, "hint")); ps.append(f);
+  }
+  box.append(ps);
 
   // what the project has
   box.append(el("h3", "In this project"));
@@ -1666,7 +1772,7 @@ async function drawArt() {
   for (const x of d.items) {
     const card = el("figure", undefined, "art-card"), img = el("img"), cap = el("figcaption"), t = el("div", undefined, "tools");
     img.alt = `${x.kind}: ${x.request || x.name}`; img.loading = "lazy";
-    artUrl(name, x).then((u) => { img.src = u; }).catch(() => {});
+    artUrl(name, x).then((u) => { img.src = u; img.onclick = () => bigPicture(u, x.name); }).catch(() => {});
     cap.append(el("strong", x.name), el("small", ` · ${x.kind} · ${when(x.time)}`, "hint"));
     if (x.request) cap.append(el("p", x.request, "hint"));
     if (x.notes) cap.append(el("p", x.notes, "hint"));
