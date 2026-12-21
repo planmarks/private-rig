@@ -203,7 +203,10 @@ def test_page_has_the_speaker():
     page = out.get("/").text
     assert 'id="voice-on"' in page and 'src="/voice.js"' in page and 'id="vo-voice"' in page
     assert page.index('id="voice-on"') < page.index('id="rec"')  # next to Rec
-    assert "media-src blob:" in r.headers["content-security-policy"]  # the voice plays from memory
+    assert "media-src blob:" in r.headers["content-security-policy"]
+    # each answer has its own button: read aloud, pause, continue
+    assert "function voAddButton" in r.text and "voPause" in r.text and "voResume" in r.text
+    assert "voAddButton(box, r.text)" in out.get("/app.js").text and ".vo-play" in out.get("/style.css").text  # the voice plays from memory
 
 
 def test_page_has_the_avatar():

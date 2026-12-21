@@ -1,8 +1,9 @@
 "use strict";
 // ---------- reading answers aloud with Kokoro, on this computer. The speaker button next to Rec turns it on and off.
 // An answer is cut into pieces of whole sentences; the next two are made while one plays.
+// Each answer has its own button at the bottom: read it aloud, pause, continue.
 
-const VO = { on: false, n: 0, audio: new Audio(), stop: null };
+const VO = { on: false, n: 0, audio: new Audio(), stop: null, box: null, paused: false };  // box: the answer being read
 try { VO.on = localStorage.getItem("voice") === "1"; } catch { /* off */ }
 
 function voButton() {
@@ -15,7 +16,54 @@ function voStop() {
   VO.audio.pause();
   VO.audio.removeAttribute("src");
   VO.stop?.();
+  VO.box = null; VO.paused = false;
   $("voice-on").classList.remove("speaking");
+  voMark();
+}
+
+// ---------- the button under each answer
+const VO_LOOK = { idle: ["Read aloud", "Read this answer aloud"], playing: ["Pause", "Pause the reading"], paused: ["Continue", "Continue the reading"] };
+function voMark() {
+  for (const b of document.querySelectorAll("#messages .vo-play")) {
+    const state = b.parentElement !== VO.box ? "idle" : VO.paused ? "paused" : "playing";
+    if (b.dataset.state === state) continue;
+    b.dataset.state = state;
+    b.lastChild.textContent = VO_LOOK[state][0];
+    b.setAttribute("aria-label", VO_LOOK[state][1]);
+  }
+}
+function voAddButton(box, text) {
+  if (!text?.trim()) return;
+  const b = el("button", undefined, "vo-play");
+  b.type = "button";
+  b.append(el("span", undefined, "icon"), el("span", VO_LOOK.idle[0]));
+  b.dataset.state = "idle";
+  b.setAttribute("aria-label", VO_LOOK.idle[1]);
+  b.onclick = () => {
+    if (VO.box !== box) { voSpeak(text, true, box); return; }
+    if (VO.paused) voResume(); else voPause();
+  };
+  box.append(b);
+  voMark();
+}
+function voPause() {
+  VO.paused = true;
+  VO.audio.pause();
+  $("voice-on").classList.remove("speaking");
+  voMark();
+}
+function voResume() {
+  VO.paused = false;
+  $("voice-on").classList.add("speaking");
+  if (VO.audio.getAttribute("src")) voGo();  // else the next piece starts by itself when it is ready
+  voMark();
+}
+function voGo() {
+  VO.audio.play().catch((e) => {
+    if (e.name === "AbortError") return;  // paused again before it started
+    spSay(e.name === "NotAllowedError" ? "The browser did not allow the sound. Click the page once, then try again." : "This browser could not play the voice.");
+    VO.stop?.();
+  });
 }
 async function voPiece(text, voice = "") {
   let r;
@@ -35,21 +83,20 @@ function voPlay(blob, my) {
     VO.stop = end;
     VO.audio.onended = VO.audio.onerror = end;
     VO.audio.src = url;
-    VO.audio.play().catch((e) => {
-      spSay(e.name === "NotAllowedError" ? "The browser did not allow the sound. Click the page once, then try again." : "This browser could not play the voice.");
-      end();
-    });
+    if (!VO.paused) voGo();  // paused: it waits for Continue
   });
 }
-// called with each new answer; does nothing while the speaker is off
-async function voSpeak(text, force) {
+// called with each new answer (and its message, for its button); does nothing while the speaker is off
+async function voSpeak(text, force, box = null) {
   if (!(VO.on || force || (typeof avSpeaks === "function" && avSpeaks())) || !text) return;
   voStop();
   const my = VO.n;
+  VO.box = box;
+  voMark();
   let parts;
   try { ({ pieces: parts } = await api("/api/voice/pieces", { text: text.slice(0, 60000) })); } catch (e) { spSay(e.message); return; }
   if (my !== VO.n || !parts.length) return;
-  $("voice-on").classList.add("speaking");
+  if (!VO.paused) $("voice-on").classList.add("speaking");
   const made = [];  // the computer makes one at a time; two wait ready, so it never stands still
   const ahead = (i) => { if (i < parts.length && !made[i]) (made[i] = voPiece(parts[i])).catch(() => {}); };  // its error is shown when its turn comes
   for (let i = 0; i < parts.length; i++) {
@@ -64,6 +111,7 @@ async function voSpeak(text, force) {
     if (my !== VO.n) return;
   }
   $("voice-on").classList.remove("speaking");
+  VO.box = null; voMark();
   if (chatId) setTimeout(loadChats, 25000);  // the chat gets its title after the reading
 }
 $("voice-on").onclick = async () => {

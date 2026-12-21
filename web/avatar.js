@@ -89,7 +89,7 @@ function avDo(activity) {
   AV.activity = activity;
   AV.visi[activity]();
 }
-const avTalking = () => !VO.audio.paused || $("voice-on").classList.contains("speaking");
+const avTalking = () => !VO.audio.paused || ($("voice-on").classList.contains("speaking") && !VO.paused);  // paused: it listens again
 function avTick() {
   AV.raf = requestAnimationFrame(avTick);
   if ($("chat").hidden && AV.listening) avListen(false);  // another page: the microphone is let go

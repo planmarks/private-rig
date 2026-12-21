@@ -266,6 +266,12 @@ iframe.space { display:block; width:100%; height:120px; border:0; border-radius:
 #voice-on[aria-pressed=false] .w1, #voice-on[aria-pressed=false] .w2, #voice-on[aria-pressed=true] .x { display:none; }
 #voice-on.speaking .w1 { animation:vo-wave 1.1s ease-in-out infinite; } #voice-on.speaking .w2 { animation:vo-wave 1.1s ease-in-out .25s infinite; }
 @keyframes vo-wave { 50% { opacity:.25; } }
+/* the button under an answer: read it aloud, pause, continue */
+.msg .vo-play { display:flex; align-items:center; gap:8px; min-height:34px; margin-top:12px; padding:4px 14px 4px 10px; font-size:.88em; font-weight:500; color:var(--soft); background:var(--grey); border-color:transparent; box-shadow:none; }
+.msg .vo-play:hover { color:var(--ink); }
+.msg .vo-play[data-state=playing], .msg .vo-play[data-state=paused] { color:var(--main); background:color-mix(in srgb, var(--main) 16%, transparent); }
+.vo-play .icon { width:0; height:0; border-style:solid; border-width:6px 0 6px 10px; border-color:transparent transparent transparent currentColor; }
+.vo-play[data-state=playing] .icon { width:10px; height:12px; border:0; border-left:3.5px solid currentColor; border-right:3.5px solid currentColor; }
 @media (prefers-reduced-motion:reduce) { #voice-on.speaking .w1, #voice-on.speaking .w2 { animation:none; } }
 .tool input[type=range] { width:auto; min-width:46%; max-width:60%; min-height:0; padding:0; border:0; background:none; accent-color:var(--main); box-shadow:none; }
 #vo-speed-n { font-weight:500; color:var(--soft); margin-left:6px; } #vo-try { margin-top:12px; }

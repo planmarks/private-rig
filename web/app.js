@@ -352,7 +352,7 @@ $("ask").addEventListener("submit", async (ev) => {
     else {
       showAnswer(box, r);
       tell("answer", r.text);
-      voSpeak(r.text);
+      voSpeak(r.text, false, box);
       turn({ role: "user", text, tool: used }, { role: "ai", ...answerOf(r) });
       if (text) history.push(...pair(text, r.text));
       if (r.space && no === chatNo) await spaceTurn(addMsg("ai"), r.space, r.space, "space", true);  // the My Space part
@@ -395,6 +395,7 @@ function showAnswer(box, r) {
       const b = el("button", "Open the Geonews map");
       b.type = "button"; b.onclick = () => geoShow(r.events?.[0]); box.append(b);
     }
+    if (typeof voAddButton === "function") voAddButton(box, r.text);  // read aloud, pause, continue
 }
 
 // Saved chats. The first question and answer stay only on the page; from the second question on, the chat is saved.
@@ -489,7 +490,7 @@ async function openChat(id) {
     if (no !== chatNo) return;
     if (r.tool === "space") await spaceTurn(box, q.text.slice(0, 1000), q.text, q.tool, true);
     else {
-      showAnswer(box, r); voSpeak(r.text); if (q?.text) history.push(...pair(q.text, r.text));
+      showAnswer(box, r); voSpeak(r.text, false, box); if (q?.text) history.push(...pair(q.text, r.text));
       if (r.space && no === chatNo) await spaceTurn(addMsg("ai"), r.space, r.space, "space", true);
     }
   } catch (e) { if (no !== chatNo) return; box.textContent = ""; box.append(el("p", e.message, "error")); }
