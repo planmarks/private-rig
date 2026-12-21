@@ -324,11 +324,19 @@ if [ "$SHAPES" ]; then
     git init -q "$D/shapes/TripoSR"
     git -C "$D/shapes/TripoSR" fetch -q --depth 1 https://github.com/VAST-AI-Research/TripoSR 107cefdc244c39106fa830359024f6a2f1c78871
     git -C "$D/shapes/TripoSR" -c advice.detachedHead=false checkout -q 107cefdc244c39106fa830359024f6a2f1c78871
-    python3 -m venv "$D/shapes/venv"
+    # its own Python 3.12, apart from Ubuntu's: TripoSR's packages do not exist for the newest Python versions
+    rm -rf "$D/shapes/uv" "$D/shapes/python"
+    python3 -m venv "$D/shapes/uv"
+    "$D/shapes/uv/bin/pip" install -q --disable-pip-version-check --no-cache-dir uv==0.14.0
+    UV="$D/shapes/uv/bin/uv --no-config --no-cache --quiet"
+    export UV_PYTHON_INSTALL_DIR="$D/shapes/python"
+    $UV python install --no-bin 3.12
+    $UV venv --managed-python --python 3.12 "$D/shapes/venv"
     # on the processor: small graphics cards do not have the 6 GB it wants
-    "$D/shapes/venv/bin/pip" install -q --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu
-    "$D/shapes/venv/bin/pip" install -q --no-cache-dir transformers==4.46.3 omegaconf==2.3.0 einops==0.8.0 trimesh==4.5.3 \
-      scikit-image==0.24.0 onnxruntime==1.20.1 pillow
+    $UV pip install --python "$D/shapes/venv/bin/python" --extra-index-url https://download.pytorch.org/whl/cpu \
+      --index-strategy unsafe-best-match -r system/triposr-requirements.txt
+    "$D/shapes/venv/bin/python" -c "import torch, transformers, onnxruntime, skimage, trimesh, omegaconf, einops" \
+      || { echo "TripoSR's packages are installed but do not start. Send this output."; exit 1; }
     chmod -R go+rX "$D/shapes"
     echo "$SHAPEV" > "$D/shapes/version"
   fi

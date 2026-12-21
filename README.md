@@ -689,8 +689,8 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - PlatformIO (`--firmware`) is installed from PyPI, and the chip tools it needs from PlatformIO's registry, while the
   installer runs. Building and uploading are offline after that.
 - 3D from a picture (`--shapes`): TripoSR's code from GitHub (VAST-AI-Research) and its model from Hugging Face
-  (stabilityai), a small background remover from GitHub (rembg), and PyTorch and other Python packages from
-  pytorch.org and PyPI, while the installer runs. Making shapes is offline after that.
+  (stabilityai), a small background remover from GitHub (rembg), its own Python 3.12 from GitHub
+  (python-build-standalone), and PyTorch and other Python packages from pytorch.org and PyPI, while the installer runs. Making shapes is offline after that.
 - The image models (`--images`): stable-diffusion.cpp from its GitHub release, and the Z-Image Turbo and SD-Turbo files
   from Hugging Face (leejet, Comfy-Org, unsloth, Green-Sky), each checked against its published SHA-256, while the installer runs.
   Making pictures is offline after that.
