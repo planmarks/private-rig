@@ -13,8 +13,8 @@ ROOT = config.WORKSPACE / "knowledge"
 TRASH = ".trash"
 # folders the page is built around; they cannot be moved or deleted
 TOP = {"inbox": "Inbox", "me": "About me", "documents": "Documents", "essays": "Essays", "notes": "Notes",
-       "portfolio": "Portfolio", "business": "Companies", "work": "Work", "projects": "Projects"}
-SPACES = {"inbox": ["inbox"], "personal": ["me", "documents", "essays", "notes"],
+       "topics": "Topics", "portfolio": "Portfolio", "business": "Companies", "work": "Work", "projects": "Projects"}
+SPACES = {"inbox": ["inbox"], "personal": ["me", "documents", "essays", "notes", "topics"],
           "business": ["business", "portfolio", "work", "projects"]}
 EDIT = {"md", "txt", "csv"}
 MAX = 500_000_000

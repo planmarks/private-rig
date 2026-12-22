@@ -41,7 +41,9 @@ PLAN_SCHEMA = {"type": "object", "properties": {"phrases": {"type": "array", "it
 
 
 def tops_of(scope):
-    """The folders a choice stands for. 'company:ID' means one company only."""
+    """The folders a choice stands for. 'company:ID' means one company only. A topic's files can be anywhere."""
+    if scope.startswith("topic:"):
+        return SCOPES["both"]
     if scope in SCOPES:
         return SCOPES[scope]
     return [business.folder(scope.removeprefix("company:"))]
@@ -246,13 +248,14 @@ def _old(path):
     return any(re.match(r"old\b", p.lower()) for p in path.split("/"))
 
 
-def find(question, phrases, scope, room=TOTAL, tops=None):
-    """The best passages from the chosen part of My Space, as [{path, time, old, text}]. tops, if given, are the folders."""
+def find(question, phrases, scope, room=TOTAL, tops=None, only=None):
+    """The best passages from the chosen part of My Space, as [{path, time, old, text}]. tops, if given, are the folders.
+    only, if given, are the files of a topic: its page comes too."""
     tops = tops or tops_of(scope)
     own = words(question)
     extra = [w for w in words(" ".join(phrases)) if w not in own]
-    rows = store.passages_from(own + extra, tops)
-    about = store.named(tops, ("about me", "about my business", "personal profile", "company profile"))
+    rows = store.passages_from(own + extra, tops, only=only)
+    about = [] if only is not None else store.named(tops, ("about me", "about my business", "personal profile", "company profile"))
     scored = []
     texts = [(p, body, split(body)) for p, body in rows]
     size = {p: len(parts) for p, _, parts in texts}
@@ -272,6 +275,8 @@ def find(question, phrases, scope, room=TOTAL, tops=None):
                 scored.append((s * (OLD if _old(path) else 1), path, i, part))
     scored.sort(key=lambda x: -x[0])
     scored = [x for x in scored if x[0] >= scored[0][0] * 0.15]  # weak matches only confuse small models
+    # a topic's own page always; its files' beginnings only for a question that finds little, such as "sum it up"
+    about += [(p, store.body(p)[:PASSAGE * 2]) for p in (only or [])[:30 if len(scored) < 3 else 1]]
     for path, body in about:
         parts = split(body)
         if parts:
@@ -281,7 +286,7 @@ def find(question, phrases, scope, room=TOTAL, tops=None):
         if (path, i) in seen or per.get(path, 0) >= PER_FILE or used + len(part) + len(path) + 60 > room:
             continue
         # checked again here: only files that still exist, in the chosen part
-        if not any(path.startswith(t + "/") for t in tops):
+        if not any(path.startswith(t + "/") for t in tops) or (only is not None and path not in only):
             continue
         try:
             p = files.locate(path)
@@ -324,6 +329,18 @@ async def _model(tool="ask"):
     return model
 
 
+def _topic(question, scope):
+    """The files to read if a topic was chosen, or is named in the question: "in my House renovation topic". Else None."""
+    from . import topics
+    if scope.startswith("topic:"):
+        return topics.paths(scope.removeprefix("topic:"))
+    t = topics.named(question)
+    if not t:
+        return None
+    tops = tops_of(scope)
+    return [p for p in topics.paths(t[1]) if any(p.startswith(x + "/") for x in tops)]
+
+
 async def answer(question, scope, turns, draft="", embed=False):
     """Yields dicts for the page: step, text, done or error."""
     try:
@@ -333,6 +350,7 @@ async def answer(question, scope, turns, draft="", embed=False):
                 yield e
             return
         from . import facts
+        only = await run_in_threadpool(_topic, question, scope)
         lists, plain = await run_in_threadpool(facts.find, question, turns[-1][0] if turns else "", scope)
         exact = await run_in_threadpool(facts.sources, lists)
         if plain:  # code counts better than a model
@@ -347,11 +365,12 @@ async def answer(question, scope, turns, draft="", embed=False):
         yield {"step": "Looking in your files"}
         # a follow-up such as "and when was it?" needs the words of the question before it
         before = [turns[-1][0]] if turns else []
-        found = await run_in_threadpool(find, question, phrases + before, scope, TOTAL - sum(len(s["text"]) for s in exact))
+        found = await run_in_threadpool(find, question, phrases + before, scope, TOTAL - sum(len(s["text"]) for s in exact), None, only)
         found = exact + found
-        unread = await run_in_threadpool(store.unread, tops_of(scope))
+        unread = await run_in_threadpool(store.unread, tops_of(scope), only)
         if not found:
-            yield {"text": "I found nothing about this in the chosen files. Try other words, or choose Both."}
+            yield {"text": "I found nothing about this in the chosen files. Try other words, or choose Both." if only is None else
+                   "This topic has no files with text that I can read yet."}
             yield {"done": True, "sources": [], "unread": unread, "cut": False}
             return
         sources = [{"n": i, "path": f["path"], "time": f["time"], "old": f["old"], "text": f["text"], "part": f.get("part", "")}

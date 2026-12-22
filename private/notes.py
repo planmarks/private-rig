@@ -18,9 +18,10 @@ import re
 import time
 from datetime import datetime
 
-from . import files, store
+from . import files, links, store
 
 DIR = "notes"
+PLACES = ("notes/", "topics/")  # topic pages are read and saved like notes, see topics.py
 MOST = 3000  # notes listed
 BIG = store.SMALL  # the largest note
 TAG = re.compile(r"[^\W_][\w/-]{0,39}")
@@ -110,6 +111,8 @@ def _date(created, p):
 
 def _plain(body):
     """Body text without Markdown marks, for previews."""
+    for x in reversed(links.parse(body)):
+        body = body[:x.start] + x.name + body[x.end:]
     t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", body)
     t = re.sub(r"^#{1,6} ", "", t, flags=re.M)
     t = re.sub(r"^\s*[-*+] \[ \] ?", "\u2610 ", t, flags=re.M)  # checkboxes as boxes
@@ -158,7 +161,7 @@ def tags():
 
 
 def _check(path):
-    if not path.startswith(DIR + "/") or not path.lower().endswith(".md"):
+    if not path.startswith(PLACES) or not path.lower().endswith(".md"):
         raise files.Bad("That is not a note.")
     p = files.locate(path)
     if not p.is_file():
@@ -171,7 +174,8 @@ def get(path):
     raw, n = _read(p)
     made = _date(n["created"], p)
     return {"path": path, "title": n["title"] or p.stem, "created": n["created"] or time.strftime(STAMP, time.localtime(made)),
-            "tags": n["tags"], "body": n["body"], "hash": store.sha(raw), "changed": p.stat().st_mtime}
+            "tags": n["tags"], "body": n["body"], "hash": store.sha(raw), "changed": p.stat().st_mtime,
+            "links": links.of(path, n["body"])}
 
 
 def _title(v):
@@ -193,15 +197,15 @@ def _body(v):
     return b
 
 
-def create(title, body, tags_):
+def create(title, body, tags_, folder=DIR):
     title, body, tg = _title(title), _body(body), clean_tags(tags_)
     if not title and not body.strip():
         raise files.Bad("Write a title or some text first.")
     created = time.strftime(STAMP)
-    top = files.locate(DIR, exists=False)
-    top.mkdir(exist_ok=True)
-    path = files.new_note(DIR, _file_name(title, created), compose(created, tg, title, body))
+    files.locate(folder, exists=False).mkdir(exist_ok=True)
+    path = files.new_note(folder, _file_name(title, created), compose(created, tg, title, body))
     store.keep(path, files.locate(path).read_bytes())
+    store.set_links(path, body)
     store.wake()
     return get(path)
 
@@ -222,15 +226,11 @@ def update(path, hash_, title, body, tags_):
         store.keep(path, old)
         files.save(path, new)
         store.keep(path, new)
+    store.set_links(path, body)
     want = _file_name(title, created)
     same = re.sub(r" \(\d+\)$", "", p.stem).lower() == want[:-3].lower()  # "Title (2).md" is still "Title"
     if title and not same:
-        with store._scan:  # so the watcher does not see the note in two places
-            moved = files.move(path, path.rpartition("/")[0], files.free_name(p.parent, want))
-            if moved != path:
-                store.forget(moved, ("files", "docs"))
-                store.moved(path, moved)
-        path = moved
+        path, _ = links.move(path, path.rpartition("/")[0], files.free_name(p.parent, want))
     store.wake()
     return get(path)
 
@@ -240,6 +240,7 @@ def _write(path, old, new):
         store.keep(path, old)
         files.save(path, new)
         store.keep(path, new)
+        store.set_links(path, new.decode("utf-8", "replace"))
 
 
 def set_body(path, hash_, body):

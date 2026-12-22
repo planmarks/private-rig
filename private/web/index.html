@@ -77,6 +77,7 @@
     <div id="documents" hidden></div>
     <div id="home" hidden></div>
     <div id="notes-page" hidden></div>
+    <div id="topics" hidden></div>
     <div id="maps" hidden></div>
     <div class="panel" id="box">
       <div id="crumbs"></div>
@@ -99,6 +100,7 @@
   <p id="view-info" class="hint"></p>
   <div id="view-body"></div>
   <p id="view-msg" role="status"></p>
+  <div id="view-links"></div>
   <div id="view-tools" class="tools"></div>
 </dialog>
 
@@ -114,6 +116,13 @@
       <button id="ask-no" type="button">Cancel</button>
     </div>
   </form>
+</dialog>
+<dialog id="choose" aria-labelledby="choose-title">
+  <div class="newshead"><h2 id="choose-title"></h2><button id="choose-close" type="button">Close</button></div>
+  <p id="choose-text" class="hint"></p>
+  <input id="choose-q" type="search" autocomplete="off">
+  <div id="choose-list"></div>
+  <div class="tools"><button class="main" id="choose-ok" type="button"></button></div>
 </dialog>
 <dialog id="form" aria-labelledby="form-title">
   <div class="newshead"><h2 id="form-title"></h2><button id="form-close" type="button">Close</button></div>
@@ -134,6 +143,7 @@
 <script src="/documents.js"></script>
 <script src="/home.js"></script>
 <script src="/notes.js"></script>
+<script src="/topics.js"></script>
 <script src="/maps.js"></script>
 <script src="/bell.js"></script>
 <script src="/incognito.js"></script>

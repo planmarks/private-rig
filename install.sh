@@ -103,7 +103,7 @@ for d in "" digests research; do
   install -d -o "$PERSON" -g aiworkspace -m 2770 "$W/$d"
 done
 K="$W/knowledge"
-for d in "$K" "$K"/{inbox,me,documents,essays,notes,portfolio,business,work,projects} "$W/invoices"; do
+for d in "$K" "$K"/{inbox,me,documents,essays,notes,topics,portfolio,business,work,projects} "$W/invoices"; do
   # no links here: root must not be led to change other folders
   [ ! -L "$d" ] || { echo "Stopped: $d is a link. Replace it with a normal folder."; exit 1; }
   install -d -o "$PERSON" -g aiprivate -m 2770 "$d"

@@ -362,6 +362,21 @@ button.mm-opt b, button.mm-opt small { display:block; overflow-wrap:anywhere; } 
 a.nt-person { display:inline-block; padding:0 8px; border-radius:99px; background:color-mix(in srgb, var(--main) 16%, transparent); color:var(--main); text-decoration:none; font-weight:550; cursor:pointer; }
 a.nt-person.gone { color:var(--soft); background:var(--line); text-decoration:line-through; }
 
+a.nt-file { padding:0 6px; border-radius:6px; background:color-mix(in srgb, var(--main) 10%, transparent); cursor:pointer; }
+a.nt-file::before { content:"📄 "; font-size:.85em; }
+a.nt-file.gone { color:var(--soft); background:var(--line); text-decoration:line-through; }
+
+/* Topics, and the links under a file */
+.tp-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:18px; } .tp-head h3 { margin:0; }
+.tp-back { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin-top:12px; } .tp-back strong { margin-right:4px; }
+.tp-back button { min-height:34px; padding:3px 12px; font-size:.92rem; overflow-wrap:anywhere; }
+.tp-why { display:block; font-size:.95rem; font-style:italic; } .item small.tp-gone { color:var(--bad); }
+#topics .row > button { flex:0 0 auto; }
+#choose { max-width:560px; width:min(560px, 94vw); } #choose-list { display:grid; gap:4px; margin-top:10px; height:46vh; overflow:auto; align-content:start; }
+button.choose-item { display:block; text-align:left; font-weight:500; border-radius:12px; padding:7px 12px; min-height:44px; overflow-wrap:anywhere; }
+.choose-item small { display:block; color:var(--soft); font-weight:400; } .choose-item[aria-pressed=true] small { color:inherit; }
+#qa-scope select { width:auto; max-width:16em; } #qa-topic.on { border-color:var(--main); }
+
 /* Settings: one part at a time, with less air */
 #settings h3 { margin:18px 0 4px; } #settings h3:first-child { margin-top:0; } #settings .hint { margin:4px 0; }
 #settings .panel { margin:0 0 14px; padding:16px 20px; } #settings label { margin-top:8px; }

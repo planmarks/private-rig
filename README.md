@@ -207,7 +207,7 @@ Open http://localhost:8083 on the same computer. The My Space password opens it 
 My Space shows the same files.
 
 The menu at the top of My Space: **Ask**; **Browser** for your files (All, Inbox, Personal, Business, Trash); **Tools** for
-Contacts, Calendar, To-do, Reminders, Notes, Documents, Home, Markets, Fitness, My Maps, Incognito and Invoices; **Chat**; the cog for Settings; and the lock.
+Contacts, Calendar, To-do, Reminders, Notes, Topics, Documents, Home, Markets, Fitness, My Maps, Incognito and Invoices; **Chat**; the cog for Settings; and the lock.
 **All** also shows how many folders and documents you have and how much room they take (hidden files and the trash are not
 counted).
 
@@ -340,6 +340,29 @@ shows a card with the title, tags, people and text. People are matched to Contac
 link with their email and phone below the text, two matches (two Maris) are asked about, and a name not in Contacts
 stays plain text. **Save note** makes it, dated as usual. Local AI cannot send the email itself: My Space has no
 internet.
+
+**Links to files.** Type `[[` (or click **File**) and pick a file or another note. Click the link to open it. Links made in
+Obsidian (`[[Name]]`) work too.
+
+## Topics
+
+My Space → Tools → **Topics**. A topic gathers files, notes and documents about one thing, such as House renovation or
+Taxes 2026. The files stay in their folders and are never changed, and one file can be in many topics.
+
+- **New topic** gives a name and a few words about it. **Add files** finds files by name or folder. **Why** adds a few words
+  under a file, such as "the quote we chose". **Remove** takes a file out of the topic, not off the computer.
+- From a file: click **Topics** next to it in the file list, or **Add to a topic** when it is open. You can make a new
+  topic there too. An open file or note also shows what links to it.
+- **Moving or renaming** a file or folder in My Space puts the links to it right, in topics and in every Markdown file. The
+  older version of each changed file is kept. Moved outside My Space (in a file manager, for example), the file shows as
+  not found in the topic: **Find it** lets you pick it again.
+- **Ask:** choose the topic beside Personal, Business and Both, or click **Ask about this topic**. Then only its page, its
+  files and the notes that link to it are read, never files in the Inbox. In Chat (through My Space), say the word topic and its name:
+  "What does the roofer ask in my House renovation topic?" "List the files in my House renovation topic" gets the exact
+  list, without the model.
+
+Each topic is a Markdown page in the **Topics** folder, with its files as links under `## Files`, so Obsidian shows the
+same. You add files yourself: the AI does not sort anything into topics.
 
 ## Markets (your investments)
 

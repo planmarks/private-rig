@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import auth, config
 
-from . import ask, files, store
+from . import ask, files, links, store
 from .business_api import api
 from .documents_api import api as documents_api
 from .incognito_api import api as incognito_api
@@ -24,11 +24,12 @@ from .notes_api import api as notes_api
 from .maps_api import api as maps_api
 from .market_api import api as market_api
 from .notify_api import api as notify_api
+from .topics_api import api as topics_api
 
 auth.AGE = 12 * 3600
 HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "space.js": HERE / "web/space.js", "space.css": HERE / "web/space.css",
-         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "health.js": HERE / "web/health.js", "maps.js": HERE / "web/maps.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "models": HERE / "web/models.html", "models.js": HERE / "web/models.js", "incognito.js": HERE / "web/incognito.js", "documents.js": HERE / "web/documents.js", "home.js": HERE / "web/home.js", "notes.js": HERE / "web/notes.js", "embed": HERE / "web/index.html",
+         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "health.js": HERE / "web/health.js", "maps.js": HERE / "web/maps.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "models": HERE / "web/models.html", "models.js": HERE / "web/models.js", "incognito.js": HERE / "web/incognito.js", "documents.js": HERE / "web/documents.js", "home.js": HERE / "web/home.js", "notes.js": HERE / "web/notes.js", "topics.js": HERE / "web/topics.js", "embed": HERE / "web/index.html",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
 # files that arrive as they are; the rest must be JSON
@@ -269,6 +270,8 @@ def save(b: Save):
         store.keep(b.path, old)
         files.save(b.path, new.encode())
         store.keep(b.path, new.encode())
+    if store.kind(p.name) == "md":
+        store.set_links(b.path, new)
     store.wake()
     return {"hash": store.sha(new.encode())}
 
@@ -313,13 +316,9 @@ class Move(BaseModel):
 
 @app.post("/api/move")
 def move(b: Move):
-    with store._scan:  # so the watcher does not see the file in two places
-        new = files.move(b.path, b.dir, b.name.strip() or None)
-        if new != b.path:
-            store.forget(new, ("files", "docs"))
-            store.moved(b.path, new)
+    new, changed = links.move(b.path, b.dir, b.name.strip() or None)
     store.wake()
-    return {"path": new}
+    return {"path": new, "links": changed}  # how many files had links to it that were put right
 
 
 class Path_(BaseModel):
@@ -331,7 +330,7 @@ def trash(b: Path_):
     with store._scan:
         i = files.to_trash(b.path)
         store.trash_add(i, b.path)
-        store.forget(b.path, ("files", "docs"))
+        store.forget(b.path, store.INDEX)
         store.moved(b.path, "trash:" + i, ("versions",))
     return {"id": i}
 
@@ -376,7 +375,7 @@ class Turn(BaseModel):
 
 class Ask(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
-    scope: str = Field(pattern=r"^(personal|business|both|company:[0-9a-f]{12})$")
+    scope: str = Field(max_length=1000, pattern=r"^(personal|business|both|company:[0-9a-f]{12}|topic:topics/.+)$")
     before: list[Turn] = Field([], max_length=2)
     draft: str = Field("", pattern=r"^([0-9a-f]{24})?$")  # a change being prepared, see actions.py
     embed: bool = False  # asked inside the chat page's frame: a typed yes cannot save there
@@ -496,6 +495,7 @@ app.include_router(health_api)
 app.include_router(maps_api)
 app.include_router(home_api)
 app.include_router(notes_api)
+app.include_router(topics_api)
 
 MAPS = HERE / "web/maps"
 KIND = {".mjs": "text/javascript", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",

@@ -13,8 +13,20 @@ async function showNotes(note = "", bad = false) {
   const msg = el("p", note, bad ? "error" : "");
   msg.setAttribute("role", "status"); msg.id = "nt-msg";
   p.append(el("h2", "Notes"), msg);
+  $("topics").textContent = "";  // the two pages share their editor
   box.textContent = ""; box.append(p);
-  if (nt.editing) ntEditor(p);
+  if (nt.editing) {
+    const n = nt.open;
+    ntEditor(p, {
+      n, tags: true, what: "Note text",
+      save: async (body) => {
+        nt.open = n ? await post("/api/notes/save", { ...body, path: n.path, hash: n.hash }) : await post("/api/notes/new", body);
+        nt.editing = false;
+        await showNotes("Saved.");
+      },
+      leave: () => { nt.editing = false; return showNotes(); },
+    });
+  }
   else if (nt.open) ntRead(p);
   else ntList(p);
 }
@@ -64,20 +76,23 @@ function ntList(p) {
 
 // ---------- Markdown to the page and back
 // [text](address) and bare web addresses become links; only web and mail addresses are opened
+// [[notes/Call.md|Call]] and [Call](notes/Call.md) lead to a file here
 function ntInline(text, into) {
-  const re = /\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+  const re = /!?\[\[([^\[\]|\n]+)(?:\|([^\[\]\n]*))?\]\]|\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
   let at = 0, m;
   const plain = (s) => s.replace(/\\([\\[\]#])/g, "$1");
   const add = (s) => { const lines = s.split("\n"); lines.forEach((l, i) => { if (i) into.append(el("br")); if (l) into.append(document.createTextNode(l)); }); };
   while ((m = re.exec(text))) {
     if (m.index > 0 && text[m.index - 1] === "\\") continue;
     add(plain(text.slice(at, m.index)));
-    const href = m[2] || m[3], label = m[3] ? m[3] : plain(m[1]);
+    if (m[1]) { const t = m[1].replace(/[#^].*$|\\$/, "").trim(); into.append(ntFile(m[0], t, (m[2] || "").trim() || (t ? "" : m[1]))); at = m.index + m[0].length; continue; }
+    const href = m[4] || m[5], label = m[5] ? m[5] : plain(m[3]);
     const who = NT_PERSON.exec(href || "");
     if (who) into.append(ntChip(who[1], label.replace(/^@/, "")));
     else if (NT_SAFE.test(href)) {
       const a = el("a", label || href); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; into.append(a);
-    } else add(label);
+    } else if (!/^([a-z][\w+.-]*:|#|\/)/i.test(href)) into.append(ntFile(m[0], ntDecode(href.split("#")[0]), label));
+    else add(label);
     at = m.index + m[0].length;
   }
   add(plain(text.slice(at)));
@@ -139,6 +154,7 @@ function ntMarkdown(root) {
     for (const c of n.childNodes) {
       if (c.nodeType === 3) out += ntEsc(c.nodeValue.replace(/\u00a0/g, " "));
       else if (c.nodeName === "BR") out += "\n";
+      else if (c.nodeName === "A" && c.dataset.raw) out += c.dataset.raw;
       else if (c.nodeName === "A" && c.dataset.person) out += `[@${ntEsc(c.textContent.replace(/^@/, "").trim())}](contact:${c.dataset.person})`;
       else if (c.nodeName === "A") {
         const href = ntHref(c.getAttribute("href")), t = inline(c);
@@ -174,35 +190,36 @@ function ntMarkdown(root) {
 }
 
 // ---------- reading one note
+// a note's or topic's text. A ticked checkbox is saved at once with tick(which box, on or off), and then drawn again from what was saved
+function ntShow(n, body, tick) {
+  body.textContent = "";
+  nt.links = n.links;
+  ntRender(n.body, body, (i, box) => {
+    const all = [...body.querySelectorAll("input[type=checkbox]")];
+    for (const b of all) b.disabled = true;
+    tick(all.indexOf(box), box.checked);
+  });
+  body.onclick = (ev) => {  // a person opens their contact, a file opens
+    const a = ev.target.closest("a[data-person], a[data-raw]");
+    if (!a) return;
+    ev.preventDefault();
+    if (a.dataset.person) ntOpenPerson(a.dataset.person);
+    else if (a.dataset.file) openSource(a.dataset.file);
+    else ntSay("This file was not found. It was moved or renamed outside My Space, or deleted.", true);
+  };
+}
+
 function ntRead(p) {
   const n = nt.open, art = el("article", undefined, "nt-note");
   art.append(el("h3", n.title, "nt-title"), el("p", "Created " + ntDate(n.created), "hint"));
   if (n.tags.length) art.append(ntTags(n.tags));
   const body = el("div", undefined, "nt-body");
-  // a ticked checkbox is saved at once; then the text is drawn again from what was saved
-  const tick = ntDo(async (i, box) => {
-    const k = [...body.querySelectorAll("input[type=checkbox]")].indexOf(box);
-    for (const b of body.querySelectorAll("input")) b.disabled = true;
-    try {
-      nt.open = await post("/api/notes/tick", { path: nt.open.path, hash: nt.open.hash, box: k, done: box.checked });
-    } finally {
-      draw();
-      const again = body.querySelectorAll("input[type=checkbox]")[k];
-      if (again) again.focus();
-    }
-  });
-  const draw = () => {
-    body.textContent = "";
-    ntRender(nt.open.body, body, tick);
-    if (!nt.open.body.trim()) body.append(el("p", "No text yet.", "hint"));
-  };
+  const draw = () => ntShow(nt.open, body, ntDo(async (box, done) => {
+    try { nt.open = await post("/api/notes/tick", { path: nt.open.path, hash: nt.open.hash, box, done }); }
+    finally { draw(); body.querySelectorAll("input[type=checkbox]")[box]?.focus(); }
+  }));
   draw();
-  body.onclick = (ev) => {  // a person opens their contact
-    const a = ev.target.closest("a[data-person]");
-    if (!a) return;
-    ev.preventDefault();
-    ntOpenPerson(a.dataset.person);
-  };
+  if (!n.body.trim()) body.append(el("p", "No text yet.", "hint"));
   art.append(body);
   const row = el("div", undefined, "row");
   row.append(btn("Back to notes", () => { nt.open = null; showNotes(); }),
@@ -213,22 +230,24 @@ function ntRead(p) {
       nt.open = null;
       await showNotes(`${n.title} is in the Trash.`);
     }), "danger"));
-  p.append(row, art);
+  p.append(row, art, linksBox(n.path));
 }
 
 // ---------- writing
-function ntEditor(p) {
-  const n = nt.open, f = el("form", undefined, "nt-edit"), title = el("input"), tags = el("input"), list = el("datalist");
+// o: n (the note, or null for a new one), tags (has tags), what (what the text is), save({title, body, tags}), leave()
+function ntEditor(p, o) {
+  const n = o.n, f = el("form", undefined, "nt-edit"), title = el("input"), tags = el("input"), list = el("datalist");
   title.id = "nt-title"; title.placeholder = "Title"; title.maxLength = 150; title.value = n ? n.title : "";
   const lt = el("label", "Title"); lt.htmlFor = "nt-title";
   tags.id = "nt-tags-in"; tags.placeholder = "work, ideas"; tags.value = n ? n.tags.join(", ") : ""; tags.autocomplete = "off";
   tags.setAttribute("list", "nt-known");
   list.id = "nt-known";
-  for (const [t] of nt.list.tags) { const o = el("option"); o.value = t; list.append(o); }
+  for (const [t] of nt.list?.tags || []) { const o = el("option"); o.value = t; list.append(o); }
   const lg = el("label", "Tags (separate them with commas)"); lg.htmlFor = "nt-tags-in";
   const ed = el("div", undefined, "nt-editor");
   ed.id = "nt-editor"; ed.contentEditable = "true"; ed.setAttribute("role", "textbox"); ed.setAttribute("aria-multiline", "true");
-  ed.setAttribute("aria-label", "Note text");
+  ed.setAttribute("aria-label", o.what);
+  nt.links = n ? n.links : [];
   ntRender(n ? n.body : "", ed);
   if (!ed.childNodes.length) ed.append(el("p"));
   // the buttons keep the text selected: they act on mousedown
@@ -243,15 +262,21 @@ function ntEditor(p) {
   bar.append(tool("Heading", "Make this line a heading", () => ntBlock(ed, "h3")), tool("Body", "Make this line body text", () => ntBlock(ed, "p")),
     tool("Checkbox", "Make these lines checkboxes, or checkboxes back into text", () => ntChecks(ed)),
     tool("Person", "Link a person from Contacts (or type @)", () => ntPerson(ed, false)),
+    tool("File", "Link a file or another note (or type [[)", () => ntFilePick(ed, false)),
     tool("Link", "Add a link (Ctrl+K)", () => ntLink(ed)), tool("Remove link", "Remove the link here", () => ntUnlink(ed)));
   const when = el("p", n ? "Created " + ntDate(n.created) : "The date and time are added when you save.", "hint");
   const save = el("button", "Save", "main"); save.type = "submit";
   const row = el("div", undefined, "row");
-  row.append(save, btn("Cancel", () => ntLeave()));
-  f.append(lt, title, lg, tags, list, when, bar, ed, row);
+  row.append(save, btn("Cancel", () => ntLeave(o.leave)));
+  f.append(lt, title, ...(o.tags ? [lg, tags, list] : []), when, bar, ed, row);
   for (const x of [title, tags]) x.oninput = () => { nt.dirty = true; };
   ed.oninput = (ev) => {
     nt.dirty = true;
+    if (ev.data?.endsWith("[")) {  // [[ picks a file
+      const r = ntRange(ed), t = r && r.startContainer.nodeType === 3 ? r.startContainer.nodeValue : "";
+      if (r && t.slice(0, r.startOffset).endsWith("[[")) ntFilePick(ed, true);
+      return;
+    }
     if (!ev.data || !ev.data.endsWith("@")) return;  // @ at the start of a word picks a person
     const r = ntRange(ed), t = r && r.startContainer.nodeType === 3 ? r.startContainer.nodeValue : "";
     if (r && (r.startOffset < 2 || /\s/.test(t[r.startOffset - 2]))) ntPerson(ed, true);
@@ -278,11 +303,7 @@ function ntEditor(p) {
     ev.preventDefault();
     const body = { title: title.value.trim(), body: ntMarkdown(ed), tags: tags.value.split(",").map((t) => t.trim()).filter(Boolean) };
     save.disabled = true;
-    try {
-      nt.open = n ? await post("/api/notes/save", { ...body, path: n.path, hash: n.hash }) : await post("/api/notes/new", body);
-    } finally { save.disabled = false; }
-    nt.editing = false; nt.dirty = false;
-    await showNotes("Saved.");
+    try { await o.save(body); nt.dirty = false; } finally { save.disabled = false; }
   });
   p.append(f);
   document.execCommand("defaultParagraphSeparator", false, "p");
@@ -297,10 +318,10 @@ async function openNote(path) {
   if (tab === "notes") await showNotes(); else go("notes");
 }
 
-async function ntLeave() {
+async function ntLeave(leave) {
   if (nt.dirty && !(await question({ title: "Close without saving?", text: "What you wrote will be lost.", ok: "Close", danger: true }))) return;
-  nt.editing = false; nt.dirty = false;
-  showNotes();
+  nt.dirty = false;
+  leave();
 }
 
 function ntBlock(ed, tag) {
@@ -437,16 +458,39 @@ async function ntPerson(ed, typed) {
   const got = await question({ title: "Link a person", text: "Pick someone from Contacts. Ask can then use their details with this note.",
     label: "Person", ok: "Link", value: nt.people[0].id,
     options: nt.people.map((c) => ({ value: c.id, label: [personName(c), c.companies[0]].filter(Boolean).join(" · ") })) });
+  ntPut(ed, range, got && ntChip(got), typed ? "@" : "");
+}
+
+// ---------- links to files and other notes
+const ntDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+function ntFile(raw, target, label, path) {
+  const to = path || (nt.links || []).find((x) => x.target === target)?.path || "";
+  const a = el("a", label || base(target).replace(/\.md$/i, ""), "nt-file");
+  a.href = "space:file"; a.dataset.raw = raw; a.dataset.file = to; a.contentEditable = "false"; a.title = to || "Not found: " + target;
+  if (!to) a.classList.add("gone");
+  return a;
+}
+
+async function ntFilePick(ed, typed) {
+  const range = ntRange(ed);
+  if (!range) { ntSay("Click in the text first.", true); return; }
+  const got = await chooser({ title: "Link a file", hint: "Search files by name or folder",
+    load: async (q) => (await get("/api/choose", { q })).map((f) => ({ value: f.path, label: f.name, sub: parent(f.path) || "Top level", link: f.link })) });
+  ntPut(ed, range, got && ntFile(got.link, got.value, got.label, got.value), typed ? "[[" : "");
+}
+
+// puts a person or a file where the cursor was, in place of the signs typed for it
+function ntPut(ed, range, a, typed) {
   ed.focus();
   const s = getSelection();
   s.removeAllRanges(); s.addRange(range);
-  if (!got) return;
+  if (!a) return;
   const r = range.cloneRange();
-  if (typed && r.startContainer.nodeType === 3 && r.startOffset > 0 && r.startContainer.nodeValue[r.startOffset - 1] === "@") {
-    r.setStart(r.startContainer, r.startOffset - 1);
+  if (typed && r.startContainer.nodeType === 3 && r.startContainer.nodeValue.slice(0, r.startOffset).endsWith(typed)) {
+    r.setStart(r.startContainer, r.startOffset - typed.length);
   }
   r.deleteContents();
-  const a = ntChip(got), space = document.createTextNode("\u00a0");
+  const space = document.createTextNode("\u00a0");
   r.insertNode(space); r.insertNode(a);
   const after = document.createRange();
   after.setStartAfter(space); after.collapse(true); s.removeAllRanges(); s.addRange(after);

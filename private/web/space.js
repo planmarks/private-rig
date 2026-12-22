@@ -7,8 +7,8 @@ const el = (tag, text, cls) => {
   return e;
 };
 const btn = (text, fn, cls) => { const b = el("button", text, cls); b.type = "button"; b.onclick = fn; return b; };
-const TABS = { ask: "Ask", all: "All", inbox: "Inbox", personal: "Personal", contacts: "Contacts", calendar: "Calendar", todo: "To-do", reminders: "Reminders", market: "Markets", health: "Fitness", maps: "My Maps", documents: "Documents", notes: "Notes", home: "Home", business: "Business", invoices: "Invoices", trash: "Trash", incognito: "Incognito", settings: "Settings" };
-const EMBED = location.pathname === "/embed", PAGES = ["ask", "invoices", "settings", "incognito", "contacts", "calendar", "todo", "reminders", "market", "health", "maps", "documents", "home", "notes"];
+const TABS = { ask: "Ask", all: "All", inbox: "Inbox", personal: "Personal", contacts: "Contacts", calendar: "Calendar", todo: "To-do", reminders: "Reminders", market: "Markets", health: "Fitness", maps: "My Maps", documents: "Documents", notes: "Notes", topics: "Topics", home: "Home", business: "Business", invoices: "Invoices", trash: "Trash", incognito: "Incognito", settings: "Settings" };
+const EMBED = location.pathname === "/embed", PAGES = ["ask", "invoices", "settings", "incognito", "contacts", "calendar", "todo", "reminders", "market", "health", "maps", "documents", "home", "notes", "topics"];
 const START = { all: "", inbox: "inbox", personal: "", business: "" };
 const SHOW = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 const WAIT = {
@@ -92,8 +92,8 @@ function setToken(t) {
 }
 function signedOut() {
   setToken("");
-  for (const d of ["view", "ask", "form"]) if ($(d).open) $(d).close();
-  $("list").textContent = ""; $("view-body").textContent = ""; $("q").value = "";
+  for (const d of ["view", "ask", "choose", "form"]) if ($(d).open) $(d).close();
+  $("list").textContent = ""; $("view-body").textContent = ""; $("view-links").textContent = ""; $("q").value = "";
   clearAsk();
   clearBusiness();
   window.bellPoll?.();
@@ -127,10 +127,10 @@ function opened() {
 }
 
 // small question window; answers with text, or null for cancel
-function question({ title, text = "", label = "", value = "", ok, options, danger }) {
+function question({ title, text = "", label = "", value = "", ok, options, danger, empty }) {
   $("ask-title").textContent = title; $("ask-text").textContent = text;
   $("ask-label").textContent = label; $("ask-label").hidden = !label;
-  $("ask-input").hidden = !label || !!options; $("ask-input").required = !!label && !options; $("ask-input").value = value;
+  $("ask-input").hidden = !label || !!options; $("ask-input").required = !!label && !options && !empty; $("ask-input").value = value;
   $("ask-select").hidden = !options; $("ask-select").textContent = "";
   for (const o of options || []) { const x = el("option", o.label); x.value = o.value; $("ask-select").append(x); }
   if (options) $("ask-select").value = value;
@@ -151,7 +151,7 @@ function question({ title, text = "", label = "", value = "", ok, options, dange
 
 // the top menu: Ask, Browser (the files), Tools (the pages), Chat, the cog (Settings) and the lock
 const MENUS = { "browser-menu": ["all", "inbox", "personal", "business", "trash"],
-  "tools-menu": ["contacts", "calendar", "todo", "reminders", "notes", "documents", "home", "market", "health", "maps", "incognito", "invoices"] };
+  "tools-menu": ["contacts", "calendar", "todo", "reminders", "notes", "topics", "documents", "home", "market", "health", "maps", "incognito", "invoices"] };
 function pick(k) { if (k === "trash" || PAGES.includes(k) || !$("q").value.trim()) $("q").value = ""; go(k); }
 for (const [id, keys] of Object.entries(MENUS))
   for (const k of keys) {
@@ -243,7 +243,7 @@ const load = act(async () => {
   markMenu();
   document.body.classList.toggle("wide", tab === "maps");  // the map gets the whole width
   $("stats").hidden = true;
-  for (const [id, t] of [["qa", "ask"], ["settings", "settings"], ["invoices", "invoices"], ["incognito", "incognito"], ["contacts", "contacts"], ["calendar", "calendar"], ["todo", "todo"], ["reminders", "reminders"], ["market", "market"], ["health", "health"], ["maps", "maps"], ["documents", "documents"], ["home", "home"], ["notes-page", "notes"]]) $(id).hidden = tab !== t;
+  for (const [id, t] of [["qa", "ask"], ["settings", "settings"], ["invoices", "invoices"], ["incognito", "incognito"], ["contacts", "contacts"], ["calendar", "calendar"], ["todo", "todo"], ["reminders", "reminders"], ["market", "market"], ["health", "health"], ["maps", "maps"], ["documents", "documents"], ["home", "home"], ["notes-page", "notes"], ["topics", "topics"]]) $(id).hidden = tab !== t;
   $("box").hidden = PAGES.includes(tab);
   if (tab === "ask") { await loadScopes(); await loadModels(); return; }
   if (tab === "settings") { await showSettings(); return; }
@@ -259,6 +259,7 @@ const load = act(async () => {
   if (tab === "documents") { await showDocuments(); return; }
   if (tab === "home") { await showHome(); return; }
   if (tab === "notes") { await showNotes(); return; }
+  if (tab === "topics") { await showTopics(); return; }
   crumbs();
   // the first screen of some tabs is a set of folders, so there is no one place to save to
   const place = tab !== "trash" && !q && (dir || tab === "all");
@@ -291,6 +292,7 @@ function row(x, found) {
   d.append(open);
   if (!x.fixed) {
     const a = el("div", undefined, "acts");
+    if (!x.folder) a.append(btn("Topics", act(async () => { if (await chooseTopics(x.path)) say("Topics saved."); })));
     a.append(btn("Rename", act(() => rename(x))), btn("Move", act(() => moveTo(x))), btn("Trash", act(() => toTrash(x))));
     d.append(a);
   }
@@ -298,11 +300,13 @@ function row(x, found) {
 }
 function enter(p) { dir = p; say(""); load(); }
 
+// links in notes and topics go along with a file
+const followed = (r) => (r.links ? ` The links to it in ${r.links === 1 ? "1 file" : r.links + " files"} were updated.` : "");
 async function rename(x) {
   const n = await question({ title: "Rename", label: "New name", value: x.name, ok: "Rename" });
   if (!n || n === x.name) return;
-  await post("/api/move", { path: x.path, dir: parent(x.path), name: n });
-  say("Renamed."); load();
+  const r = await post("/api/move", { path: x.path, dir: parent(x.path), name: n });
+  say("Renamed." + followed(r)); load();
 }
 async function moveTo(x) {
   const all = (await get("/api/folders")).filter((f) => f !== x.path && !f.startsWith(x.path + "/"));
@@ -311,8 +315,8 @@ async function moveTo(x) {
     options: [{ value: "", label: "Top level" }, ...all.map((f) => ({ value: f, label: f.split("/").join(" › ") }))],
   });
   if (to === null || to === parent(x.path)) return;
-  await post("/api/move", { path: x.path, dir: to });
-  say("Moved."); load();
+  const r = await post("/api/move", { path: x.path, dir: to });
+  say("Moved." + followed(r)); load();
 }
 async function toTrash(x) {
   const { id } = await post("/api/trash", { path: x.path });
@@ -423,6 +427,7 @@ const view = act(async (path) => {
     const a = el("a");
     a.href = keepUrl(await blob(path, "application/octet-stream")); a.download = f.name; a.click();
   })));
+  $("view-links").replaceChildren(linksBox(path));
   if (!$("view").open) $("view").showModal();
 });
 async function closeView() {
@@ -432,7 +437,7 @@ async function closeView() {
 }
 $("view-close").onclick = closeView;
 $("view").addEventListener("cancel", (ev) => { if (dirty) { ev.preventDefault(); closeView(); } });
-$("view").onclose = () => { $("view-body").textContent = ""; for (const u of pics.splice(0)) setTimeout(() => URL.revokeObjectURL(u), 60000); load(); };
+$("view").onclose = () => { $("view-body").textContent = $("view-links").textContent = ""; for (const u of pics.splice(0)) setTimeout(() => URL.revokeObjectURL(u), 60000); load(); };
 window.addEventListener("beforeunload", (ev) => { if (dirty) ev.preventDefault(); });
 
 // asking the AI
@@ -453,18 +458,30 @@ async function showKept(key) {
 function showScopes(all) {
   $("qa-scope").textContent = "";
   if (!(scope in all)) { scope = "both"; turns = []; }
+  const topics = Object.entries(all).filter(([k]) => k.startsWith("topic:"));
   for (const [k, name] of Object.entries(all)) {
+    if (k.startsWith("topic:")) continue;
     const b = btn(name, () => { if (!asking) { scope = k; marks(); clearAsk(); } });
     b.dataset.scope = k;
     $("qa-scope").append(b);
   }
+  if (topics.length) {
+    const s = el("select");
+    s.id = "qa-topic"; s.setAttribute("aria-label", "Only one topic");
+    for (const [k, name] of [["", "One topic…"], ...topics]) { const o = el("option", name); o.value = k; s.append(o); }
+    s.onchange = () => { if (!asking) { scope = s.value || "both"; clearAsk(); } marks(); };
+    $("qa-scope").append(s);
+  }
   marks();
 }
 async function loadScopes() {
-  const { companies } = await get("/api/companies");
-  showScopes({ ...SCOPES, ...Object.fromEntries(companies.map((c) => ["company:" + c.id, c.name])) });
+  const [{ companies }, topics] = await Promise.all([get("/api/companies"), get("/api/topics")]);
+  showScopes({ ...SCOPES, ...Object.fromEntries([...companies.map((c) => ["company:" + c.id, c.name]), ...topics.map((t) => ["topic:" + t.path, t.title])]) });
 }
-function marks() { for (const b of $("qa-scope").children) b.setAttribute("aria-pressed", b.dataset.scope === scope); }
+function marks() {
+  for (const b of $("qa-scope").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.scope === scope);
+  if ($("qa-topic")) { $("qa-topic").value = scope.startsWith("topic:") ? scope : ""; $("qa-topic").classList.toggle("on", scope.startsWith("topic:")); }
+}
 showScopes(SCOPES);
 function clearAsk() {
   asking?.abort(); asking = null; turns = []; askDraft = "";
@@ -616,9 +633,11 @@ function actionCard(c, id) {
 }
 
 // inside the chat page: Ask, and the cards above. The chat page gets no text, only a size and whether Ask waits for an answer.
-// notes open in Notes; other files in the preview
+// notes open in Notes, topic pages in Topics; other files in the preview
 function openSource(path) {
   if (EMBED) window.open("/#" + encodeURIComponent(path));
+  else if (path === "topics") { tp.open = null; tp.editing = false; go("topics"); }
+  else if (path.startsWith("topics/") && path.toLowerCase().endsWith(".md")) openTopic(path);
   else if (path === "notes" || (path.startsWith("notes/") && path.toLowerCase().endsWith(".md"))) openNote(path);
   else view(path);
 }
