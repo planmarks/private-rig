@@ -25,7 +25,9 @@ TOOLS = {"sherlock": True, "maigret": True, "maigret_all": False}  # which extra
 # how pages about you are looked for. names: other spellings; words: what tells you from others with your name
 PAGES = {"region": "ee-et", "names": [], "words": [], "sites": ["postimees.ee", "delfi.ee", "err.ee", "ohtuleht.ee"], "podcasts": True, "service": ""}
 WEEK = 7 * 86400
-_run = {"running": False, "step": "", "done": 0, "total": 0, "errors": [], "started": 0.0}
+_run = {"running": False, "step": "", "done": 0, "total": 0, "errors": [], "started": 0.0,
+        "parts": [], "live": {}, "events": [], "last": 0}  # events: what the live view shows, only kept in memory
+TILE = {"usernames": "accounts", "mentions": "pages"}  # which number on the page a check counts for
 _lock = threading.Lock()
 
 
@@ -145,9 +147,30 @@ def queries(t):
 
 # ---------- running the checks
 
-def progress():
+def progress(after=0):
+    """How far the checks are. after: the last event the page has, so only later ones are sent."""
     with _lock:
-        return dict(_run, errors=list(_run["errors"]))
+        return {**_run, "errors": list(_run["errors"]), "parts": [dict(p) for p in _run["parts"]],
+                "live": {k: len(v) for k, v in _run["live"].items()}, "events": [e for e in _run["events"] if e["n"] > after]}
+
+
+def _event(kind, text, **more):  # hold _lock
+    _run["last"] += 1
+    part = next((p["id"] for p in _run["parts"] if p["state"] == "now"), "")
+    _run["events"] = (_run["events"] + [{"n": _run["last"], "time": time.time(), "part": part, "kind": kind, "text": text, **more}])[-1000:]
+
+
+def _say(text):
+    with _lock:
+        _event("step", text)
+
+
+def _found(key, what, title, text="", bad=False, url=""):
+    """Something was found: the live view shows it at once. key: what makes it one and the same in the numbers."""
+    with _lock:
+        part = next((p["id"] for p in _run["parts"] if p["state"] == "now"), "")
+        _run["live"].setdefault(TILE.get(part, part), set()).add(key)
+        _event("found", str(text or "")[:300], what=what, title=str(title)[:200], bad=bad, url=url if url.startswith("http") else "")
 
 
 def start(parts):
@@ -155,14 +178,44 @@ def start(parts):
     with _lock:
         if _run["running"]:
             raise files.Bad("Checks are running already.")
-        _run.update(running=True, step="Starting", done=0, total=0, errors=[], started=time.time())
+        _run.update(running=True, step="Starting", done=0, total=0, errors=[], started=time.time(), live={}, events=[], last=0,
+                    parts=[{"id": p, "state": "waiting", "done": 0, "total": 0} for p in parts])
     threading.Thread(target=_all, args=(parts,), daemon=True).start()
 
 
 def _step(text, add=0):
     with _lock:
-        _run["step"] = text
+        if text and text != _run["step"]:
+            _event("step", text)
+        _run["step"] = text or _run["step"]
         _run["done"] += add
+        for p in _run["parts"]:
+            if p["state"] == "now":
+                p["done"] += add
+
+
+def _more(n):
+    with _lock:
+        _run["total"] += n
+        for p in _run["parts"]:
+            if p["state"] == "now":
+                p["total"] += n
+
+
+def _part(p, state, why=""):
+    """A check begins, ends or is skipped."""
+    d = load() if state == "now" and p in ("usernames", "accounts") else None
+    with _lock:
+        for x in _run["parts"]:
+            if x["id"] == p:
+                x["state"] = state
+        if state == "now" and TILE.get(p, p) not in _run["live"]:
+            live = _run["live"][TILE.get(p, p)] = set()
+            other = "accounts" if p == "usernames" else "usernames"
+            if d and other not in [x["id"] for x in _run["parts"]]:  # two checks share one number
+                live |= {s["url"] for x in (d["results"].get(other) or {}).get("items", []) for s in x.get("sites", x.get("accounts", [])) if s.get("found") is True}
+        if why:
+            _event("skipped", why, part=p)
 
 
 def _all(parts):
@@ -172,16 +225,20 @@ def _all(parts):
                 "google": t["emails"], "mentions": searches(t, load()["settings"]["pages"], load())}
         with _lock:
             _run["total"] = sum(len(jobs[p]) for p in parts)
+            _run["parts"] = [{"id": p, "state": "waiting", "done": 0, "total": len(jobs[p])} for p in parts]
         for p in parts:
+            _part(p, "now")
             try:
                 got = globals()["_" + p](jobs[p])
             except Off as e:
                 with _lock:
                     _run["errors"].append(str(e))
+                _part(p, "skipped", str(e))
                 break
             except files.Bad as e:
                 with _lock:
                     _run["errors"].append(f"{PARTS[p]}: {e}")
+                _part(p, "skipped", f"{PARTS[p]}: {e}")
                 continue
             with files._lock:
                 d = load()
@@ -192,6 +249,7 @@ def _all(parts):
                         d["seen"].setdefault(x["url"], now)
                 d["results"][p] = {"time": time.time(), **got}
                 _save(d)
+            _part(p, "done")
         with files._lock:  # the totals after each run, for "since the last check" and the trend lines
             d = load()
             d["history"] = (d["history"] + [{"time": time.time(), **summary(d["results"], d["marks"])}])[-60:]
@@ -202,7 +260,7 @@ def _all(parts):
             _run["errors"].append("Something went wrong. Try again.")
     finally:
         with _lock:
-            _run.update(running=False, step="")
+            _run.update(running=False, step="", parts=[p if p["state"] == "done" else {**p, "state": "skipped"} for p in _run["parts"]])
 
 
 def _rows(r):
@@ -239,6 +297,11 @@ def _passwords(_):
     ranges = call("/pwned-range", {"prefixes": sorted({h[:5] for h in hashes if h})}) if any(hashes) else {}
     rows = [{"where": e["where"] or f"Line {i}", "count": ranges.get(h[:5], {}).get(h[5:], 0)}
             for i, (e, h) in enumerate(zip(items, hashes), 1) if h]
+    for i, r in enumerate(rows):
+        if r["count"]:
+            _found(i, "Leaked password", r["where"], f"Seen {r['count']:,} times in leaks", bad=True)
+    clean = sum(1 for r in rows if not r["count"])
+    _say(f"{clean} of {len(rows)} passwords {'is' if clean == 1 else 'are'} in no known leak")
     _step("", 1)
     return {"items": rows}
 
@@ -249,6 +312,11 @@ def _breaches(emails):
         _step(f"Looking for {e} in known leaks")
         r = call("/email-breaches", {"email": e, "hibp_key": key})
         rows.append({"email": e, "source": r["source"], "breaches": r["breaches"]})
+        for b in r["breaches"]:
+            _found(b["name"].lower(), "Email in a leak", " · ".join(x for x in (b["name"], str(b.get("date") or "")[:4]) if x),
+                   " · ".join(x for x in (e, ", ".join(b.get("data") or [])) if x), bad=True)
+        if not r["breaches"]:
+            _say(f"{e} is in no known leak")
         _step("", 1)
     return {"items": rows}
 
@@ -258,6 +326,9 @@ def _accounts(emails):
     for e in emails:
         _step(f"Looking where {e} shows")
         rows.append({"email": e, "accounts": call("/email-accounts", {"email": e})["accounts"]})
+        for a in rows[-1]["accounts"]:
+            if a.get("found") is True:
+                _found(a["url"], "Your email shows here", a["site"], e, url=a["url"])
         _step("", 1)
     return {"items": rows}
 
@@ -281,6 +352,7 @@ def _usernames(users):
     for u in users:
         _step(f"Looking for the username {u} on about 35 sites")
         got = call("/username", {"username": u})
+        told = set()
         sites, checked, errors = {}, {"Built-in check": f"{len(got['sites'])} sites"}, []
 
         def add(rows_, by):
@@ -288,6 +360,9 @@ def _usernames(users):
                 k = _site_key(s["url"])
                 x = sites.setdefault(k, {"site": s["site"], "url": s["url"], "found": s["found"], "by": [], "info": {}})
                 x["by"].append(by)
+                if s["found"] is True and k not in told:
+                    told.add(k)
+                    _found(x["url"], "Account found", s["site"], f"{u} · found by {by}", url=s["url"])
                 if s["found"] is True:
                     x["found"] = True
                 x["info"].update(s.get("info") or {})
@@ -325,6 +400,10 @@ def _google(emails):
         _step(f"Looking for a Google account behind {e} with GHunt")
         try:
             rows.append({"email": e, **call("/ghunt", {"email": e}, 330)})
+            if rows[-1].get("found"):
+                _found(e, "Public Google account", rows[-1].get("name") or e, e, url=rows[-1].get("maps") or "")
+            else:
+                _say(f"No public Google details for {e}")
         except files.Bad as x:
             rows.append({"email": e, "found": None, "error": str(x)})
         _step("", 1)
@@ -336,7 +415,13 @@ def _known(d):
     return {x["url"]: x for x in _rows(d["results"].get("mentions")) if x.get("read")}
 
 
-def _look(urls, who, t, s, known=None, tell=True):
+def _page(r):
+    host = (urlsplit(r["url"]).hostname or "").removeprefix("www.")
+    _found(r["url"], "Podcast that names you" if r.get("where") == "podcast" else "Page that names you",
+           r.get("page_title") or r.get("title") or r["url"], " · ".join(x for x in (host, r.get("quote") or "") if x), url=r["url"])
+
+
+def _look(urls, who, t, s, known=None, tell=True, had=()):
     """Opens the pages, four at a time, and says for each whether you are named there."""
     from concurrent.futures import ThreadPoolExecutor
     terms = [*t["emails"], *t["phones"], *t["usernames"]]
@@ -360,10 +445,11 @@ def _look(urls, who, t, s, known=None, tell=True):
             r["read"] = time.time()
         if tell:
             _step("Opening the pages found, to see if they name you", 1)
+            if r["on"] == "yes" and u not in had:
+                _page({"url": u, **r})
         return u, {**r, "sig": sig}
     if tell:
-        with _lock:
-            _run["total"] += len(todo)
+        _more(len(todo))
     with ThreadPoolExecutor(4) as pool:
         out.update(pool.map(one, todo))
     return out
@@ -442,8 +528,10 @@ def _mentions(jobs):
     urls = list(dict.fromkeys(r["url"] for r in rows if r.get("where") != "podcast" and d["marks"].get(r["url"]) != "not"))
     from app.pages import named
     terms = [*t["emails"], *t["phones"], *t["usernames"]]
-    read = _look(urls[:MOST], who, t, s, _known(d))
+    known = _known(d)
     before = {r["url"]: dict(r) for r in _rows(d["results"].get("mentions")) if r.get("on") == "yes"}
+    read = _look(urls[:MOST], who, t, s, known, had=before)
+    told = {u for u, r in read.items() if r["on"] == "yes" and known.get(u, {}).get("read") != r.get("read")}  # shown while reading
     for r in rows:
         was = before.get(r["url"])
         r.update(read.get(r["url"], {}))
@@ -451,6 +539,15 @@ def _mentions(jobs):
             r.update({k: was[k] for k in ("on", "quote", "where", "also", "date") if k in was})
         elif r.get("on", "unknown") == "unknown" and not r.get("gone") and named(f"{r['title']}\n{r['text']}", who, terms):
             r.update(on="yes", where="search", quote=r["text"])  # the site lets no program in, but the search result names you
+    fine = {r["url"]: r for r in rows if r.get("on") == "yes" and not r.get("gone") and d["marks"].get(r["url"]) != "not"}
+    for u, r in fine.items():
+        if u not in told and u not in before:
+            _page(r)
+    old = [u for u in fine if u in before]
+    if old:  # known from an earlier check: counted, not shown one by one again
+        with _lock:
+            _run["live"].setdefault("pages", set()).update(old)
+        _say(f"{len(old)} {'page that names you was' if len(old) == 1 else 'pages that name you were'} known from an earlier check")
     return {"items": list(items.values()), "late": late, "left": left}
 
 

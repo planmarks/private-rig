@@ -921,6 +921,14 @@ It has internet but cannot see any files, and only My Space has its key. Sherloc
 programs; the installer puts each in its own folder under `/opt/local-ai/osint`, and they run inside the same helper.
 Choose which ones to use in Incognito's settings.
 
+### Live view
+
+When a check starts, by hand or by the weekly timer, the box under "Incognito" opens: a radar with an icon for each check, the newest
+finding, a log and a bar for each check. Each finding is shown as soon as it is confirmed, for about 2.5 seconds, faster when many wait.
+Hold the mouse on it to keep it there. Red is a leak, blue a public trace. Pages known from an earlier check are counted in
+the log, not shown one by one again. Passwords are never shown, only where they are used. The live view is kept in memory only
+and folds to one line after My Space restarts; the results themselves are saved as before.
+
 ### Pages that mention you
 
 A news article may name you once, far down in the text, so one plain search does not show it. Incognito therefore makes several

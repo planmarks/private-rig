@@ -1,5 +1,6 @@
 import hashlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -432,3 +433,42 @@ def test_check_helper_pages(monkeypatch):
     monkeypatch.setattr(check, "_json", lambda url, *a, **k: (200, {"results": [
         {"trackName": "Kim Õun räägib", "collectionName": "Show", "trackViewUrl": "https://pod/1"}, {"trackName": "Kim Tamm", "trackViewUrl": "https://pod/2"}]}))
     assert [x["url"] for x in t.post("/podcasts", json={"name": "Kim Õun", "country": "EE"}).json()["results"]] == ["https://pod/1"]
+
+
+def test_live_view(c, clean, monkeypatch):  # noqa: F811
+    me(c)
+    vault.create("vault pass 1")
+    vault.save([{"where": "mail", "password": "Secret-Hunter-77"}, {"where": "bank", "password": "something else 9"}])
+    seen = []
+    real = fake([])
+
+    def call(path, body, seconds=180):
+        if path == "/mentions":
+            seen.append(inc.progress())  # in the middle of the check: what came before is there already
+        return real(path, body, seconds)
+    monkeypatch.setattr(inc, "call", call)
+    now = SimpleNamespace(Thread=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args)))
+    monkeypatch.setattr(inc, "threading", now)  # run it at once
+    c.post("/api/incognito/run", json={"parts": []})
+    mid = seen[0]
+    assert mid["running"] and [p["state"] for p in mid["parts"]] == ["done"] * 5 + ["now"]
+    assert {e["part"] for e in mid["events"] if e["kind"] == "found"} == {"passwords", "breaches", "usernames", "google"}
+    g = c.get("/api/incognito/progress").json()
+    found = [e for e in g["events"] if e["kind"] == "found"]
+    pw = [e for e in found if e["part"] == "passwords"]
+    assert [(e["title"], e["bad"]) for e in pw] == [("mail", True)] and "Secret" not in str(g) and "42 times" in pw[0]["text"]
+    assert [e["title"] for e in found if e["part"] == "mentions"] == ["A page"] and all(p["state"] == "done" for p in g["parts"])
+    s = c.get("/api/incognito").json()["summary"]
+    assert g["live"] == {k: s[k] for k in ("passwords", "breaches", "accounts", "google", "pages")}  # counts along to the same numbers
+    # only what is later than what the page has
+    assert c.get(f"/api/incognito/progress?after={g['last'] - 1}").json()["events"] == g["events"][-1:]
+    # the second time: the known page is counted, not shown again; one number shared by two checks starts from the other's
+    c.post("/api/incognito/run", json={"parts": ["mentions", "accounts"]})
+    g = c.get("/api/incognito/progress").json()
+    assert not [e for e in g["events"] if e["kind"] == "found"] and "known from an earlier check" in str(g["events"])
+    assert g["live"] == {"pages": s["pages"], "accounts": s["accounts"]}
+    # a check that cannot run says so and is skipped
+    vault.lock()
+    c.post("/api/incognito/run", json={"parts": ["passwords"]})
+    g = c.get("/api/incognito/progress").json()
+    assert g["parts"][0]["state"] == "skipped" and g["events"][-1]["kind"] == "skipped" and not g["running"]

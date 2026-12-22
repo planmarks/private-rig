@@ -16,12 +16,14 @@ async function showIncognito() {
   try { [d, incBy] = await Promise.all([get("/api/incognito"), topicsBy()]); } catch (e) { box.textContent = ""; box.append(el("p", e.message, "error")); return; }
   if (tab !== "incognito") return;
   box.textContent = "";
-  box.append(incTop(d), incTiles(d));
+  incLiveFeed(d.progress);
+  box.append(incTop(d), incLive.box, incTiles(d));
+  incLiveTiles(d.progress);
   const charts = incCharts(d);
   if (charts) box.append(charts);
   for (const k of INC_ORDER) if (d.parts[k]) box.append(incPart(k, d.parts[k], d.results[k], d));
   box.append(incBrokers(d));
-  if (d.progress.running) incPoll();
+  incPoll(d.progress.running);
 }
 
 // ---------- top bar: what is checked, run, settings
@@ -39,7 +41,7 @@ function incTop(d) {
   const state = el("div", undefined, "inc-state");
   state.id = "inc-state"; state.setAttribute("role", "status");
   const run = async (parts) => {
-    try { incShowProgress(await post("/api/incognito/run", { parts })); incPoll(); }
+    try { incStarted(await post("/api/incognito/run", { parts })); }
     catch (e) { state.textContent = ""; state.append(el("span", e.message, "error")); }
   };
   pick.onchange = () => { if (pick.value) run([pick.value]); pick.value = ""; };
@@ -60,27 +62,159 @@ function incTop(d) {
   return p;
 }
 
-function incShowProgress(g, state = $("inc-state")) {
+function incShowProgress(g, state = $("inc-state")) {  // the live view shows how far it is; here only what went wrong
   if (!state) return;
   state.textContent = "";
-  if (g.running) {
-    const m = el("meter");
-    m.max = g.total || 1; m.value = g.done || 0;
-    m.setAttribute("aria-label", "Progress");
-    state.append(el("span", `Checking ${g.done} of ${g.total || "?"}: ${g.step || "…"}`), m);
-  }
   for (const e of g.errors || []) state.append(el("p", e, "error"));
 }
 
-function incPoll() {
-  clearInterval(incTimer);
-  incTimer = setInterval(async () => {
-    if (tab !== "incognito") { clearInterval(incTimer); return; }
+function incStarted(g) { incShowProgress(g); incLiveFeed(g); incLiveTiles(g); incPoll(true); }
+
+function incPoll(running) {  // often while checks run; now and then otherwise, for the weekly check
+  clearTimeout(incTimer);
+  incTimer = setTimeout(async () => {
+    if (tab !== "incognito") return;
     let g;
-    try { g = await get("/api/incognito/progress"); } catch { clearInterval(incTimer); return; }
-    incShowProgress(g);
-    if (!g.running) { clearInterval(incTimer); await showIncognito(); incShowProgress({ running: false, errors: g.errors }); }
-  }, 2000);
+    try { g = await get("/api/incognito/progress?after=" + (incLive.run ? incLive.last : 0)); } catch { return; }
+    if (tab !== "incognito") return;
+    if (g.started !== incLive.run && incLive.run) { try { g = await get("/api/incognito/progress"); } catch { return; } }  // another check began meanwhile
+    const ended = !g.running && (running || g.started !== incLive.run);
+    incLiveFeed(g, true); incLiveTiles(g); incShowProgress(g);
+    if (ended) { await showIncognito(); incShowProgress(g); } else incPoll(g.running);
+  }, running ? 1200 : 15000);
+}
+
+// ---------- the live view: a radar, the newest finding, a log and how far each check is
+
+const INC_LIVE = {  // short name and icon (24 x 24, lines) of each check, in the order they run
+  passwords: ["Passwords", "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"],
+  breaches: ["Leaks", "M12 4 21 20H3zM12 10v4M12 17v.1"],
+  accounts: ["Email traces", "M3 6h18v12H3zM3 7l9 6 9-6"],
+  usernames: ["Usernames", "M12 12m-3.5 0a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M15.5 8.5V13a2.5 2.5 0 0 0 5 0v-1a8.5 8.5 0 1 0-3.5 6.9"],
+  google: ["Google", "M19 8a8 8 0 1 0 1 4h-7"],
+  mentions: ["Pages", "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"],
+};
+const INC_ICONS = { look: "M10.5 10.5m-6.5 0a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M15.5 15.5 21 21", done: "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M8 12l3 3 5-6",
+  radar: "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 12V3" };
+const incSvg = (tag, at, ...kids) => { const x = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in at) x.setAttribute(k, at[k]); x.append(...kids); return x; };
+const incIcon = (path, cls = "") => incSvg("svg", { viewBox: "0 0 24 24", class: "inc-ico " + cls, "aria-hidden": "true" }, incSvg("path", { d: path }));
+const incTurn = (deg, r) => [105 + r * Math.sin(deg * Math.PI / 180), 105 - r * Math.cos(deg * Math.PI / 180)];  // a place on the radar, 0 is up
+
+const incLive = (() => {
+  const box = el("section", undefined, "panel inc-live"), L = { box, run: 0, last: 0, running: false, wait: [], shown: 0, tally: {}, timer: 0, hold: false };
+  box.setAttribute("aria-label", "Live view of the check");
+  L.head = el("div", undefined, "inc-live-head"); L.state = el("b"); L.count = el("span", undefined, "hint");
+  L.head.append(incIcon(INC_ICONS.radar), L.state, L.count);
+  L.body = el("div");
+  L.dots = incSvg("g", {});
+  const svg = incSvg("svg", { viewBox: "0 0 210 210", "aria-hidden": "true" },
+    ...[78, 52, 26].map((r) => incSvg("circle", { cx: 105, cy: 105, r, class: "ring" })),
+    incSvg("g", { class: "sweep" }, incSvg("path", { d: "M105 105V27A78 78 0 0 0 49.8 49.8Z", class: "wedge" }), incSvg("path", { d: "M105 105V27", class: "hand" })),
+    L.dots, incSvg("circle", { cx: 105, cy: 105, r: 4, class: "mid" }));
+  L.icons = {}; L.bars = {};
+  const bars = el("div", undefined, "inc-live-bars");
+  Object.entries(INC_LIVE).forEach(([k, [name, path]], i) => {
+    const [x, y] = incTurn(i * 60 + 30, 95), ic = incSvg("svg", { x: x - 9, y: y - 9, width: 18, height: 18, viewBox: "0 0 24 24", class: "inc-ico" }, incSvg("path", { d: path }));
+    svg.append(ic); L.icons[k] = ic;
+    const b = el("div"), track = el("span", undefined, "track"), fill = el("span", undefined, "fill"); track.append(fill); b.append(track, el("span", name)); bars.append(b); L.bars[k] = [b, fill];
+  });
+  const radar = el("div", undefined, "inc-radar"); radar.append(svg);
+  L.card = el("div", undefined, "inc-hit"); L.card.setAttribute("role", "status");
+  L.log = el("div", undefined, "inc-log");
+  const right = el("div", undefined, "inc-live-right"), grid = el("div", undefined, "inc-live-grid");
+  right.append(L.card, L.log); grid.append(radar, right); L.body.append(grid, bars); box.append(L.head, L.body);
+  // a finding stays while the mouse or the keyboard is on it, so its link can be used
+  const hold = (on) => () => { L.hold = on; };
+  L.card.onmouseenter = hold(true); L.card.onmouseleave = hold(false);
+  L.card.addEventListener("focusin", hold(true)); L.card.addEventListener("focusout", hold(false));
+  return L;
+})();
+
+function incLiveCard(icon, tone, what, title, text, url, pop) {
+  const c = incLive.card, t = el("div");
+  t.append(el("span", what, "what"), el("b", title), el("span", text, "hint"));
+  c.className = "inc-hit " + tone + (pop ? " pop" : "");
+  c.replaceChildren(incIcon(icon), t, ...(url ? [incLink("Open", url)] : []));
+  if (pop) { c.style.animation = "none"; void c.offsetWidth; c.style.animation = ""; }  // so each one pops up anew
+}
+
+function incLiveDot(e, ping) {
+  const i = Object.keys(INC_LIVE).indexOf(e.part), n = incLive.dots.childNodes.length, [cx, cy] = incTurn(i * 60 + 30 + (n * 37) % 46 - 23, 22 + (n * 23) % 52);
+  if (i < 0) return;
+  const g = incSvg("g", { class: e.bad ? "bad" : "" }, incSvg("circle", { cx, cy, r: 4.5 }));
+  if (ping) g.prepend(incSvg("circle", { cx, cy, r: 4.5, class: "ping" }));
+  incLive.dots.append(g);
+}
+
+function incLiveLog(e) {
+  const text = e.kind === "found" ? `Found: ${e.title}` : e.text, x = el("div", undefined, e.kind === "found" ? (e.bad ? "bad" : "hit") : e.kind === "skipped" ? "bad" : "");
+  x.append(el("time", new Date(e.time * 1000).toLocaleTimeString("en-GB")), " ", text); x.title = text;
+  incLive.log.append(x);
+  while (incLive.log.childNodes.length > 5) incLive.log.firstChild.remove();
+}
+
+function incLiveNext() {  // one finding after another; faster when many wait
+  const L = incLive, e = L.hold ? null : L.wait.shift();
+  L.timer = 0;
+  if (L.hold) { L.timer = setTimeout(incLiveNext, 300); return; }
+  if (!e) { incLiveHead(); return; }
+  L.shown++;
+  incLiveCard(INC_LIVE[e.part]?.[1] || INC_ICONS.look, e.bad ? "bad" : "hit", e.what, e.title, e.text + (L.wait.length ? ` · ${L.wait.length} more waiting` : ""), e.url, true);
+  incLiveDot(e, true); incLiveHead();
+  L.timer = setTimeout(incLiveNext, L.wait.length > 15 ? 600 : L.wait.length > 5 ? 1200 : 2500);
+}
+
+function incLiveHead() {
+  const L = incLive, g = L.g, busy = g.running || L.wait.length || L.timer, now = (g.parts || []).find((p) => p.state === "now");
+  L.box.classList.toggle("on", !!busy); L.box.classList.toggle("scan", !!g.running); L.box.classList.toggle("idle", !g.started);
+  L.body.hidden = !g.started;
+  if (!g.started) { L.state.textContent = "No scan running"; L.count.textContent = "Opens when a check starts"; return; }
+  L.state.textContent = g.running ? "Scanning" + (now ? ": " + INC_LIVE[now.id][0].toLowerCase() : "") : busy ? "Showing what was found" : "Scan finished";
+  const all = Object.values(L.tally).reduce((a, b) => a + b, 0), things = (n) => `${n} ${n === 1 ? "thing" : "things"} found`;
+  L.count.textContent = busy ? things(L.shown) : things(all);
+  for (const [k, [b, fill]] of Object.entries(L.bars)) {
+    const p = (g.parts || []).find((x) => x.id === k);
+    b.hidden = !p;
+    if (!p) { L.icons[k].setAttribute("class", "inc-ico"); continue; }
+    fill.style.width = (p.state === "done" ? 100 : p.state === "now" ? Math.max(4, Math.min(97, 100 * p.done / (p.total || 1))) : 0) + "%";
+    b.className = p.state; b.lastChild.textContent = INC_LIVE[k][0] + (p.state === "skipped" ? ": skipped" : "");
+    L.icons[k].setAttribute("class", "inc-ico " + p.state);
+  }
+  if (busy) return;
+  const t = L.tally, bit = (n, one, many) => (n ? [`${n} ${n === 1 ? one : many}`] : []), skipped = (g.parts || []).filter((p) => p.state === "skipped").length;
+  const text = [...bit(t.passwords, "password to change", "passwords to change"), ...bit(t.breaches, "leak", "leaks"), ...bit((t.accounts || 0) + (t.usernames || 0) + (t.google || 0), "account", "accounts"),
+    ...bit(t.mentions, "page or podcast", "pages and podcasts"), ...bit(skipped, "check skipped", "checks skipped")].join(" · ");
+  incLiveCard(INC_ICONS.done, "done", "Done", all ? things(all) : "Nothing new found", text || "Details are below");
+}
+
+function incLiveFeed(g, polled) {  // what the server says: draw what is new
+  const L = incLive;
+  if (g.started !== L.run) {  // another check: start from nothing
+    clearTimeout(L.timer);
+    Object.assign(L, { run: g.started, last: 0, wait: [], shown: 0, tally: {}, timer: 0, hold: false });
+    L.dots.replaceChildren(); L.log.replaceChildren();
+    if (g.running) incLiveCard(INC_ICONS.look, "", "Working", "Looking for traces of you", "Findings appear here");
+    // a page opened in the middle of a check: what was found before is on the radar already, not shown one by one
+    L.skip = polled || (g.running && Date.now() / 1000 - g.started < 10) ? 0 : g.last;
+  }
+  L.g = { ...g, events: undefined };
+  for (const e of g.events || []) {
+    if (e.n <= L.last) continue;
+    L.last = e.n; incLiveLog(e);
+    if (e.kind !== "found") continue;
+    L.tally[e.part] = (L.tally[e.part] || 0) + 1;
+    if (e.n <= L.skip) { L.shown++; incLiveDot(e); } else L.wait.push(e);
+  }
+  if (L.wait.length && !L.timer) incLiveNext(); else incLiveHead();
+}
+
+function incLiveTiles(g) {  // the numbers below count along
+  if (!g.running) return;
+  const key = { accounts: "usernames", pages: "mentions" };
+  for (const [k, n] of Object.entries(g.live || {})) {
+    const v = document.querySelector(`.inc-tile[data-k="${key[k] || k}"] .val`);
+    if (v && v.textContent !== incNum(n)) { v.textContent = incNum(n); v.classList.remove("bump"); void v.offsetWidth; v.classList.add("bump"); }
+  }
 }
 
 // ---------- the tiles: one number each, with its change since the last check
@@ -99,7 +233,7 @@ function incTiles(d) {
   for (const [k, label, v, sub, upBad] of tiles) {
     const done = !!r[k === "usernames" ? (r.usernames ? "usernames" : "accounts") : k];
     const t = el("button", undefined, "inc-tile");
-    t.type = "button";
+    t.type = "button"; t.dataset.k = k;
     t.onclick = () => $("inc-" + k)?.scrollIntoView({ behavior: "smooth", block: "start" });
     t.append(el("span", label, "lab"), el("span", done ? incNum(v) : "–", "val"));
     t.append(el("span", done ? sub : "Not checked yet", "sub"));
@@ -250,7 +384,7 @@ function incPart(k, name, r, d) {
   const title = el("div");
   title.append(el("h2", name), el("p", r ? `Checked ${incWhen(r.time)}` : "Not checked yet", "hint"));
   head.append(title, incSmall(r ? "Check again" : "Check now", async () => {
-    try { incShowProgress(await post("/api/incognito/run", { parts: [k] })); incPoll(); $("inc-state").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    try { incStarted(await post("/api/incognito/run", { parts: [k] })); incLive.box.scrollIntoView({ behavior: "smooth", block: "center" }); }
     catch (e) { await question({ title: "Not started", text: e.message, ok: "OK" }); }
   }));
   p.append(head);

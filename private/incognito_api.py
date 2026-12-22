@@ -98,8 +98,8 @@ def incognito_run(b: Run):
 
 
 @api.get("/incognito/progress")
-def incognito_progress():
-    return inc.progress()
+def incognito_progress(after: int = 0):
+    return inc.progress(after)
 
 
 class PageSettings(BaseModel):
