@@ -73,8 +73,18 @@ class Known:
 
     @cached_property
     def findings(self):
-        """{ref: (name, what is known)} from the newest Incognito check. Never the password check."""
+        """{ref: (name, what is known)} from the newest Incognito checks. Never the password check."""
         from . import incognito as inc
+        out = self._found(inc)
+        for m in inc.family():
+            with inc.person(m["id"]):
+                for ref, (name, text) in self._found(inc).items():
+                    if not ref.startswith("incognito:broker/"):
+                        out.setdefault(ref, (f"{name} ({m['name']})", f"About {m['name']}: {text}"))
+        return out
+
+    @staticmethod
+    def _found(inc):
         out, res = {}, inc.load()["results"]
 
         def items(p):

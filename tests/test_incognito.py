@@ -20,7 +20,8 @@ def clean():
     yield
     vault.lock()
     vault._tries.update(n=0, until=0.0)
-    for f in (vault.path(), inc._file(), ROOT / "me/.settings.json", ROOT / "me/Personal profile.md"):
+    inc._queue.clear()
+    for f in (vault.path(), *(ROOT / "me").glob(".incognito*.json"), ROOT / "me/.settings.json", ROOT / "me/Personal profile.md"):
         f.unlink(missing_ok=True)
 
 
@@ -599,3 +600,122 @@ def test_news_helper(monkeypatch):
     assert t.post("/news", json={"query": "kim"}).json()["results"] == [{"url": "https://www.err.ee/1/x", "title": "Sõnum & lugu", "text": "Kirjeldus"}]
     monkeypatch.setattr(check, "_get", lambda url, *a, **k: (0, b""))
     assert t.post("/news", json={"query": "kim"}).status_code == 502
+
+
+ANNA = {"name": "Anna Maria Kask", "emails": ["Anna@K.ee"], "phones": ["+372 5000 0000"], "usernames": ["@annak"], "about": ["Rannamaja"],
+        "social": {}, "address": "Pine 1", "agreed": True}
+
+
+def test_family_details(c, clean):  # noqa: F811
+    me(c)
+    add = lambda **k: c.post("/api/incognito/family", json={**ANNA, **k})  # noqa: E731
+    assert "agree" in add(agreed=False).json()["detail"]
+    for bad in ({"name": "Anna"}, {"emails": ["nope"]}, {"phones": ["call me"]}, {"id": "0123456789ab"}):
+        assert add(**bad).status_code == 400
+    a = add().json()
+    d = c.get("/api/incognito", params={"person": a["id"]}).json()
+    assert d["person"] == a["id"] and [m["name"] for m in d["family"]] == ["Anna Maria Kask"] and "passwords" not in d["parts"]
+    t = d["targets"]
+    assert (t["name"], t["emails"], t["usernames"], t["about"]) == ("Anna Maria Kask", ["anna@k.ee"], ["annak"], ["Rannamaja"])
+    assert d["browser"][0] == '"Anna Maria Kask"' and not any("Õun" in q for q in d["browser"])
+    text = c.get("/api/incognito/letter", params={"person": a["id"]}).json()["text"]
+    assert "Anna Maria Kask" in text and "Pine 1" in text and "Õun" not in text and "kim@x.ee" not in text.lower()
+    # yours is unchanged
+    d = c.get("/api/incognito").json()
+    assert d["person"] == "" and d["targets"]["name"] == "Kim Õun" and "passwords" in d["parts"]
+    # their own page settings; keys and programs are shared
+    pages_ = {"region": "fi-fi", "names": ["Anna Tamm"], "words": [], "sites": ["yle.fi"], "podcasts": False}
+    assert c.post("/api/incognito/settings", params={"person": a["id"]}, json={"auto": True, "hibp_key": "abc", "pages": pages_}).status_code == 200
+    mine, hers = c.get("/api/incognito").json()["settings"], c.get("/api/incognito", params={"person": a["id"]}).json()["settings"]
+    assert mine["auto"] and hers["auto"] and mine["hibp"] and hers["hibp"]
+    assert hers["pages"]["sites"] == ["yle.fi"] and mine["pages"]["sites"] != ["yle.fi"] and mine["pages"]["names"] == []
+    with inc.person(a["id"]):
+        raw = inc._file().read_text(encoding="utf-8")
+    assert "abc" not in raw  # the key is in one place only
+    # brokers are each one's own
+    c.post("/api/incognito/broker", params={"person": a["id"]}, json={"id": "acxiom", "status": "asked", "note": "hers"})
+    assert "acxiom" not in inc.load()["brokers"]
+    assert add(id=a["id"], name="Anna Kask", agreed=False).json()["name"] == "Anna Kask" and len(inc.family()) == 1
+    # removing deletes what was found too
+    with inc.person(a["id"]):
+        f = inc._file()
+    assert f.is_file() and c.post("/api/incognito/family/remove", json={"id": a["id"]}).status_code == 200
+    assert not f.exists() and inc.family() == [] and inc.load()["settings"]["hibp_key"] == "abc"
+    assert c.get("/api/incognito", params={"person": a["id"]}).status_code == 400
+    assert c.get("/api/incognito", params={"person": "../../x"}).status_code == 400
+
+
+def test_family_checks(c, clean, monkeypatch):  # noqa: F811
+    me(c)
+    a = c.post("/api/incognito/family", json=ANNA).json()["id"]
+    now = SimpleNamespace(Thread=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args)))
+    monkeypatch.setattr(inc, "threading", now)
+    monkeypatch.setattr(inc, "installed", lambda: None)
+    asked = []
+
+    def call(path, body, seconds=180):
+        asked.append((inc._run["person"], path, str(body)))
+        if path == "/email-breaches":
+            return {"source": "X", "breaches": [{"name": "Shop" + body["email"][:3], "domain": "s", "date": "2020-01-01", "data": []}]}
+        return {"on": "yes", "title": "T", "quote": "", "where": "text", "also": [], "date": "", "gone": False, "why": ""}
+    monkeypatch.setattr(inc, "call", call)
+    # both, one after another, each with their own details and results
+    g = c.post("/api/incognito/run", json={"parts": ["breaches"], "people": ["", a]}).json()
+    assert not g["running"] and g["person"] == a and g["name"] == "Anna Maria Kask" and g["waiting"] == 0
+    assert {(p, "anna" in b) for p, _, b in asked} == {("", False), (a, True)}
+    mine = str(inc.load()["results"]["breaches"])
+    with inc.person(a):
+        hers = str(inc.load()["results"]["breaches"])
+    assert "Shopann" in hers and "Shopann" not in mine and "Shopkim" in mine
+    # only the person the page shows
+    asked.clear()
+    c.post("/api/incognito/run", params={"person": a}, json={"parts": ["breaches", "passwords"]})
+    assert {p for p, _, _ in asked} == {a}
+    with inc.person(a):
+        assert "passwords" not in inc.load()["results"]
+    # results from your own browser go to the right person, also when they had to wait
+    asked.clear()
+    inc._run["running"] = True
+    c.post("/api/incognito/pages", params={"person": a}, json={"label": "g", "rows": [{"url": "https://anna.ee/1"}]})
+    c.post("/api/incognito/pages", json={"label": "g", "rows": [{"url": "https://kim.ee/1"}]})
+    assert c.post("/api/incognito/run", json={"people": [a]}).status_code == 400
+    inc._all([])
+    assert [(p, "anna.ee" in b) for p, _, b in asked] == [(a, True), ("", False)] and not inc._given
+    assert "anna.ee" not in str(inc.load()["results"])
+    assert c.post("/api/incognito/run", json={"people": ["ffffffffffff"]}).status_code == 400
+    # her findings can be put in topics, with her name on them
+    from private import refs
+    found = next(v for k, v in vars(refs).items() if isinstance(v, type) and "findings" in vars(v))().findings
+    assert "Anna Maria Kask" in found["incognito:page/https://anna.ee/1"][0] and "Anna" not in found["incognito:page/https://kim.ee/1"][0]
+    # the weekly check takes everyone whose last one is old, and only them
+    asked.clear()
+    inc.weekly()
+    assert asked == []  # off
+    with files._lock:
+        d = inc.load()
+        d["settings"]["auto"] = True
+        inc._save(d)
+        with inc.person(a):
+            d = inc.load()
+            for r in d["results"].values():
+                r["time"] = 1
+            inc._save(d)
+    monkeypatch.setattr(inc, "start_all", lambda people, parts: asked.append(people))
+    inc.weekly()
+    assert asked == [[a]]
+    # a family member with a running check cannot be removed
+    inc._run.update(running=True, person=a)
+    assert c.post("/api/incognito/family/remove", json={"id": a}).status_code == 400
+    inc._run.update(running=False, person="")
+
+
+def test_family_stops_when_the_helper_is_off(c, clean, monkeypatch):  # noqa: F811
+    me(c)
+    a = c.post("/api/incognito/family", json=ANNA).json()["id"]
+    monkeypatch.setattr(inc, "threading", SimpleNamespace(Thread=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args))))
+
+    def off(*x, **k):
+        raise inc.Off("off")
+    monkeypatch.setattr(inc, "call", off)
+    g = c.post("/api/incognito/run", json={"parts": ["breaches"], "people": ["", a]}).json()
+    assert g["person"] == "" and g["errors"] == ["off"] and not inc._queue

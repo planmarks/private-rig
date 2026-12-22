@@ -8,13 +8,25 @@ const incSmall = (text, fn, cls = "") => btn(text, fn, ("small " + cls).trim());
 const incNum = (n) => Number(n || 0).toLocaleString();
 const INC_ORDER = ["passwords", "breaches", "google", "usernames", "accounts", "mentions"];  // results first, by how much they matter
 
+// Whose results are shown: "" is you, otherwise a family member. Every request says whose it is.
+let incPerson = "", incFamily = [], incSetTab = "";  // incSetTab: the open tab of the settings
+const incUrl = (path, who = incPerson) => "/api/incognito" + path + (who ? (path.includes("?") ? "&" : "?") + "person=" + who : "");
+const incFirst = (id = incPerson) => (incFamily.find((m) => m.id === id)?.name || "").split(" ")[0];
+function incYou(text, name = incFirst()) {  // "Pages that mention you" -> "Pages that mention Anna"
+  if (!name) return text;
+  return text.replace(/\b(about|names?|mentions?|of|for) (you|me)\b/g, `$1 ${name}`).replace(/\b[Yy]our\b(?! own browser)/g, name + "'s").replace(/^Not me$/, "Not " + name).replace(/with Not me/, "with Not " + name).replace(/^About (you|me)$/, "About " + name).replace(/^✓ About me$/, "✓ About " + name);
+}
+
+let incSocial = {};
 let incBy = new Map();  // which topics the findings are in
 const incTopic = (ref, name) => topicBit("incognito:" + ref, incBy, name);
 async function showIncognito() {
   const box = $("incognito");
   let d;
-  try { [d, incBy] = await Promise.all([get("/api/incognito"), topicsBy()]); } catch (e) { box.textContent = ""; box.append(el("p", e.message, "error")); return; }
+  try { [d, incBy] = await Promise.all([get(incUrl("")), topicsBy()]); } catch (e) { if (incPerson) { incPerson = ""; return showIncognito(); } box.textContent = ""; box.append(el("p", e.message, "error")); return; }
   if (tab !== "incognito") return;
+  if (d.person !== incPerson) return;  // another person was chosen meanwhile
+  incFamily = d.family; incSocial = d.social_names;
   box.textContent = "";
   incLiveFeed(d.progress);
   box.append(incTop(d), incLive.box, incTiles(d));
@@ -32,34 +44,90 @@ function incTop(d) {
   const p = el("div", undefined, "panel inc-top"), t = d.targets;
   const head = el("div", undefined, "inc-head"), last = Math.max(0, ...Object.values(d.results).map((r) => r.time || 0));
   const title = el("div");
-  title.append(el("h2", "Incognito"), el("p", `Last check: ${incWhen(last)}. Origin of all findings: Obtained.`, "hint"));
+  title.append(el("h2", incPerson ? "Incognito: " + t.name : "Incognito"), el("p", `Last check: ${incWhen(last)}. Origin of all findings: Obtained.`, "hint"));
   const bar = el("div", undefined, "inc-bar");
   const pick = el("select");
   pick.setAttribute("aria-label", "Check one part");
   pick.append(Object.assign(el("option", "Check one part…"), { value: "" }));
-  for (const [k, n] of Object.entries(d.parts)) pick.append(Object.assign(el("option", n), { value: k }));
+  for (const [k, n] of Object.entries(d.parts)) pick.append(Object.assign(el("option", incYou(n)), { value: k }));
   const state = el("div", undefined, "inc-state");
   state.id = "inc-state"; state.setAttribute("role", "status");
   const run = async (parts) => {
-    try { incStarted(await post("/api/incognito/run", { parts })); }
+    try { incStarted(await post(incUrl("/run"), { parts })); }
     catch (e) { state.textContent = ""; state.append(el("span", e.message, "error")); }
   };
   pick.onchange = () => { if (pick.value) run([pick.value]); pick.value = ""; };
   const set = incSettings(d);
   bar.append(incSmall("Check everything", () => run([]), "main"), pick,
-    incSmall("Settings", (ev) => { set.hidden = !set.hidden; ev.currentTarget.setAttribute("aria-expanded", !set.hidden); }));
-  bar.lastChild.setAttribute("aria-expanded", "false");
+    ...(incFamily.length ? [incSmall("Check several…", incSeveral)] : []),
+    incSmall("Settings", (ev) => { set.hidden = !set.hidden; incSetTab = set.hidden ? "" : set.dataset.tab; ev.currentTarget.setAttribute("aria-expanded", !set.hidden); }));
+  bar.lastChild.setAttribute("aria-expanded", String(!set.hidden));
   head.append(title, bar);
+  if (incFamily.length) p.append(incPeople());
   // what it looks for, in one line
   const what = el("p", undefined, "hint inc-what"), n = (c, one, many) => `${c} ${c === 1 ? one : many}`;
   what.append(`Looking for ${t.name_from ? `“${t.name}”${t.name_from === "contacts" ? " (from your card in Contacts)" : ""}` : "no name"}, ${n(t.emails.length, "email", "emails")}, ${n(t.phones.length, "phone number", "phone numbers")} and ${n(t.usernames.length, "username", "usernames")}. `);
-  what.append(Object.assign(btn("Change in Settings", () => { $("q").value = ""; go("settings"); }, "link")));
+  what.append(Object.assign(btn(incPerson ? "Change" : "Change in Settings", () => { if (incPerson) incMember(incFamily.find((m) => m.id === incPerson)); else { $("q").value = ""; go("settings"); } }, "link")));
   p.append(head, what);
   if (!t.name_from) p.append(incFullName(t.name));
   if (!t.name && !t.emails.length && !t.usernames.length) p.append(el("p", "Add your name, emails and usernames in Settings first.", "error"));
-  if (!d.vault.open) p.append(el("p", "The password check needs the password vault open (Settings → Password vault).", "hint"));
+  if (d.parts.passwords && !d.vault.open) p.append(el("p", "The password check needs the password vault open (Settings → Password vault).", "hint"));
   p.append(state, set);
   incShowProgress(d.progress, state);
+  return p;
+}
+
+function incPeople() {  // whose results are shown and checked
+  const box = el("div", undefined, "chips inc-people");
+  box.setAttribute("role", "group"); box.setAttribute("aria-label", "Whose results");
+  for (const [id, name] of [["", "Me"], ...incFamily.map((m) => [m.id, m.name])]) {
+    const b = btn(name, async () => { incPerson = id; await showIncognito(); }, "chip");
+    b.setAttribute("aria-pressed", String(id === incPerson));
+    box.append(b);
+  }
+  return box;
+}
+
+async function incSeveral() {  // tick who is checked; they go one after another
+  const all = [["", "Me"], ...incFamily.map((m) => [m.id, m.name])];
+  const g = await openForm("Check several people", "Check everything", (box) => {
+    box.append(el("p", "They are checked one after another. This can take a while.", "hint"));
+    return fields(box, all.map(([id, name]) => ["p" + id, name, { type: "checkbox" }]), Object.fromEntries(all.map(([id]) => ["p" + id, true])));
+  }, async (read) => { const v = read(); return post("/api/incognito/run", { parts: [], people: all.map(([id]) => id).filter((id) => v["p" + id]) }).catch((e) => { throw Object.values(v).some(Boolean) ? e : new Error("Tick at least one."); }); });
+  if (g) incStarted(g);
+}
+
+async function incMember(m) {  // add or change a family member
+  const lines = (v) => v.split("\n").map((x) => x.trim()).filter(Boolean), old = m || { emails: [], phones: [], usernames: [], about: [], social: {} };
+  const saved = await openForm(m ? m.name : "Add a family member", "Save", (box, dirty) => {
+    const main = fields(box, [["name", "Full name", { required: true, max: 100, hint: "First and last name" }], ["address", "Address", { note: "Only for the letters to data brokers. It is not searched for." }],
+      ["emails", "Emails", { rows: 3, max: 4000, hint: "One per line" }], ["phones", "Phone numbers", { rows: 3, max: 1000, hint: "One per line, such as +372 5123 4567" }],
+      ["usernames", "Usernames", { rows: 3, max: 3000, hint: "One per line: names they use on websites and apps" }],
+      ["about", "Words about them", { rows: 3, max: 1500, hint: "One per line", note: "Employer, school, town, hobby. They are sent to the search engines with the name, and tell them from others with the same name." }]],
+    { ...old, emails: old.emails.join("\n"), phones: old.phones.join("\n"), usernames: old.usernames.join("\n"), about: old.about.join("\n") }, dirty);
+    const more = el("details"); more.append(el("summary", "Social media links"));
+    const social = fields(more, Object.entries(incSocial).map(([k, n]) => [k, n, { max: 300, hint: "https://" }]), old.social, dirty);
+    box.append(more);
+    const ok = m ? null : fields(box, [["agreed", "They know about this and agree (or they are my child)", { type: "checkbox" }]], {}, dirty);
+    return () => { const v = main(); return { id: m?.id || "", name: v.name, address: v.address, emails: lines(v.emails), phones: lines(v.phones), usernames: lines(v.usernames), about: lines(v.about), social: social(), agreed: ok ? ok().agreed : true }; };
+  }, (read) => post("/api/incognito/family", read()));
+  if (saved) { if (!m) incPerson = saved.id; await showIncognito(); }
+}
+
+function incFamilyTab() {
+  const p = el("div");
+  p.append(el("p", "People you check for, such as your partner or children. Their details and results are kept only here, in your My Space, and anyone who can open your My Space sees them. Passwords are checked only for you.", "hint"));
+  for (const m of incFamily) {
+    const x = el("div", undefined, "item inc-row"), t = el("span"), n = (c, one, many) => (c ? [`${c} ${c === 1 ? one : many}`] : []), acts = el("span", undefined, "inc-acts");
+    t.append(m.name, el("small", [...n(m.emails.length, "email", "emails"), ...n(m.phones.length, "phone number", "phone numbers"), ...n(m.usernames.length, "username", "usernames")].join(" · ") || "Only the name"));
+    acts.append(incSmall("Change", () => incMember(m)), incSmall("Remove", async () => {
+      if (!await question({ title: `Remove ${m.name}?`, text: "Their details and everything found about them are deleted from this computer. This cannot be undone.", ok: "Remove", danger: true })) return;
+      try { await post("/api/incognito/family/remove", { id: m.id }); if (incPerson === m.id) incPerson = ""; await showIncognito(); }
+      catch (e) { await question({ title: "Not removed", text: e.message, ok: "OK" }); }
+    }));
+    x.append(t, acts); p.append(x);
+  }
+  p.append(incSmall("Add a family member", () => incMember(), "main"));
   return p;
 }
 
@@ -79,10 +147,14 @@ function incFullName(first) {  // only a first name finds strangers, so ask for 
 function incShowProgress(g, state = $("inc-state")) {  // the live view shows how far it is; here only what went wrong
   if (!state) return;
   state.textContent = "";
-  for (const e of g.errors || []) state.append(el("p", e, "error"));
+  for (const e of g.errors || []) state.append(el("p", incYou(e, (g.name || "").split(" ")[0]), "error"));
 }
 
-function incStarted(g) { incShowProgress(g); incLiveFeed(g); incLiveTiles(g); incPoll(true); }
+function incStarted(g) {
+  const set = document.querySelector(".inc-settings");  // folded away, so the live view is in sight
+  if (set && !set.hidden) { set.hidden = true; incSetTab = ""; document.querySelector(".inc-bar [aria-expanded]")?.setAttribute("aria-expanded", "false"); }
+  incShowProgress(g); incLiveFeed(g); incLiveTiles(g); incPoll(true);
+}
 
 function incPoll(running) {  // often while checks run; now and then otherwise, for the weekly check
   clearTimeout(incTimer);
@@ -173,7 +245,7 @@ function incLiveNext() {  // one finding after another; faster when many wait
   if (L.hold) { L.timer = setTimeout(incLiveNext, 300); return; }
   if (!e) { incLiveHead(); return; }
   L.shown++;
-  incLiveCard(INC_LIVE[e.part]?.[1] || INC_ICONS.look, e.bad ? "bad" : "hit", e.what, e.title, e.text + (L.wait.length ? ` · ${L.wait.length} more waiting` : ""), e.url, true);
+  incLiveCard(INC_LIVE[e.part]?.[1] || INC_ICONS.look, e.bad ? "bad" : "hit", incYou(e.what, (L.g.name || "").split(" ")[0]), e.title, e.text + (L.wait.length ? ` · ${L.wait.length} more waiting` : ""), e.url, true);
   incLiveDot(e, true); incLiveHead();
   L.timer = setTimeout(incLiveNext, L.wait.length > 15 ? 600 : L.wait.length > 5 ? 1200 : 2500);
 }
@@ -183,9 +255,9 @@ function incLiveHead() {
   L.box.classList.toggle("on", !!busy); L.box.classList.toggle("scan", !!g.running); L.box.classList.toggle("idle", !g.started);
   L.body.hidden = !g.started;
   if (!g.started) { L.state.textContent = "No scan running"; L.count.textContent = "Opens when a check starts"; return; }
-  L.state.textContent = g.running ? "Scanning" + (now ? ": " + INC_LIVE[now.id][0].toLowerCase() : "") : busy ? "Showing what was found" : "Scan finished";
+  L.state.textContent = g.running ? "Scanning" + (g.name ? " " + g.name : "") + (now ? ": " + INC_LIVE[now.id][0].toLowerCase() : "") : busy ? "Showing what was found" : "Scan finished" + (g.name ? ": " + g.name : "");
   const all = Object.values(L.tally).reduce((a, b) => a + b, 0), things = (n) => `${n} ${n === 1 ? "thing" : "things"} found`;
-  L.count.textContent = busy ? things(L.shown) : things(all);
+  L.count.textContent = (busy ? things(L.shown) : things(all)) + (g.waiting ? ` · ${g.waiting} more ${g.waiting === 1 ? "person" : "people"} to check` : "");
   for (const [k, [b, fill]] of Object.entries(L.bars)) {
     const p = (g.parts || []).find((x) => x.id === k);
     b.hidden = !p;
@@ -207,7 +279,7 @@ function incLiveFeed(g, polled) {  // what the server says: draw what is new
     clearTimeout(L.timer);
     Object.assign(L, { run: g.started, last: 0, wait: [], shown: 0, tally: {}, timer: 0, hold: false });
     L.dots.replaceChildren(); L.log.replaceChildren();
-    if (g.running) incLiveCard(INC_ICONS.look, "", "Working", "Looking for traces of you", "Findings appear here");
+    if (g.running) incLiveCard(INC_ICONS.look, "", "Working", incYou("Looking for traces of you", (g.name || "").split(" ")[0]), "Findings appear here");
     // a page opened in the middle of a check: what was found before is on the radar already, not shown one by one
     L.skip = polled || (g.running && Date.now() / 1000 - g.started < 10) ? 0 : g.last;
   }
@@ -223,7 +295,7 @@ function incLiveFeed(g, polled) {  // what the server says: draw what is new
 }
 
 function incLiveTiles(g) {  // the numbers below count along
-  if (!g.running) return;
+  if (!g.running || g.person !== incPerson) return;
   const key = { accounts: "usernames", pages: "mentions" };
   for (const [k, n] of Object.entries(g.live || {})) {
     const v = document.querySelector(`.inc-tile[data-k="${key[k] || k}"] .val`);
@@ -245,12 +317,13 @@ function incTiles(d) {
   ];
   const box = el("div", undefined, "inc-tiles");
   for (const [k, label, v, sub, upBad] of tiles) {
+    if (k === "passwords" && !d.parts.passwords) continue;
     const done = !!r[k === "usernames" ? (r.usernames ? "usernames" : "accounts") : k];
     const t = el("button", undefined, "inc-tile");
     t.type = "button"; t.dataset.k = k;
     t.onclick = () => $("inc-" + k)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    t.append(el("span", label, "lab"), el("span", done ? incNum(v) : "–", "val"));
-    t.append(el("span", done ? sub : "Not checked yet", "sub"));
+    t.append(el("span", incYou(label), "lab"), el("span", done ? incNum(v) : "–", "val"));
+    t.append(el("span", done ? incYou(String(sub)) : "Not checked yet", "sub"));
     const key = k === "usernames" ? "accounts" : k;
     if (done && h.length > 1) {
       const diff = (h[h.length - 1][key] ?? 0) - (h[h.length - 2][key] ?? 0);
@@ -265,7 +338,7 @@ function incTiles(d) {
   t.type = "button";
   t.onclick = () => $("inc-brokers")?.scrollIntoView({ behavior: "smooth", block: "start" });
   const open = count("found") + count("asked"), left = count("");
-  t.append(el("span", "Data brokers with your data", "lab"), el("span", incNum(open), "val"),
+  t.append(el("span", incYou("Data brokers with your data"), "lab"), el("span", incNum(open), "val"),
     el("span", `${incNum(count("removed"))} removed · ${incNum(left)} not checked`, "sub"));
   if (open) t.append(incBadge("bad", count("found") ? "Ask them to remove" : "Waiting for removal"));
   else if (!left) t.append(incBadge("good", "All checked"));
@@ -304,7 +377,7 @@ function incCharts(d) {
   if (ys.length) {
     const from = Math.max(Math.min(...ys), Math.max(...ys) - 19), cols = [];
     for (let y = from; y <= Math.max(...ys); y++) cols.push([String(y), years[y] || 0]);
-    list.push(incChart("Leaks by year", "When the breaches that held your emails happened", incColumns(cols, (n) => `${n} ${n === 1 ? "leak" : "leaks"}`)));
+    list.push(incChart("Leaks by year", incYou("When the breaches that held your emails happened"), incColumns(cols, (n) => `${n} ${n === 1 ? "leak" : "leaks"}`)));
   }
   const kinds = {};
   for (const b of leaks.values()) for (const k of b.data || []) kinds[k] = (kinds[k] || 0) + 1;
@@ -313,7 +386,7 @@ function incCharts(d) {
   const users = (r.usernames?.items || []).map((x) => [x.username, x.sites.filter((s) => s.found === true).length]);
   if (users.some(([, n]) => n)) list.push(incChart("Accounts per username", "Sites where each username was found", incBars(users, (n) => `${n} sites`)));
   const pages = (r.mentions?.items || []).map((x) => [x.query.replace(/^"([^"]*)"$/, "$1"), x.results.filter((y) => y.on !== "no" && !y.gone && d.marks[y.url] !== "not").length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  if (pages.length) list.push(incChart("Pages per search", "Search results for each of your details", incBars(pages, (n) => `${n} pages`)));
+  if (pages.length) list.push(incChart("Pages per search", incYou("Search results for each of your details"), incBars(pages, (n) => `${n} pages`)));
   if (d.brokers.some((b) => b.status)) list.push(incChart("Data brokers", "Where you are with each company", incStack(d)));
   if (!list.length) return null;
   const p = el("div", undefined, "panel");
@@ -396,14 +469,14 @@ function incPart(k, name, r, d) {
   const p = el("section", undefined, "panel inc-part"), head = el("div", undefined, "inc-head");
   p.id = "inc-" + k;
   const title = el("div");
-  title.append(el("h2", name), el("p", r ? `Checked ${incWhen(r.time)}` : "Not checked yet", "hint"));
+  title.append(el("h2", incYou(name)), el("p", r ? `Checked ${incWhen(r.time)}` : "Not checked yet", "hint"));
   head.append(title, incSmall(r ? "Check again" : "Check now", async () => {
-    try { incStarted(await post("/api/incognito/run", { parts: [k] })); incLive.box.scrollIntoView({ behavior: "smooth", block: "center" }); }
+    try { incStarted(await post(incUrl("/run"), { parts: [k] })); incLive.box.scrollIntoView({ behavior: "smooth", block: "center" }); }
     catch (e) { await question({ title: "Not started", text: e.message, ok: "OK" }); }
   }));
   p.append(head);
   if (k === "mentions") {
-    p.append(incOwnBrowser(d), incAddPage(), el("p", `The next check makes ${d.plan} searches, about ${Math.max(1, Math.round(d.plan * 8 / 60))} min, plus news and podcasts, then opens the pages. Other names, words about you and the sites to look in are in Settings above.`, "hint inc-src"));
+    p.append(incOwnBrowser(d), incAddPage(), el("p", `The next check makes ${d.plan} searches, about ${Math.max(1, Math.round(d.plan * 8 / 60))} min, plus news and podcasts, then opens the pages. Other names, words about you and the sites to look in are in Settings above.`.replace("words about you", incPerson ? "words about them" : "words about you"), "hint inc-src"));
   }
   if (!r) return p;
   const items = r.items || [];
@@ -482,23 +555,23 @@ function incPages(p, r, d) {
   for (const g of Object.values(groups)) g.sort((a, b) => (b.also?.length || 0) - (a.also?.length || 0) || !!b.new - !!a.new || (b.date || "").localeCompare(a.date || ""));
   const n = groups.me.length + groups.yes.length, fresh = [...groups.me, ...groups.yes].filter((y) => y.new).length;
   if (r.late) p.append(el("p", r.late, "error"));
-  p.append(el("p", `${n} ${n === 1 ? "page names" : "pages name"} you${fresh ? `, ${fresh} new since the last check` : ""}. Each page was opened to see if your name is there. It can still be somebody with the same name: say so with Not me.`, "hint inc-src"));
+  p.append(el("p", incYou(`${n} ${n === 1 ? "page names" : "pages name"} you${fresh ? `, ${fresh} new since the last check` : ""}. Each page was opened to see if your name is there. It can still be somebody with the same name: say so with Not me.`), "hint inc-src"));
   const say = (y, value) => async () => {
-    try { await post("/api/incognito/page", { url: y.url, value }); await showIncognito(); $("inc-mentions").scrollIntoView({ block: "start" }); }
+    try { await post(incUrl("/page"), { url: y.url, value }); await showIncognito(); $("inc-mentions").scrollIntoView({ block: "start" }); }
     catch (e) { await question({ title: "Not saved", text: e.message, ok: "OK" }); }
   };
   const line = (y) => {
     const x = el("div", undefined, "item inc-row inc-page"), t = el("div", undefined, "inc-page-text"), host = (() => { try { return new URL(y.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
     const head = el("span"); head.append(...(y.new ? [incBadge("bad", "New"), " "] : []), y.page_title || y.title || y.url);
-    t.append(head, el("small", [host, incDate(y.date), INC_WHERE[y.where] && "Your name is " + INC_WHERE[y.where]].filter(Boolean).join(" · ")));
+    t.append(head, el("small", [host, incDate(y.date), INC_WHERE[y.where] && incYou("Your name is ") + INC_WHERE[y.where]].filter(Boolean).join(" · ")));
     if (y.quote || y.text) t.append(el("small", y.quote || y.text, "inc-quote"));
     if (y.also?.length) t.append(el("small", "Also on the page: " + y.also.join(", "), "inc-also"));
-    if (d.marks[y.url] === "me" && y.on === "no") t.append(el("small", "Your name was not found on this page."));
+    if (d.marks[y.url] === "me" && y.on === "no") t.append(el("small", incYou("Your name was not found on this page.")));
     if (y.why && y.on === "unknown") t.append(el("small", y.why));
     t.append(el("small", /^(Added by you|Found earlier)$/.test(y.by[0]) ? y.by[0] : "Found with " + y.by.slice(0, 4).join(", "), "inc-by"));
     const m = d.marks[y.url], acts = el("span", undefined, "inc-acts");
-    if (m) acts.append(incSmall(m === "me" ? "✓ About me" : "Not me: undo", say(y, "")));
-    else acts.append(incSmall("About me", say(y, "me")), incSmall("Not me", say(y, "not")));
+    if (m) acts.append(incSmall(m === "me" ? incYou("✓ About me") : incYou("Not me") + ": undo", say(y, "")));
+    else acts.append(incSmall(incYou("About me"), say(y, "me")), incSmall(incYou("Not me"), say(y, "not")));
     if (m !== "not") acts.append(incTopic("page/" + y.url, y.page_title || y.title || y.url));
     acts.append(incLink("Open", y.url));
     x.append(t, acts);
@@ -508,21 +581,21 @@ function incPages(p, r, d) {
     rows.slice(0, first).forEach((y) => box.append(line(y)));
     if (rows.length > first) box.append(incSmall(`Show all ${rows.length}`, (ev) => ev.currentTarget.replaceWith(...rows.slice(first).map(line))));
   };
-  if (groups.me.length) { p.append(el("h3", "About you")); some(p, groups.me, 10); }
-  if (groups.yes.length) { p.append(el("h3", groups.me.length ? "Your name is on these too" : "Your name is on these")); some(p, groups.yes, 10); }
-  for (const [g, title] of [["unknown", "could not be checked, look yourself"], ["no", "came up in the search, but do not name you or are gone"], ["not", "you said are not about you"]]) {
+  if (groups.me.length) { p.append(el("h3", incYou("About you"))); some(p, groups.me, 10); }
+  if (groups.yes.length) { p.append(el("h3", incYou(groups.me.length ? "Your name is on these too" : "Your name is on these"))); some(p, groups.yes, 10); }
+  for (const [g, title] of [["unknown", "could not be checked, look yourself"], ["no", incYou("came up in the search, but do not name you or are gone")], ["not", incYou("you said are not about you")]]) {
     if (!groups[g].length) continue;
     const x = el("details"); x.append(el("summary", `${groups[g].length} ${groups[g].length === 1 ? "page" : "pages"} ${title}`)); some(x, groups[g], 20); p.append(x);
   }
   const errors = new Map(); for (const x of r.items || []) if (x.error) errors.set(x.error, [...(errors.get(x.error) || []), x.query]);
   for (const [e, q] of errors) p.append(el("p", `${e} (${q.slice(0, 3).join(", ")}${q.length > 3 ? ` and ${q.length - 3} more` : ""})`, "hint inc-src"));
-  if (d.targets.phones.length) p.append(el("p", "No free service tells which sites have your phone number, so it is searched on public pages here.", "hint inc-src"));
+  if (d.targets.phones.length) p.append(el("p", "No free service tells which sites have a phone number, so it is searched on public pages here.", "hint inc-src"));
 }
 // ---------- searching in your own browser: you do the search, Incognito takes the results from the page
 
 const INC_ENGINES = { Google: "https://www.google.com/search?q=", Bing: "https://www.bing.com/search?q=", DuckDuckGo: "https://duckduckgo.com/?q=" };
 const incOpened = new Set();  // searches opened since this page was loaded
-let incAskedAt = 0, incWaiting = null;
+let incAskedAt = 0, incAskedFor = "", incWaiting = null;
 
 // Reads the links of a results page. It also runs inside the bookmark, on the search engine's page, so it uses nothing from outside.
 function incReadLinks(doc) {
@@ -555,11 +628,11 @@ function incReadLinks(doc) {
 
 const incMark = () => "javascript:" + encodeURIComponent(`(()=>{const r=(${incReadLinks})(document).slice(0,40);if(!r.length)return alert("No results on this page.");open(${JSON.stringify(location.origin)}+"/#found="+encodeURIComponent(JSON.stringify({label:location.hostname.replace(/^www\\./,""),rows:r})))})()`);
 
-async function incBring(label, rows, msg) {
+async function incBring(label, rows, msg, who = incPerson) {
   if (!rows.length) { msg.className = "error"; msg.textContent = "There are no search results in that. On the results page press Ctrl+A, then Ctrl+C, and paste here."; return; }
   try {
-    const r = await post("/api/incognito/pages", { label, rows });
-    msg.className = "hint"; msg.textContent = `${r.count} results taken. Each page is opened now to look for your name.`;
+    const r = await post(incUrl("/pages", who), { label, rows });
+    msg.className = "hint"; msg.textContent = `${r.count} results taken. Each page is opened now to look for ${who ? incFirst(who) + "'s" : "your"} name.`;
     incStarted(r.progress);
   } catch (e) { msg.className = "error"; msg.textContent = e.message; }
 }
@@ -568,12 +641,12 @@ function incOwnBrowser(d) {
   const x = el("details", undefined, "inc-own"), msg = el("p", undefined, "hint"), list = el("div");
   x.open = !!d.results.mentions?.late || incOpened.size > 0 || !!incWaiting;
   msg.setAttribute("role", "status");
-  x.append(el("summary", "Search in your own browser"), el("p", "You search, as anyone does, so no key is needed and you can answer a human check yourself. Incognito then takes the results from the page and opens each one to look for your name. The first few searches find the most.", "hint"));
+  x.append(el("summary", "Search in your own browser"), el("p", "You search, as anyone does, so no key is needed and you can answer a human check yourself. Incognito then takes the results from the page and opens each one to look for the name. The first few searches find the most.", "hint"));
   const line = (q) => {
     const row = el("div", undefined, "item inc-row"), name = el("span", q), acts = el("span", undefined, "inc-acts");
     for (const [n, url] of Object.entries(INC_ENGINES)) {
       const key = n + q, a = incLink((incOpened.has(key) ? "✓ " : "") + n, url + encodeURIComponent(q));
-      a.addEventListener("click", () => { incOpened.add(key); incAskedAt = Date.now(); a.textContent = "✓ " + n; });
+      a.addEventListener("click", () => { incOpened.add(key); incAskedAt = Date.now(); incAskedFor = incPerson; a.textContent = "✓ " + n; });
       acts.append(a);
     }
     row.append(name, acts);
@@ -597,7 +670,7 @@ function incOwnBrowser(d) {
   x.append(list, t, tip, msg);
   if (incWaiting) {  // results came without a search being opened here: ask first
     const w = incWaiting, ask = el("p");
-    ask.append(`${w.rows.length} results came from ${w.label}. `, incSmall("Check them", () => { incWaiting = null; ask.remove(); incBring(w.label, w.rows, msg); }, "main"), " ", incSmall("Ignore", () => { incWaiting = null; ask.remove(); }));
+    ask.append(`${w.rows.length} results came from ${w.label}${incPerson ? " for " + incFirst() : ""}. `, incSmall("Check them", () => { incWaiting = null; ask.remove(); incBring(w.label, w.rows, msg); }, "main"), " ", incSmall("Ignore", () => { incWaiting = null; ask.remove(); }));
     x.append(ask);
   }
   return x;
@@ -620,7 +693,7 @@ if (incChannel) incChannel.onmessage = (ev) => {
   if (!w) return;
   incChannel.postMessage({ kind: "taken", id: ev.data.id });
   const asked = Date.now() - incAskedAt < 3600000;
-  if (asked && tab === "incognito" && document.querySelector(".inc-own")) incBring(w.label, w.rows, document.querySelector(".inc-own > [role=status]"));
+  if (asked && tab === "incognito" && document.querySelector(".inc-own")) incBring(w.label, w.rows, document.querySelector(".inc-own > [role=status]"), incFamily.some((m) => m.id === incAskedFor) ? incAskedFor : "");
   else { incWaiting = w; go("incognito"); }
 };
 if (location.hash.startsWith("#found=")) {
@@ -637,10 +710,10 @@ if (location.hash.startsWith("#found=")) {
 
 function incAddPage() {  // a page you know of
   const f = el("form", undefined, "inc-bar inc-add"), i = el("input"), b = el("button", "Add a page", "small"), msg = el("span", undefined, "hint");
-  i.type = "url"; i.required = true; i.maxLength = 500; i.placeholder = "https://… a page about you that is missing"; i.setAttribute("aria-label", "Address of a page about you"); msg.setAttribute("role", "status");
+  i.type = "url"; i.required = true; i.maxLength = 500; i.placeholder = incYou("https://… a page about you that is missing"); i.setAttribute("aria-label", incYou("Address of a page about you")); msg.setAttribute("role", "status");
   f.onsubmit = async (ev) => {
     ev.preventDefault(); b.disabled = true; msg.className = "hint"; msg.textContent = "Opening it…";
-    try { await post("/api/incognito/page/add", { url: i.value }); await showIncognito(); $("inc-mentions").scrollIntoView({ block: "start" }); }
+    try { await post(incUrl("/page/add"), { url: i.value }); await showIncognito(); $("inc-mentions").scrollIntoView({ block: "start" }); }
     catch (e) { msg.textContent = e.message; msg.className = "error"; b.disabled = false; }
   };
   f.append(i, b, msg);
@@ -653,7 +726,7 @@ function incBrokers(d) {
   const p = el("section", undefined, "panel inc-part"), head = el("div", undefined, "inc-head");
   p.id = "inc-brokers";
   const title = el("div");
-  title.append(el("h2", "Data brokers"), el("p", "They cannot be checked automatically. Search, and if you are there, ask them to remove you.", "hint"));
+  title.append(el("h2", "Data brokers"), el("p", incPerson ? `They cannot be checked automatically. Search, and if ${incFirst()} is there, send the letter. It is written in ${incFirst()}'s name.` : "They cannot be checked automatically. Search, and if you are there, ask them to remove you.", "hint"));
   const acts = el("div", undefined, "inc-bar");
   acts.append(incSmall("Removal letter", () => incLetter("erase")), incSmall("Ask what they have", () => incLetter("access")));
   head.append(title, acts);
@@ -669,14 +742,14 @@ function incBrokers(d) {
     s.value = b.status;
     note.maxLength = 300; note.placeholder = "Note"; note.value = b.note; note.autocomplete = "off"; note.setAttribute("aria-label", "Note about " + b.name);
     const keep = async () => {
-      try { await post("/api/incognito/broker", { id: b.id, status: s.value, note: note.value }); b.status = s.value; b.note = note.value; x.dataset.st = s.value; }
+      try { await post(incUrl("/broker"), { id: b.id, status: s.value, note: note.value }); b.status = s.value; b.note = note.value; x.dataset.st = s.value; }
       catch (e) { await question({ title: "Not saved", text: e.message, ok: "OK" }); }
     };
     s.onchange = keep; note.onchange = keep;
     x.dataset.st = b.status;
     acts.append(incLink(b.search ? "Search" : "Website", b.search || b.site));
     if (b.removal) acts.append(incLink("Removal", b.removal));
-    acts.append(s, note, incTopic("broker/" + b.id, "Data broker: " + b.name));
+    acts.append(s, note, ...(incPerson ? [] : [incTopic("broker/" + b.id, "Data broker: " + b.name)]));
     x.append(t, acts); rows.push(x);
   }
   // the ones that need you, then a few more; the rest behind a button
@@ -688,7 +761,7 @@ function incBrokers(d) {
 
 async function incLetter(kind) {
   let text;
-  try { text = (await get("/api/incognito/letter?kind=" + kind)).text; } catch (e) { await question({ title: "No letter", text: e.message, ok: "OK" }); return; }
+  try { text = (await get(incUrl("/letter?kind=" + kind))).text; } catch (e) { await question({ title: "No letter", text: e.message, ok: "OK" }); return; }
   await openForm(kind === "access" ? "Ask what they have" : "Removal letter", "Copy", (box) => {
     box.append(el("p", "Send it yourself by email or through the company's privacy form. Nothing is sent from here.", "hint"));
     const a = el("textarea"); a.rows = 16; a.value = text; a.readOnly = true; a.setAttribute("aria-label", "Letter");
@@ -699,9 +772,19 @@ async function incLetter(kind) {
 
 // ---------- settings: folded away under the Settings button
 
-function incSettings(d) {
-  const p = el("div", undefined, "inc-settings"), msg = el("p");
-  p.hidden = true;
+function incSettings(d) {  // two tabs: how checks are done, and the family
+  const p = el("div", undefined, "inc-settings"), bar = el("div", undefined, "chips"), views = { checks: incSettingsTab(d), family: incFamilyTab() }, tabs = {};
+  bar.setAttribute("role", "tablist");
+  const show = (k) => { p.dataset.tab = k; for (const t in views) { views[t].hidden = t !== k; tabs[t].setAttribute("aria-selected", String(t === k)); tabs[t].setAttribute("aria-pressed", String(t === k)); } };
+  for (const [k, n] of [["checks", "Checks"], ["family", "Family"]]) { tabs[k] = btn(n, () => { show(k); incSetTab = k; }, "chip"); tabs[k].setAttribute("role", "tab"); bar.append(tabs[k]); }
+  p.append(bar, views.checks, views.family);
+  show(incSetTab || "checks");
+  p.hidden = !incSetTab;
+  return p;
+}
+
+function incSettingsTab(d) {
+  const p = el("div"), msg = el("p");
   msg.setAttribute("role", "status");
   const has = d.installed, tl = d.settings.tools;
   const f = fields(p, [["auto", "Check again every week", { type: "checkbox", note: "Passwords only while the vault is open." }],
@@ -712,15 +795,16 @@ function incSettings(d) {
   { auto: d.settings.auto, ...tl });
   f.inputs.hibp_key.autocomplete = "off";
   const pg = d.settings.pages, rows = (v) => v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean);
-  p.append(el("h3", "Finding pages about you"));
-  const g = fields(p, [["names", "Other names", { rows: 3, max: 400, note: "First and last name together: another spelling, a former name, or your name in Cyrillic. One per line. Nicknames of one word go under Usernames in My Space's Settings." }],
+  p.append(el("h3", incYou("Finding pages about you")));
+  if (incPerson) p.append(el("p", `Only for ${d.targets.name}, except the key. What is above this is the same for everyone. Words about them are in the Family tab.`, "hint"));
+  const g = fields(p, [["names", "Other names", { rows: 3, max: 400, note: "First and last name together: another spelling, a former name, or the name in Cyrillic. One per line. Nicknames of one word go under Usernames" + (incPerson ? " in the Family tab." : " in My Space's Settings.") }],
     ["words", "Words about you", { rows: 3, max: 1500, note: "Employer, school, town, hobby, a show or project you were in. They find more pages, and tell you from others with your name. The first 6 are searched for." }],
     ["sites", "Sites to look in", { rows: 3, max: 1000, note: "News sites often name people only in the text, so each is searched on its own. Up to 12." }],
     ["region", "Country for the search", { options: [["ee-et", "Estonia"], ["lv-lv", "Latvia"], ["lt-lt", "Lithuania"], ["fi-fi", "Finland"], ["se-sv", "Sweden"], ["ru-ru", "Russia"], ["de-de", "Germany"], ["uk-en", "United Kingdom"], ["us-en", "United States"], ["wt-wt", "No country"]] }],
     ["service", "Search with your own key too", { options: [["", "No, only DuckDuckGo"], ["serper", "Serper (Google's results)"], ["brave", "Brave Search"]] }],
     ["search_key", "Key for it", { type: "password", max: 200, note: d.settings.search_key ? "A key is saved. Leave empty to keep it." : "Optional. Google's results usually find the most. The same key as in Chat's Options works." }],
     ["podcasts", "Look in podcasts (Apple's free directory)", { type: "checkbox" }],
-    ["profile", "Use my work, projects and schools from Settings as words about me", { type: "checkbox", note: d.targets.about?.length ? "Now: " + d.targets.about.join(", ") + ". They are sent to the search engines together with your name." : "Settings has none yet (My Space's Settings, CV)." }]],
+    ["profile", "Use my work, projects and schools from Settings as words about me", { type: "checkbox", note: d.targets.about?.length ? "Now: " + d.targets.about.join(", ") + ". They are sent to the search engines together with your name." : "Settings has none yet (My Space's Settings, CV)." }]].filter(([k]) => !incPerson || (k !== "words" && k !== "profile")),
   { ...pg, names: pg.names.join("\n"), words: pg.words.join("\n"), sites: pg.sites.join("\n") });
   g.inputs.search_key.autocomplete = "off";
   p.append(el("p", has === null ? "The online check helper is not running." :
@@ -730,13 +814,13 @@ function incSettings(d) {
   tools.append(incSmall("Save settings", async () => {
     const v = f(), w = g();
     try {
-      await post("/api/incognito/settings", { search_key: w.search_key || null,
-        pages: { region: w.region, service: w.service, podcasts: w.podcasts, profile: w.profile, names: rows(w.names), words: rows(w.words), sites: rows(w.sites) }, auto: v.auto, hibp_key: v.hibp_key || null, tools: { sherlock: v.sherlock, maigret: v.maigret, maigret_all: v.maigret_all } });
+      await post(incUrl("/settings"), { search_key: w.search_key || null,
+        pages: { region: w.region, service: w.service, podcasts: w.podcasts, profile: w.profile ?? true, names: rows(w.names), words: rows(w.words || ""), sites: rows(w.sites) }, auto: v.auto, hibp_key: v.hibp_key || null, tools: { sherlock: v.sherlock, maigret: v.maigret, maigret_all: v.maigret_all } });
       msg.textContent = "Saved."; msg.className = ""; f.inputs.hibp_key.value = g.inputs.search_key.value = "";
     } catch (e) { msg.textContent = e.message; msg.className = "error"; }
   }, "main"));
-  if (d.settings.search_key) tools.append(incSmall("Remove the search key", async () => { try { await post("/api/incognito/settings", { auto: f().auto, search_key: "" }); await showIncognito(); } catch (e) { msg.textContent = e.message; msg.className = "error"; } }));
-  if (d.settings.hibp) tools.append(incSmall("Remove the leak-check key", async () => { try { await post("/api/incognito/settings", { auto: f().auto, hibp_key: "" }); await showIncognito(); } catch (e) { msg.textContent = e.message; msg.className = "error"; } }));
+  if (d.settings.search_key) tools.append(incSmall("Remove the search key", async () => { try { await post(incUrl("/settings"), { auto: f().auto, search_key: "" }); await showIncognito(); } catch (e) { msg.textContent = e.message; msg.className = "error"; } }));
+  if (d.settings.hibp) tools.append(incSmall("Remove the leak-check key", async () => { try { await post(incUrl("/settings"), { auto: f().auto, hibp_key: "" }); await showIncognito(); } catch (e) { msg.textContent = e.message; msg.className = "error"; } }));
   p.append(tools, msg);
   return p;
 }

@@ -730,7 +730,7 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | Keys for the desktop notifier | `/etc/local-ai-notify` (only you) |
 | Program | `/opt/local-ai` |
 | Settings, password, search key | `/var/lib/local-ai` |
-| Password vault (encrypted), Incognito results | `knowledge/me/.password-vault`, `knowledge/me/.incognito.json` |
+| Password vault (encrypted), Incognito results | `knowledge/me/.password-vault`, `knowledge/me/.incognito.json`; family: `.incognito-family.json` and `.incognito-<id>.json` in the same folder |
 | Key for the Incognito check helper | `/etc/local-ai/check.key` (root only) |
 | Sherlock, Maigret, GHunt | `/opt/local-ai/osint`; GHunt's sign-in and Maigret's site list in `/var/lib/local-ai-check` |
 
@@ -928,6 +928,17 @@ finding, a log and a bar for each check. Each finding is shown as soon as it is 
 Hold the mouse on it to keep it there. Red is a leak, blue a public trace. Pages known from an earlier check are counted in
 the log, not shown one by one again. Passwords are never shown, only where they are used. The live view is kept in memory only
 and folds to one line after My Space restarts; the results themselves are saved as before.
+
+### Checking for your family
+Incognito's **Settings > Family** holds the details of people you check for, up to 12: full name, emails, phone numbers, usernames, words about them,
+social media links and an address for the letters. They do not need an account. Ask them first; the form has a box for that.
+
+- With someone in the list, buttons at the top choose whose results you see: **Me** or a name. **Check everything**, the settings for finding pages,
+  data brokers, letters and **Search in your own browser** then work for that person.
+- **Check several** checks the people you tick, one after another. The weekly check takes everyone.
+- Each person's results are in their own file. **Remove** deletes their details and results.
+- Passwords are only checked for you, because the vault is yours. Keys, the choice of programs and the weekly check are shared.
+- Anyone who can open your My Space sees everybody's results. Their details go online in the same way as yours (see "What goes online").
 
 ### Pages that mention you
 

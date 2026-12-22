@@ -1,7 +1,7 @@
 """Web addresses for the password vault and the Incognito tab."""
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -9,7 +9,13 @@ from . import business as biz
 from . import incognito as inc
 from . import vault
 
-api = APIRouter(prefix="/api")
+async def whose(person: str = ""):
+    """?person= says whose details and results a request is about; without it, yours."""
+    with inc.person(person[:20]):
+        yield
+
+
+api = APIRouter(prefix="/api", dependencies=[Depends(whose)])
 
 
 # ---------- password vault
@@ -79,7 +85,7 @@ def vault_lock(_: Nothing):
 def incognito():
     d = inc.load()
     t = inc.targets()
-    return {"targets": t, "queries": inc.queries(t), "parts": inc.PARTS, "results": d["results"], "progress": inc.progress(),
+    return {"targets": t, "queries": inc.queries(t), "parts": inc.parts(), "person": inc._person.get(), "family": inc.family(), "social_names": biz.SOCIAL, "results": d["results"], "progress": inc.progress(),
             "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key")), "tools": d["settings"]["tools"],
                          "pages": d["settings"]["pages"], "search_key": bool(d["settings"].get("search_key"))},
             "marks": d["marks"], "plan": len(inc.searches(t, d["settings"]["pages"], d)),
@@ -90,11 +96,12 @@ def incognito():
 
 class Run(BaseModel):
     parts: list[str] = Field([], max_length=10)
+    people: list[str] = Field([], max_length=20)  # several, one after another; empty: the one the request is about
 
 
 @api.post("/incognito/run")
 def incognito_run(b: Run):
-    inc.start(b.parts)
+    inc.start_all(b.people or [inc._person.get()], b.parts)
     return inc.progress()
 
 
@@ -125,17 +132,47 @@ class Settings(BaseModel):
 def incognito_settings(b: Settings):
     from . import files
     with files._lock:
+        if b.pages is not None:
+            d = inc.load()
+            d["settings"]["pages"] = inc.page_settings(b.pages.model_dump())
+            inc._save(d)
+    with files._lock, inc.person(""):  # the rest is shared by everyone
         d = inc.load()
         d["settings"]["auto"] = b.auto
         if b.hibp_key is not None:
             d["settings"]["hibp_key"] = b.hibp_key
         if b.tools is not None:
             d["settings"]["tools"] = {k: bool(b.tools.get(k, v)) for k, v in inc.TOOLS.items()}
-        if b.pages is not None:
-            d["settings"]["pages"] = inc.page_settings(b.pages.model_dump())
         if b.search_key is not None:
             d["settings"]["search_key"] = b.search_key
         inc._save(d)
+    return {"ok": True}
+
+
+class Member(BaseModel):
+    id: str = Field("", max_length=20)
+    name: str = Field("", max_length=200)
+    emails: list[str] = Field([], max_length=50)
+    phones: list[str] = Field([], max_length=50)
+    usernames: list[str] = Field([], max_length=80)
+    about: list[str] = Field([], max_length=50)
+    social: dict[str, str] = {}
+    address: str = Field("", max_length=500)
+    agreed: bool = False
+
+
+@api.post("/incognito/family")
+def incognito_member(b: Member):
+    return inc.save_member(b.model_dump())
+
+
+class MemberId(BaseModel):
+    id: str = Field(min_length=1, max_length=20)
+
+
+@api.post("/incognito/family/remove")
+def incognito_member_remove(b: MemberId):
+    inc.remove_member(b.id)
     return {"ok": True}
 
 

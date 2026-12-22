@@ -53,6 +53,7 @@ body.embed #qa > .hint { display:none; }
 .inc-settings { margin-top:14px; padding-top:6px; border-top:1px solid var(--line); } .inc-settings .grid { grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); }
 .inc-settings label.check { display:flex; gap:10px; align-items:center; min-height:44px; } .inc-settings .hint { font-size:.88rem; margin:2px 0 6px; }
 .inc-settings h3 { margin:18px 0 0; } .inc-add { margin:12px 0 4px; } .inc-add input { flex:1 1 260px; min-width:0; }
+.inc-people { margin:0 0 14px; }
 .inc-own { margin:12px 0; } .inc-own textarea { width:100%; margin-top:12px; } .inc-own .inc-row > span:first-child { font-size:.95rem; }
 .inc-page { align-items:flex-start; flex-wrap:wrap; } .inc-page-text { flex:1 1 340px; min-width:0; overflow-wrap:anywhere; } .inc-page-text small { display:block; } .inc-acts { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .inc-quote { margin:4px 0; padding-left:10px; border-left:3px solid var(--main); color:var(--ink); } .inc-also { color:var(--good) !important; } .inc-by { opacity:.8; }

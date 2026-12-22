@@ -7,8 +7,11 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -26,22 +29,42 @@ TOOLS = {"sherlock": True, "maigret": True, "maigret_all": False}  # which extra
 PAGES = {"region": "ee-et", "names": [], "words": [], "sites": ["postimees.ee", "delfi.ee", "err.ee", "ohtuleht.ee"], "podcasts": True, "service": "", "profile": True}
 WEEK = 7 * 86400
 _run = {"running": False, "step": "", "done": 0, "total": 0, "errors": [], "started": 0.0,
-        "parts": [], "live": {}, "events": [], "last": 0}  # events: what the live view shows, only kept in memory
+        "person": "", "name": "", "parts": [], "live": {}, "events": [], "last": 0}  # events: what the live view shows, only kept in memory
 TILE = {"usernames": "accounts", "mentions": "pages"}  # which number on the page a check counts for
 _lock = threading.Lock()
-_given = []  # search results from your own browser, waiting to be checked: (label, rows)
+_given = []  # search results from your own browser, waiting to be checked: (person, label, rows)
+_queue = []  # who is checked next: (person, parts)
+_person = ContextVar("incognito_person", default="")  # whose details and results are meant; "" is you
 
 
 class Off(Exception):
     pass
 
 
+@contextmanager
+def person(pid):
+    """Everything inside is about this family member; "" is you."""
+    if pid and pid not in [m["id"] for m in family()]:
+        raise files.Bad("That family member is not in the list any more.")
+    t = _person.set(pid)
+    try:
+        yield
+    finally:
+        _person.reset(t)
+
+
 def _file():
-    return files.ROOT / "me" / ".incognito.json"
+    p = _person.get()
+    return files.ROOT / "me" / (f".incognito-{p}.json" if p else ".incognito.json")
 
 
 def load():
     d = biz._load(_file(), {})
+    if _person.get():  # keys, programs and the weekly check are shared; how pages are looked for is each one's own
+        with person(""):
+            mine = load()["settings"]
+        own = (d.get("settings") or {}).get("pages") or {k: mine["pages"][k] for k in ("region", "sites", "service", "podcasts")}
+        d["settings"] = {**mine, "pages": own}
     d.setdefault("settings", {"hibp_key": "", "auto": False})
     d["settings"].setdefault("tools", dict(TOOLS))
     d["settings"]["pages"] = {**PAGES, **(d["settings"].get("pages") or {})}
@@ -55,6 +78,8 @@ def load():
 
 
 def _save(d):
+    if _person.get():
+        d = {**d, "settings": {"pages": d["settings"]["pages"]}}
     _file().parent.mkdir(parents=True, exist_ok=True)
     biz._write(_file(), json.dumps(d, ensure_ascii=False))
 
@@ -134,7 +159,80 @@ def words(t, s):
     return list(dict.fromkeys([*s["words"], *(t.get("about", []) if s.get("profile", True) else [])]))
 
 
+# ---------- family: other people's details, kept here only for these checks
+
+def _family_file():
+    return files.ROOT / "me" / ".incognito-family.json"
+
+
+def family():
+    return [m for m in biz._load(_family_file(), []) if isinstance(m, dict) and re.fullmatch(r"[0-9a-f]{12}", str(m.get("id")))]
+
+
+def _lines(v, most, size=200):
+    return list(dict.fromkeys(x for x in (biz.line(x, size) for x in v or []) if x))[:most]
+
+
+def save_member(d):
+    name = biz.line(d.get("name"), 100)
+    if not whole(name):
+        raise files.Bad("Write both the first and the last name.")
+    emails, phones = _lines(d.get("emails"), 20), _lines(d.get("phones"), 20)
+    for e in emails:
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e):
+            raise files.Bad(f"{e} does not look like an email address.")
+    for p in phones:
+        if not re.fullmatch(r"[+(]?[\d\s()./-]{5,30}", p):
+            raise files.Bad(f"{p} does not look like a phone number.")
+    social = d.get("social") or {}
+    out = {"name": name, "emails": emails, "phones": phones, "usernames": _lines(d.get("usernames"), 40, 60), "about": _lines(d.get("about"), 20, 60),
+           "social": {k: biz.line(social.get(k), 300) for k in biz.SOCIAL if biz.line(social.get(k), 300)}, "address": biz.line(d.get("address"), 300)}
+    with files._lock:
+        rows = family()
+        old = next((m for m in rows if m["id"] == d.get("id")), None)
+        if d.get("id") and not old:
+            raise files.Bad("That family member is not in the list any more.")
+        if not old and not d.get("agreed"):
+            raise files.Bad("Ask them first, then tick that they agree.")
+        if not old and len(rows) >= 12:
+            raise files.Bad("There is room for 12 family members.")
+        out["id"] = old["id"] if old else secrets.token_hex(6)
+        rows = [out if m is old else m for m in rows] if old else [*rows, out]
+        biz._write(_family_file(), json.dumps(rows, ensure_ascii=False, indent=1))
+    return out
+
+
+def remove_member(pid):
+    """The details and everything found about them."""
+    with person(pid):  # says so if they are not there
+        if not pid:
+            raise files.Bad("Choose a family member.")
+        with files._lock, _lock:
+            if _run["running"] and _run["person"] == pid:
+                raise files.Bad("Their check is running. Wait until it ends.")
+            _queue[:] = [q for q in _queue if q[0] != pid]
+            _given[:] = [g for g in _given if g[0] != pid]
+            biz._write(_family_file(), json.dumps([m for m in family() if m["id"] != pid], ensure_ascii=False, indent=1))
+            _file().unlink(missing_ok=True)
+
+
+def parts():
+    """The checks for this person. The password vault is yours, so passwords are only checked for you."""
+    return {k: v for k, v in PARTS.items() if k != "passwords" or not _person.get()}
+
+
+def _member_targets(m):
+    emails = [e.lower() for e in m["emails"]]
+    users = [u.lstrip("@") for u in m["usernames"]] + [handle(v) for v in m["social"].values()]
+    return {"name": m["name"], "name_from": "settings", "emails": emails, "phones": m["phones"],
+            "usernames": list(dict.fromkeys(u for u in users if re.fullmatch(r"[A-Za-z0-9._-]{2,60}", u))),
+            "social": m["social"], "address": m["address"], "about": [x.replace('"', "") for x in m["about"]]}
+
+
 def targets():
+    if _person.get():
+        return _member_targets(next((m for m in family() if m["id"] == _person.get()), None) or
+                               {"name": "", "emails": [], "phones": [], "usernames": [], "social": {}, "address": "", "about": []})
     m = biz.me()
     emails = list(dict.fromkeys(e.strip().lower() for e in [m["email"], *m["other_emails"]] if "@" in e))
     phones = list(dict.fromkeys(p.strip() for p in [m["phone"], *m["other_phones"]] if len(re.sub(r"\D", "", p)) >= 5))
@@ -192,7 +290,7 @@ def progress(after=0):
     """How far the checks are. after: the last event the page has, so only later ones are sent."""
     with _lock:
         return {**_run, "errors": list(_run["errors"]), "parts": [dict(p) for p in _run["parts"]],
-                "live": {k: len(v) for k, v in _run["live"].items()}, "events": [e for e in _run["events"] if e["n"] > after]}
+                "live": {k: len(v) for k, v in _run["live"].items()}, "events": [e for e in _run["events"] if e["n"] > after], "waiting": len(_queue)}
 
 
 def _event(kind, text, **more):  # hold _lock
@@ -226,7 +324,7 @@ def bring(label, rows):
     if not good:
         raise files.Bad("There are no web addresses in that.")
     with _lock:
-        _given.append((biz.line(label, 60) or "Your browser", list(good.values())[:100]))
+        _given.append((_person.get(), biz.line(label, 60) or "Your browser", list(good.values())[:100]))
     try:
         start(["mentions"], browser=True)
     except files.Bad:
@@ -234,14 +332,50 @@ def bring(label, rows):
     return len(good)
 
 
-def start(parts, browser=False):
-    parts = [p for p in parts if p in PARTS] or list(PARTS)
+def start_all(people, chosen):
+    """Checks several people, one after another."""
+    people = list(dict.fromkeys(people))
+    todo = []
+    for pid in people:
+        with person(pid):
+            todo.append((pid, [p for p in chosen if p in parts()] or list(parts())))
+    if not todo:
+        raise files.Bad("Choose who to check.")
+    with _lock:
+        if _run["running"]:
+            raise files.Bad("Checks are running already.")
+        _queue[:] = todo[1:]
+    with person(todo[0][0]):
+        start(todo[0][1])
+
+
+def _next():
+    """After a check: results from your browser that waited, then the next person."""
+    with _lock:
+        if _given:
+            pid, chosen, browser = _given[0][0], ["mentions"], True
+        elif _queue:
+            pid, chosen = _queue.pop(0)
+            browser = False
+        else:
+            return
+    try:
+        with person(pid):
+            start(chosen, browser)
+    except files.Bad as e:
+        print("incognito next:", e)
+
+
+def start(chosen, browser=False):
+    parts_ = [p for p in chosen if p in parts()] or list(parts())
+    pid = _person.get()
+    name = targets()["name"] if pid else ""
     with _lock:
         if _run["running"]:
             raise files.Bad("Checks are running already.")
         _run.update(running=True, step="Starting", done=0, total=0, errors=[], started=time.time(), live={}, events=[], last=0,
-                    parts=[{"id": p, "state": "waiting", "done": 0, "total": 0} for p in parts])
-    threading.Thread(target=_all, args=(parts, browser), daemon=True).start()
+                    person=pid, name=name, parts=[{"id": p, "state": "waiting", "done": 0, "total": 0} for p in parts_])
+    threading.Thread(target=_all, args=(parts_, browser, pid), daemon=True).start()
 
 
 def _step(text, add=0):
@@ -279,7 +413,8 @@ def _part(p, state, why=""):
             _event("skipped", why, part=p)
 
 
-def _all(parts, browser=False):
+def _all(parts, browser=False, pid=""):
+    held = _person.set(pid)  # a thread starts without knowing whose check it is
     try:
         t = targets()
         jobs = {"passwords": [None], "breaches": t["emails"], "accounts": t["emails"], "usernames": t["usernames"],
@@ -294,6 +429,7 @@ def _all(parts, browser=False):
             except Off as e:
                 with _lock:
                     _run["errors"].append(str(e))
+                    _queue.clear()  # it would be the same for the others
                 _part(p, "skipped", str(e))
                 break
             except files.Bad as e:
@@ -322,12 +458,8 @@ def _all(parts, browser=False):
     finally:
         with _lock:
             _run.update(running=False, step="", parts=[p if p["state"] == "done" else {**p, "state": "skipped"} for p in _run["parts"]])
-            more = bool(_given)
-        if more:
-            try:
-                start(["mentions"], browser=True)
-            except files.Bad:
-                pass
+        _person.reset(held)
+        _next()
 
 
 def _rows(r):
@@ -565,8 +697,8 @@ def _browser():
     d, t = load(), targets()
     who, last = names(t, d["settings"]["pages"]), d["results"].get("mentions") or {}
     with _lock:
-        given = list(_given)
-        _given.clear()
+        given = [g[1:] for g in _given if g[0] == _person.get()]
+        _given[:] = [g for g in _given if g[0] != _person.get()]
     earlier = _earlier(d, who, _terms(t))
     keep = {r["url"] for r in earlier}
     items = [{**x, "results": [r for r in x["results"] if r["url"] in keep]} for x in last.get("items", [])]
@@ -751,15 +883,25 @@ def page_settings(v):
             "sites": list(dict.fromkeys(filter(None, sites)))[:12], "podcasts": bool(v.get("podcasts")), "profile": bool(v.get("profile", True)), "service": v.get("service", "")}
 
 
+def weekly():
+    """Starts the check of everyone whose last one is a week old."""
+    if _run["running"] or not load()["settings"].get("auto"):
+        return
+    old = []
+    for pid in ["", *(m["id"] for m in family())]:
+        with person(pid):
+            if time.time() - min((r.get("time", 0) for r in load()["results"].values()), default=0) > WEEK:
+                old.append(pid)
+    if old:
+        start_all(old, [p for p in PARTS if p != "passwords" or vault.state()["open"]])
+
+
 def forever():
     """With weekly checks on, run them when the last ones are a week old. Passwords only if the vault is open."""
     while True:
         time.sleep(3600)
         try:
-            d = load()
-            last = min((r.get("time", 0) for r in d["results"].values()), default=0)
-            if d["settings"].get("auto") and time.time() - last > WEEK and not _run["running"]:
-                start([p for p in PARTS if p != "passwords" or vault.state()["open"]])
+            weekly()
         except Exception as e:
             print("incognito weekly:", type(e).__name__)
 
@@ -817,7 +959,7 @@ def search_link(bid, name):
 
 
 def brokers():
-    d, name = load()["brokers"], biz.me()["name"].strip()
+    d, name = load()["brokers"], targets()["name"]
     return [{"id": i, "name": n, "where": w, "kind": k, "site": s, "removal": r, "search": search_link(i, name),
              **{"status": "", "time": 0, "note": ""}, **d.get(i, {})} for i, n, w, k, s, r in BROKERS]
 
@@ -834,10 +976,9 @@ def set_broker(bid, status, note):
 def letter(kind="erase"):
     """A GDPR request to send to a company yourself. Nothing is sent from here."""
     t = targets()
-    me = biz.me()
     who = [f"Name: {t['name']}"] + [f"Email: {e}" for e in t["emails"]] + [f"Phone: {p}" for p in t["phones"]]
-    if me["address"]:
-        who.append(f"Address: {me['address']}")
+    if t["address"]:
+        who.append(f"Address: {t['address']}")
     ask = ("Under Article 15 of the GDPR, please tell me whether you hold personal data about me. If you do, send me a copy "
            "of it, where you got it from, why you use it and who you have shared it with."
            if kind == "access" else
