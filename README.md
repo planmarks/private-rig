@@ -913,7 +913,7 @@ After 5 wrong tries it waits a minute. If you forget the vault password, nobody 
 | Where your emails show | Gravatar (a fingerprint of the email) and GitHub's commit search. |
 | Accounts with your usernames | Each username, to about 35 sites, plus Sherlock (about 400 sites) and Maigret (500, or all of about 3,000). 12 big sites that block checks get links to check yourself. |
 | Google accounts behind your emails | Each email, to Google, through GHunt. Only after you sign GHunt in (below). Shows what others can see: name, picture, Maps reviews, public calendar. |
-| Pages that mention you | Your name (also with your words, and held to the sites you list), other names, emails, phone numbers and usernames, to DuckDuckGo. Your name and other names to Apple's podcast directory. With your own key, the searches with your name also go to Serper or Brave. Each page found is then opened like in a browser; the page is not told what is looked for. |
+| Pages that mention you | Your name (also with your words, and held to the sites you list), other names, emails, phone numbers and usernames, to DuckDuckGo; your names and emails also to Bing News. Your name and other names to Apple's podcast directory. With your own key, the searches with your name also go to Serper or Brave. Each page found is then opened like in a browser; the page is not told what is looked for. |
 | Data brokers | Nothing is sent. A list of about 30 companies with search and removal links, where you note what you found, and a GDPR letter to send yourself. |
 
 My Space has no internet, so the online part runs in a small helper, `local-ai-check` (port 8082, this computer only).
@@ -942,8 +942,14 @@ narrow searches, opens each page found (up to 150 in one check) and looks for th
 | Country for the search | Which country's results come first. |
 | Search with your own key too | Optional: Serper (Google's results) or Brave. The key stays in My Space and goes only to that service. |
 | Podcasts | Episodes that name you, from Apple's free directory. |
+| Use my work, projects and schools | Employers, projects and schools from the CV part of Settings also count as words about you. On at first; they are sent with your name. |
 
 - It needs your **full name**: from Settings, or from your own card in Contacts (the one with your email or phone number). With only a first name it asks for the rest and does not search for the name, because that finds strangers.
+- **News** comes first, from Bing News' public feed, which searches inside the articles. It has no human check, so a check finds something even when DuckDuckGo refuses.
+- **Search in your own browser**: DuckDuckGo refuses programs often, and Google does not allow them at all. So you do the search: click Google, Bing or
+  DuckDuckGo next to a search, and bring the results back. Either press Ctrl+A and Ctrl+C on the results page and paste it into Incognito, or drag
+  **Send to Incognito** to the bookmarks bar once and click it on each results page. Only the links and the words beside them are taken. Each page is
+  then opened and checked. If you open My Space at another address (`localhost`, an IP number), drag the bookmark again from there.
 - **About me** also adds that site to the next searches. **Not me** hides a page of somebody with your name and stops counting it.
 - **Add a page**: paste the address of a page that is missing. It is read and kept with the others.
 - A name counts in small or big letters, without accents, with a middle name, as "Last, First" and with common endings ("Tamme", "Tammega").

@@ -260,6 +260,27 @@ def mentions(b: Query):
     return {"results": out}
 
 
+@app.post("/news")
+def news(b: Query):
+    """News articles, from Bing News' public feed: no account or key. It searches inside the articles' text."""
+    import html
+    from urllib.parse import parse_qs, urlencode, urlsplit
+    s, raw = _get("https://www.bing.com/news/search?" + urlencode({"format": "rss", "q": b.query}))
+    if s != 200:
+        raise HTTPException(502, "Bing News did not answer.")
+    out = []
+    for x in re.findall(r"<item>(.*?)</item>", raw.decode("utf-8", "replace"), re.S):
+        def tag(t, x=x):
+            m = re.search(f"<{t}>(.*?)</{t}>", x, re.S)
+            return re.sub(r"<[^>]+>|\s+", " ", html.unescape(m[1])).strip() if m else ""
+        url = tag("link")
+        url = parse_qs(urlsplit(url).query).get("url", [url])[0]  # the address inside Bing's own link
+        if url.startswith("http") and len(url) <= 500 and url not in [o["url"] for o in out]:
+            out.append({"url": url, "title": tag("title")[:200], "text": tag("description")[:300]})
+    time.sleep(2)
+    return {"results": out}
+
+
 class Person(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     country: str = Field("US", pattern="^[A-Z]{2}$")

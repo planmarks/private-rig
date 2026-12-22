@@ -119,6 +119,7 @@ function opened() {
   const want = /^#tab=(\w+)$/.exec(location.hash)?.[1];  // a notification opened from the chat page
   if (want) window.history.replaceState(null, "", "/");
   go(want in TABS ? want : "all");
+  if (window.incArrived?.()) return;  // search results sent by the bookmark
   if (location.hash.length > 1) {  // a source opened from the chat page
     const p = decodeURIComponent(location.hash.slice(1));
     window.history.replaceState(null, "", "/");

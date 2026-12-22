@@ -83,6 +83,7 @@ def incognito():
             "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key")), "tools": d["settings"]["tools"],
                          "pages": d["settings"]["pages"], "search_key": bool(d["settings"].get("search_key"))},
             "marks": d["marks"], "plan": len(inc.searches(t, d["settings"]["pages"], d)),
+            "browser": list(dict.fromkeys(q for q, _ in inc.searches(t, d["settings"]["pages"], d))),
             "installed": inc.installed(), "summary": inc.summary(d["results"], d["marks"]), "history": d["history"][-12:],
             "brokers": inc.brokers(), "statuses": inc.STATUS, "vault": vault.state()}
 
@@ -108,6 +109,7 @@ class PageSettings(BaseModel):
     words: list[str] = Field([], max_length=50)
     sites: list[str] = Field([], max_length=50)
     podcasts: bool = True
+    profile: bool = True
     service: Literal["", "brave", "serper"] = ""
 
 
@@ -151,6 +153,23 @@ def incognito_page(b: PageMark):
 @api.post("/incognito/page/add")
 def incognito_page_add(b: PageMark):
     return inc.add_page(b.url)
+
+
+class Result(BaseModel):
+    url: str = Field(max_length=2000)
+    title: str = Field("", max_length=1000)
+    text: str = Field("", max_length=2000)
+
+
+class Results(BaseModel):
+    label: str = Field("", max_length=100)
+    rows: list[Result] = Field(max_length=200)
+
+
+@api.post("/incognito/pages")
+def incognito_pages(b: Results):
+    n = inc.bring(b.label, [r.model_dump() for r in b.rows])
+    return {"count": n, "progress": inc.progress()}
 
 
 class Broker(BaseModel):

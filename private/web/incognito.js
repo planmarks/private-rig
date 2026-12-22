@@ -403,7 +403,7 @@ function incPart(k, name, r, d) {
   }));
   p.append(head);
   if (k === "mentions") {
-    p.append(incAddPage(), el("p", `The next check makes ${d.plan} searches, about ${Math.max(1, Math.round(d.plan * 8 / 60))} min, then opens the pages. Other names, words about you and the sites to look in are in Settings above.`, "hint inc-src"));
+    p.append(incOwnBrowser(d), incAddPage(), el("p", `The next check makes ${d.plan} searches, about ${Math.max(1, Math.round(d.plan * 8 / 60))} min, plus news and podcasts, then opens the pages. Other names, words about you and the sites to look in are in Settings above.`, "hint inc-src"));
   }
   if (!r) return p;
   const items = r.items || [];
@@ -518,6 +518,123 @@ function incPages(p, r, d) {
   for (const [e, q] of errors) p.append(el("p", `${e} (${q.slice(0, 3).join(", ")}${q.length > 3 ? ` and ${q.length - 3} more` : ""})`, "hint inc-src"));
   if (d.targets.phones.length) p.append(el("p", "No free service tells which sites have your phone number, so it is searched on public pages here.", "hint inc-src"));
 }
+// ---------- searching in your own browser: you do the search, Incognito takes the results from the page
+
+const INC_ENGINES = { Google: "https://www.google.com/search?q=", Bing: "https://www.bing.com/search?q=", DuckDuckGo: "https://duckduckgo.com/?q=" };
+const incOpened = new Set();  // searches opened since this page was loaded
+let incAskedAt = 0, incWaiting = null;
+
+// Reads the links of a results page. It also runs inside the bookmark, on the search engine's page, so it uses nothing from outside.
+function incReadLinks(doc) {
+  const own = /(^|\.)(google\.[a-z.]{2,6}|gstatic\.com|googleusercontent\.com|bing\.com|duckduckgo\.com|duck\.com|microsofttranslator\.com)$/, out = [], seen = {};
+  const real = (href) => {
+    let u;
+    try { u = new URL(href, "https://www.google.com"); } catch (e) { return ""; }
+    const q = u.searchParams;
+    if (own.test(u.hostname)) {  // the engine's own link with the page's address inside
+      let to = u.pathname === "/url" ? q.get("q") || q.get("url") : q.get("uddg");
+      const b = /^a1(.+)/.exec(q.get("u") || "");
+      if (!to && b) { try { to = atob(b[1].replace(/-/g, "+").replace(/_/g, "/")); } catch (e) { to = ""; } }
+      try { u = new URL(to); } catch (e) { return ""; }
+    }
+    if (!/^https?:$/.test(u.protocol) || own.test(u.hostname) || u.href.length > 500) return "";
+    u.hash = "";
+    return u.href;
+  };
+  for (const a of doc.querySelectorAll("a[href]")) {
+    const url = real(a.getAttribute("href")), h = a.querySelector("h2,h3") || a, title = h.textContent.replace(/\s+/g, " ").trim();
+    if (!url || title.length < 3) continue;
+    if (seen[url]) { if (a.querySelector("h2,h3")) seen[url].title = title.slice(0, 200); continue; }
+    let box = a;  // the words around the link, as long as they belong to this result only
+    while (box.parentElement && box.parentElement.textContent.length < 700 && ![...box.parentElement.querySelectorAll("a[href]")].some((x) => { const r = real(x.getAttribute("href")); return r && r !== url; })) box = box.parentElement;
+    out.push(seen[url] = { url, title: title.slice(0, 200), text: box.textContent.replace(/\s+/g, " ").trim().slice(0, 300) });
+    if (out.length === 60) break;
+  }
+  return out;
+}
+
+const incMark = () => "javascript:" + encodeURIComponent(`(()=>{const r=(${incReadLinks})(document).slice(0,40);if(!r.length)return alert("No results on this page.");open(${JSON.stringify(location.origin)}+"/#found="+encodeURIComponent(JSON.stringify({label:location.hostname.replace(/^www\\./,""),rows:r})))})()`);
+
+async function incBring(label, rows, msg) {
+  if (!rows.length) { msg.className = "error"; msg.textContent = "There are no search results in that. On the results page press Ctrl+A, then Ctrl+C, and paste here."; return; }
+  try {
+    const r = await post("/api/incognito/pages", { label, rows });
+    msg.className = "hint"; msg.textContent = `${r.count} results taken. Each page is opened now to look for your name.`;
+    incStarted(r.progress);
+  } catch (e) { msg.className = "error"; msg.textContent = e.message; }
+}
+
+function incOwnBrowser(d) {
+  const x = el("details", undefined, "inc-own"), msg = el("p", undefined, "hint"), list = el("div");
+  x.open = !!d.results.mentions?.late || incOpened.size > 0 || !!incWaiting;
+  msg.setAttribute("role", "status");
+  x.append(el("summary", "Search in your own browser"), el("p", "You search, as anyone does, so no key is needed and you can answer a human check yourself. Incognito then takes the results from the page and opens each one to look for your name. The first few searches find the most.", "hint"));
+  const line = (q) => {
+    const row = el("div", undefined, "item inc-row"), name = el("span", q), acts = el("span", undefined, "inc-acts");
+    for (const [n, url] of Object.entries(INC_ENGINES)) {
+      const key = n + q, a = incLink((incOpened.has(key) ? "✓ " : "") + n, url + encodeURIComponent(q));
+      a.addEventListener("click", () => { incOpened.add(key); incAskedAt = Date.now(); a.textContent = "✓ " + n; });
+      acts.append(a);
+    }
+    row.append(name, acts);
+    return row;
+  };
+  d.browser.slice(0, 6).forEach((q) => list.append(line(q)));
+  if (d.browser.length > 6) list.append(incSmall(`Show all ${d.browser.length} searches`, (ev) => ev.currentTarget.replaceWith(...d.browser.slice(6).map(line))));
+  const t = el("textarea");
+  t.rows = 2; t.placeholder = "Paste a results page here: Ctrl+A and Ctrl+C on that page, then Ctrl+V here"; t.setAttribute("aria-label", "Paste a page of search results");
+  t.onpaste = (ev) => {
+    ev.preventDefault();
+    const html = ev.clipboardData.getData("text/html"), text = ev.clipboardData.getData("text/plain");
+    let rows = html ? incReadLinks(new DOMParser().parseFromString(html, "text/html")) : [];  // a page read this way runs nothing and loads nothing
+    if (!rows.length) rows = [...new Set(text.match(/https?:\/\/[^\s<>"›]+/g) || [])].slice(0, 60).map((url) => ({ url, title: "", text: "" }));
+    incBring("Your browser", rows, msg);
+  };
+  const mark = el("a", "Send to Incognito", "inc-pill");
+  mark.href = incMark(); mark.onclick = (ev) => { ev.preventDefault(); msg.className = "hint"; msg.textContent = "Drag it to the bookmarks bar, then click it there while you look at search results."; };
+  const tip = el("p", undefined, "hint");
+  tip.append("Quicker: drag ", mark, " to your browser's bookmarks bar once. On a results page, click it and the results come here by themselves.");
+  x.append(list, t, tip, msg);
+  if (incWaiting) {  // results came without a search being opened here: ask first
+    const w = incWaiting, ask = el("p");
+    ask.append(`${w.rows.length} results came from ${w.label}. `, incSmall("Check them", () => { incWaiting = null; ask.remove(); incBring(w.label, w.rows, msg); }, "main"), " ", incSmall("Ignore", () => { incWaiting = null; ask.remove(); }));
+    x.append(ask);
+  }
+  return x;
+}
+
+// The bookmark opens My Space with the results behind the #. That tab hands them to the one where Incognito is open.
+const incChannel = "BroadcastChannel" in window ? new BroadcastChannel("incognito") : null;
+function incArrived() {  // called when My Space opens; true if results are waiting
+  if (!incWaiting) return false;
+  go("incognito");
+  return true;
+}
+function incTake(w) {
+  const rows = (Array.isArray(w?.rows) ? w.rows : []).slice(0, 60).map((r) => ({ url: String(r?.url || "").slice(0, 500), title: String(r?.title || "").slice(0, 200), text: String(r?.text || "").slice(0, 300) }));
+  return rows.length ? { label: String(w.label || "your browser").slice(0, 60), rows } : null;
+}
+if (incChannel) incChannel.onmessage = (ev) => {
+  if (ev.data?.kind !== "found" || $("space").hidden || EMBED) return;
+  const w = incTake(ev.data);
+  if (!w) return;
+  incChannel.postMessage({ kind: "taken", id: ev.data.id });
+  const asked = Date.now() - incAskedAt < 3600000;
+  if (asked && tab === "incognito" && document.querySelector(".inc-own")) incBring(w.label, w.rows, document.querySelector(".inc-own > [role=status]"));
+  else { incWaiting = w; go("incognito"); }
+};
+if (location.hash.startsWith("#found=")) {
+  let w = null;
+  try { w = incTake(JSON.parse(decodeURIComponent(location.hash.slice(7)))); } catch { /* not ours */ }
+  window.history.replaceState(null, "", "/");
+  incWaiting = w;
+  if (w && incChannel) {
+    const id = String(Math.random()), here = new BroadcastChannel("incognito");
+    here.onmessage = (ev) => { if (ev.data?.kind === "taken" && ev.data.id === id) { incWaiting = null; here.close(); window.close(); document.querySelector("#login h2, #login h1")?.after(el("p", "The results went to the tab where Incognito is open. You can close this one.")); } };
+    here.postMessage({ kind: "found", id, ...w });
+  }
+}
+
 function incAddPage() {  // a page you know of
   const f = el("form", undefined, "inc-bar inc-add"), i = el("input"), b = el("button", "Add a page", "small"), msg = el("span", undefined, "hint");
   i.type = "url"; i.required = true; i.maxLength = 500; i.placeholder = "https://… a page about you that is missing"; i.setAttribute("aria-label", "Address of a page about you"); msg.setAttribute("role", "status");
@@ -602,7 +719,8 @@ function incSettings(d) {
     ["region", "Country for the search", { options: [["ee-et", "Estonia"], ["lv-lv", "Latvia"], ["lt-lt", "Lithuania"], ["fi-fi", "Finland"], ["se-sv", "Sweden"], ["ru-ru", "Russia"], ["de-de", "Germany"], ["uk-en", "United Kingdom"], ["us-en", "United States"], ["wt-wt", "No country"]] }],
     ["service", "Search with your own key too", { options: [["", "No, only DuckDuckGo"], ["serper", "Serper (Google's results)"], ["brave", "Brave Search"]] }],
     ["search_key", "Key for it", { type: "password", max: 200, note: d.settings.search_key ? "A key is saved. Leave empty to keep it." : "Optional. Google's results usually find the most. The same key as in Chat's Options works." }],
-    ["podcasts", "Look in podcasts (Apple's free directory)", { type: "checkbox" }]],
+    ["podcasts", "Look in podcasts (Apple's free directory)", { type: "checkbox" }],
+    ["profile", "Use my work, projects and schools from Settings as words about me", { type: "checkbox", note: d.targets.about?.length ? "Now: " + d.targets.about.join(", ") + ". They are sent to the search engines together with your name." : "Settings has none yet (My Space's Settings, CV)." }]],
   { ...pg, names: pg.names.join("\n"), words: pg.words.join("\n"), sites: pg.sites.join("\n") });
   g.inputs.search_key.autocomplete = "off";
   p.append(el("p", has === null ? "The online check helper is not running." :
@@ -613,7 +731,7 @@ function incSettings(d) {
     const v = f(), w = g();
     try {
       await post("/api/incognito/settings", { search_key: w.search_key || null,
-        pages: { region: w.region, service: w.service, podcasts: w.podcasts, names: rows(w.names), words: rows(w.words), sites: rows(w.sites) }, auto: v.auto, hibp_key: v.hibp_key || null, tools: { sherlock: v.sherlock, maigret: v.maigret, maigret_all: v.maigret_all } });
+        pages: { region: w.region, service: w.service, podcasts: w.podcasts, profile: w.profile, names: rows(w.names), words: rows(w.words), sites: rows(w.sites) }, auto: v.auto, hibp_key: v.hibp_key || null, tools: { sherlock: v.sherlock, maigret: v.maigret, maigret_all: v.maigret_all } });
       msg.textContent = "Saved."; msg.className = ""; f.inputs.hibp_key.value = g.inputs.search_key.value = "";
     } catch (e) { msg.textContent = e.message; msg.className = "error"; }
   }, "main"));
