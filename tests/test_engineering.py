@@ -1283,6 +1283,41 @@ def test_chat_commands(e):
     assert say(e, "how warm will the LED get?")["text"]
     d = say(e, "what is the weather")  # nothing fits: the model's sentence, and nothing runs
     assert d["text"] == "Sure." and "propose" not in d and "job" not in d
+    # everyday phrases need no model: they are answered at once
+    for words, action in (("Hey, can you list my projects please?", "projects"), ("what can you do", "help"), ("compile the code", "build"),
+                          ("Could you flash it to the board now", "upload"), ("check my schematic", "erc"), ("Yes, do it!", "yes"), ("never mind", "no"),
+                          ("Show me the status", "status")):
+        assert cmd.quick(words) == (action, {}), words
+    assert cmd.quick("can you open the chat-lamp project") == ("open", {"project": "Chat Lamp"})
+    for words in ("build a new enclosure", "open the schematic", "stop the LED from flickering", "delete chat lamp", "now"):
+        assert cmd.quick(words) is None, words
+    # "yes" never runs a change: it shows Run again, and the older button is spent. "no" drops it
+    d = e.post("/api/cmd", json={"text": "compile it"}).json()
+    again = e.post("/api/cmd", json={"text": "yes"}).json()
+    assert again["what"] == d["what"] and again["propose"] != d["propose"] and "job" not in again
+    assert e.post("/api/cmd/run", json={"id": d["propose"]}).status_code == 400
+    assert "will not run" in say(e, "never mind")["text"]
+    assert e.post("/api/cmd/run", json={"id": again["propose"]}).status_code == 400
+    # several steps in one message: each change has its own Run, and later steps use the new project
+    d = say(e, "please start night light, then board esp32, then see that it does compile")
+    assert "Night Light" in d["what"] and len(d["later"]) == 2 and cmd.current() == "Chat Lamp"
+    e.post("/api/cmd/run", json={"id": d["propose"]})
+    s2 = e.post("/api/cmd/next", json={"id": d["next"]}).json()
+    assert s2["what"] == "Use the board ESP32 DevKit (ESP32-WROOM-32) of Night Light"
+    assert e.post("/api/cmd/next", json={"id": d["next"]}).status_code == 400
+    e.post("/api/cmd/run", json={"id": s2["propose"]})
+    s3 = e.post("/api/cmd/next", json={"id": s2["next"]}).json()
+    assert s3["what"] == "Build the firmware of Night Light" and "next" not in s3
+    # something missing is asked for, and the next message is read together with the question
+    d = say(e, "use another board toaster")
+    assert "Which board" in d["text"] and "propose" not in d
+    assert "Which board" in cmd.recent()[-1][1]
+    say(e, "garble this, whatever board it is")
+    asked = fake_ollama_last()
+    assert "Earlier messages:" in asked and "Which board" in asked, asked
+    assert "no answer that could be used" in say(e, "garble this")["text"]
+    e.post("/api/projects/delete", json={"name": "Night Light"})
+    cmd.set_current("Chat Lamp")
     # open, delete and bring back; the open project follows
     new(e, "Other Box", "enclosure", "A box")
     assert say(e, "/open other")["project"] == "Other Box"

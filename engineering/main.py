@@ -1225,7 +1225,7 @@ def _act(action, args, name):
         return {"text": f"{restore(Id(id=a['id']))['name']} is back."}
     if action == "setup":
         v = fw_setup(FwSetup(project=name, board=a["name"], framework=a.get("text", "")))
-        return {"text": f"The board is {firmware.BOARDS[a['name']][0]}, with {v.get('framework') or 'its usual framework'}. Next: /firmware and what it should do, or /build."}
+        return {"text": f"The board is {firmware.BOARDS[a['name']][0]}, with {v.get('framework') or 'its usual framework'}. Next, say what the firmware should do."}
     runs = {
         "read": lambda: read_sources(Project(project=name)), "plan": lambda: make_plan(Project(project=name)),
         "docs": lambda: write_docs(Docs(project=name)), "firmware": lambda: fw_write(FwWrite(project=name, request=a["text"])),
@@ -1240,14 +1240,31 @@ def _act(action, args, name):
     return job(runs[action]())
 
 
-def _handle(action, args, name, reply=""):
-    """Looking runs now; a change waits for Run."""
-    if action == "none":
-        return {"text": reply or "I could not tell what to do. Type /help to see what works here.", "project": name}
+def _handle(action, args, name, reply="", rest=()):
+    """Looking runs now; a change waits for Run. The rest are the steps after this one: the frame asks for them in turn."""
     action, args, name, what = cmd.prepare(action, args, name)
+    if action in cmd.NEEDS_PROJECT and name != cmd.current():
+        cmd.set_current(name)  # "build the lamp", then "now upload it"
+    following = cmd.later(list(rest))
+    more = {"next": following, "later": [cmd.ACTIONS[a][0].split(":")[0].split(" (")[0] for a, _ in rest]} if following else {}
     if cmd.ACTIONS[action][1]:
-        return {"propose": cmd.propose(action, args, name, what), "what": what, "reply": reply, "project": name}
-    return {"project": name, "reply": reply, **_act(action, args, name)}
+        return {"propose": cmd.propose(action, args, name, what, following), "what": what, "reply": reply, "project": name, **more}
+    return {"project": name, "reply": reply, **_act(action, args, name), **more}
+
+
+def _steps(said, steps, reply, name):
+    """Plain words: the first step now. When something is missing, the answer is a question, and the next message can fill it in."""
+    if not steps:
+        cmd.remember(said, "nothing fitted")
+        return {"text": reply or "I am not sure what to do with that. Say it another way, or type /help.", "project": name}
+    (action, args), rest = steps[0], steps[1:]
+    try:
+        r = _handle(action, args, name, reply, rest)
+    except pj.Bad as e:
+        cmd.remember(said, f"not done ({action}), asked: {e}")
+        return {"text": str(e), "project": name}
+    cmd.remember(said, ", then ".join([r.get("what") or cmd.ACTIONS[action][0]] + r.get("later", [])))
+    return r
 
 
 @app.get("/api/cmd")
@@ -1257,21 +1274,32 @@ def cmd_state():
 
 @app.post("/api/cmd")
 def cmd_say(b: Said):
-    """A /command is understood here at once. Plain words go to the model, as a job."""
+    """A /command or an everyday phrase is understood here at once. Other words go to the model, as a job."""
     text, name = b.text.strip(), cmd.current()
     got = cmd.parse(text)
     if got:
-        return _handle(*got, name)
+        r = _handle(*got, name)
+        cmd.remember(text, r.get("what") or cmd.ACTIONS[got[0]][0])
+        return r
+    got = cmd.quick(text)
+    if got and got[0] == "yes" and (p := cmd.newest()):  # words never run a change: Run is shown again
+        return {"propose": cmd.propose(p["action"], p["args"], p["project"], p["what"], p["next"]), "what": p["what"],
+                "reply": "Click Run to start it.", "project": p["project"], **({"next": p["next"]} if p["next"] else {})}
+    if got and got[0] == "no" and cmd.drop_all():
+        return {"text": "All right, it will not run.", "project": name}
+    if got and got[0] not in ("yes", "no"):
+        return _steps(text, [got], "", name)
 
     def work(progress, stop):
         progress("Working out what you mean…")
-        action, args, reply = cmd.interpret(text, name, stop)
-        if action == "ask" and name and not args.get("project"):  # answered in this same turn of the model
+        steps, reply = cmd.interpret(text, name, stop)
+        if len(steps) == 1 and steps[0][0] == "ask" and name and not steps[0][1].get("project"):  # answered in this same turn of the model
             progress("Reading the project…")
             parts = []
             r = brain.answer(name, text, lambda t: (parts.append(t), progress("Writing…", "".join(parts))), stop)
+            cmd.remember(text, "answered: " + r["text"][:300])
             return {"text": r["text"], "project": name}
-        return _handle(action, args, name, reply)
+        return _steps(text, steps, reply, name)
     return {"job": jobs.start("command", name, work), "action": "command"}
 
 
@@ -1280,6 +1308,13 @@ def cmd_run(b: Id):
     """Run was clicked inside Engineering's frame."""
     p = cmd.take(b.id)
     return {"project": p["project"], **_act(p["action"], p["args"], p["project"])}
+
+
+@app.post("/api/cmd/next")
+def cmd_next(b: Id):
+    """The step after one that went well. A change waits for its own Run."""
+    steps = cmd.take_later(b.id)
+    return _handle(*steps[0], cmd.current(), "", steps[1:])
 
 
 class Done(BaseModel):

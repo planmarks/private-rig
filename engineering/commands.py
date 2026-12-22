@@ -76,7 +76,7 @@ def find(name, names):
     n = re.sub(r"\s+", " ", str(name or "")).strip().strip("\"'“”")
     if not n:
         return ""
-    for test in (lambda p: p == n, lambda p: p.lower() == n.lower(), lambda p: p.lower().startswith(n.lower()), lambda p: n.lower() in p.lower()):
+    for test in (lambda p: p == n, lambda p: p.lower() == n.lower(), lambda p: plain(p) == plain(n) != "", lambda p: p.lower().startswith(n.lower()), lambda p: n.lower() in p.lower()):
         got = [p for p in names if test(p)]
         if len(got) == 1:
             return got[0]
@@ -122,33 +122,164 @@ def parse(text):
     return name, args
 
 
-# ---------- plain words: the model picks one action
+# ---------- plain words: the model turns them into steps
 
-SCHEMA = {"type": "object", "required": ["action", "reply"], "properties": {
-    "action": {"type": "string", "enum": list(ACTIONS) + ["none"]},
+STEP = {"type": "object", "required": ["action"], "properties": {
+    "action": {"type": "string", "enum": [*ACTIONS, "none"]},
     "project": {"type": "string"}, "name": {"type": "string"}, "kind": {"type": "string", "enum": list(pj.KINDS)},
-    "text": {"type": "string"}, "port": {"type": "string"}, "seconds": {"type": "integer"}, "code": {"type": "string"},
-    "reply": {"type": "string"}}}
+    "text": {"type": "string"}, "port": {"type": "string"}, "seconds": {"type": "integer"}, "code": {"type": "string"}}}
+MOST = 5  # steps from one message
+SCHEMA = {"type": "object", "required": ["steps", "reply"], "properties": {
+    "steps": {"type": "array", "minItems": 1, "maxItems": MOST, "items": STEP}, "reply": {"type": "string"}}}
+GUIDE = """You turn what a person says about their engineering projects into steps, in the order to do them. People talk
+naturally and may speak instead of type: find out what they want, whatever words they use. Most messages are one step.
+Actions:
+{menu}
+
+Rules:
+- Use only the actions above, and only what the message asks for. Never add steps, and never delete unless it clearly says so.
+- "project": only when the message names a project, written exactly as in the list. Leave it out for the open project.
+- new: "name", "kind" (part = mechanical part, enclosure, device = has electronics, other) and "text" = the description.
+  If no name is given, make a short one from the description.
+- setup: "name" = the board; "text" = the framework, only if the message names one.
+- firmware, 3d, picture, logo, describe: "text" = everything the person asked for, with all numbers and details.
+  For 3d also a short "name" for the file.
+- ask: any question about the project or about engineering. "text" = the question.
+- none: nothing fits. Say why in "reply".
+- Words such as "it", "that" or "now" mean the earlier messages. If the last message was not done because something was
+  missing and this one gives it, return the whole step again with the missing part filled in.
+- "reply": one short, friendly sentence about what you will do. Do not say it is done.
+
+Examples:
+"Could you start something new for me, a lamp for my desk with an ESP32, and get the code going so it fades in slowly"
+{{"steps":[{{"action":"new","name":"Desk Lamp","kind":"device","text":"A desk lamp with an ESP32 that fades in slowly"}},{{"action":"setup","name":"esp32dev"}},{{"action":"firmware","text":"Fade the lamp in slowly when it turns on"}}],"reply":"I will make the project, choose the board and write the code."}}
+"does everything still compile?"
+{{"steps":[{{"action":"build"}}],"reply":"I will build the firmware to see."}}
+"I need a holder for the battery, 20 by 70 mm"
+{{"steps":[{{"action":"3d","name":"battery-holder","text":"A battery holder for a battery of 20 x 70 mm"}}],"reply":"I will model the holder."}}"""
 
 
 def interpret(text, project, stop=lambda: False):
+    """The model's steps for plain words: ([(action, args), ...], reply)."""
     names = [p["name"] for p in pj.projects()]
-    menu = "\n".join(f"- {k}: {v[0]}" + (f" (needs: {v[2]})" if v[2] else "") for k, v in ACTIONS.items())
-    system = ("You turn one message about engineering projects into ONE action from this list:\n" + menu +
-              "\nRules: pick 'ask' for questions about the open project, and 'none' when nothing fits. Use the project names "
-              "exactly as listed. 'project' is only for open, delete and restore, or when the message names another project. "
-              "For 'new' give name, kind and the description in 'text'. For 'setup' put the board in 'name'. For '3d' give a short file name in 'name' and the "
-              "request in 'text'. Do only what the message asks: never delete unless it clearly says so. If it asks for several "
-              "things, pick the first and say in 'reply' what to ask next. 'reply' is one short sentence to the person.")
-    user = (f"Projects: {', '.join(names) or '(none)'}\nOpen project: {project or '(none)'}\n\nMessage: {text}")
-    d = brain._json("chat", system, user, SCHEMA, 400, stop)
-    action = d.get("action") if d.get("action") in ACTIONS else "none"
-    args = {k: d[k] for k in ("project", "name", "kind", "text", "port", "seconds", "code") if d.get(k) not in (None, "")}
-    if action == "new":
-        args.setdefault("kind", "other")
-    if action == "ask":
-        args["text"] = text  # the question as you wrote it
-    return action, args, str(d.get("reply", ""))[:400]
+    menu = "\n".join(f"- {k}: {v[0]}" for k, v in ACTIONS.items())
+    user = f"Projects: {', '.join(names) or '(none)'}\nOpen project: {project or '(none)'}"
+    if project:
+        board = firmware.state(project).get("board", "")
+        user += f"\nIts firmware board: {board or '(not chosen)'}"
+    if before := recent():
+        user += "\nEarlier messages:\n" + "\n".join(f"- “{q}” → {did}" for q, did in before)
+    d = brain._json("chat", GUIDE.format(menu=menu), user + f"\n\nMessage: {text}", SCHEMA, 1000, stop)
+    steps = []
+    for x in (d.get("steps") if isinstance(d.get("steps"), list) else [])[:MOST]:
+        if not isinstance(x, dict) or x.get("action") not in ACTIONS:
+            continue
+        a, args = x["action"], {k: str(x[k]).strip() for k in ("project", "name", "kind", "text", "port", "seconds", "code") if x.get(k) not in (None, "")}
+        # a project that neither exists nor was named is the model's guess
+        if args.get("project") and plain(args["project"]) not in plain(text) and not find(args["project"], names):
+            args.pop("project")
+        if a == "setup" and args.get("text", "").lower() not in {f for b in firmware.BOARDS.values() for f in b[2]}:
+            args.pop("text", None)
+        steps.append((a, args))
+    if len(steps) == 1:  # one request: nothing the model left out is lost
+        a, args = steps[0]
+        if a == "ask" or (a in ("firmware", "3d", "picture") and not args.get("text")):
+            args["text"] = text
+    reply = str(d.get("reply") or "")[:400]
+    if not d:
+        reply = ("The model gave no answer that could be used. Try again in other words, use a command (/help lists them), "
+                 "or pick another chat model in Engineering's Settings.")
+    return steps, reply
+
+
+# ---------- everyday phrases, understood at once without the model. Only whole messages that can mean one thing.
+
+def plain(text):
+    return re.sub(r"[^a-z0-9]+", "", str(text).lower())
+
+
+POLITE = r"(?:please|hey|hi|ok(?:ay)?(?= )|now|then|so|can you|could you|would you|will you|i want to|i want you to|i would like to|i'd like to|let's|lets|just)"
+SAYS = [("help", r"help(?: me)?|what can you do(?: here)?|what can i (?:do|say|ask)(?: here)?|show (?:me )?(?:the )?commands"),
+        ("projects", r"(?:(?:list|show|show me|see|give me|what are|what|which) )?(?:all )?(?:of )?(?:my |the )?(?:engineering )?projects(?: do i have| are there| have i got)?"),
+        ("status", r"(?:show (?:me )?(?:the )?)?(?:project )?status|where are we|what is running|what's running"),
+        ("stop", r"stop(?: it| that| everything| the build| the job)?"),
+        ("build", r"(?:build|compile)(?: it| that| the firmware| the code| firmware| the project)?(?: again)?"),
+        ("upload", r"(?:upload|flash)(?: it| that| the firmware| firmware| the code)?(?: (?:to|onto) the board)?"),
+        ("erc", r"(?:(?:run|do) )?(?:the |an )?erc(?: check)?|check (?:the|my) schematic"),
+        ("drc", r"(?:(?:run|do) )?(?:the |a )?drc(?: check)?|check (?:the|my) (?:board|pcb|layout)"),
+        ("yes", r"yes|yes do it|do it|run|run it|go ahead|go on|confirm|sure|ok(?:ay)?|yep"),
+        ("no", r"no|cancel(?: it| that)?|never ?mind|forget it|don't")]
+
+
+def quick(text):
+    """(action, args) for an everyday phrase, "yes"/"no" for an answer to what waits, or None: then the model reads it."""
+    t = re.sub(r"\s+", " ", re.sub(r"[.!?,]+", " ", text.lower().replace("’", "'"))).strip()
+    while (m := re.match(POLITE + r" (?=\S)", t)):
+        t = t[m.end():]
+    t = re.sub(r"(?: please| for me| now| thanks| thank you)+$", "", t)
+    for action, pattern in SAYS:
+        if re.fullmatch(pattern, t):
+            return action, {}
+    if m := re.fullmatch(r"(?:open|switch to|change to|go to|work on|continue with|use)(?: up)? (?:the |my )?(?:project )?(.+?)(?: project)?", t):
+        hits = [p["name"] for p in pj.projects() if plain(p["name"]) == plain(m[1])]
+        if len(hits) == 1:
+            return "open", {"project": hits[0]}
+    return None
+
+
+# ---------- the last messages, so "now build it" and an answer to a question make sense. In memory only.
+
+_talk: list = []
+
+
+def remember(said, did):
+    with _lock:
+        _talk.append((time.time(), said[:400], did[:400]))
+        del _talk[:-4]
+
+
+def recent():
+    with _lock:
+        return [(q, d) for t, q, d in _talk if time.time() - t < 1800]
+
+
+# ---------- the steps after the first one, until their turn comes
+
+_queue: dict = {}
+
+
+def later(steps):
+    if not steps:
+        return ""
+    i = secrets.token_hex(12)
+    with _lock:
+        for k in [k for k, v in _queue.items() if time.time() - v[0] > 7200]:
+            del _queue[k]
+        _queue[i] = (time.time(), steps)
+    return i
+
+
+def take_later(i):
+    with _lock:
+        got = _queue.pop(str(i), None)
+    if not got:
+        raise Bad("The next step is no longer waiting. Ask for it again.")
+    return got[1]
+
+
+def newest():
+    """The newest change that waits for Run, taken out so it can be offered again; None if there is none."""
+    with _lock:
+        live = [k for k, v in _waiting.items() if time.time() - v["time"] < 3600]
+        return _waiting.pop(live[-1]) if live else None
+
+
+def drop_all():
+    with _lock:
+        n = len(_waiting)
+        _waiting.clear()
+        _queue.clear()
+    return n
 
 
 # ---------- what an action means, before it runs
@@ -168,23 +299,32 @@ def prepare(action, args, project):
             raise Bad("There is no deleted project by that name.")
         args = {**args, "id": next(d["id"] for d in gone if d["name"] == target), "project": target}
     elif args.get("project") and action in NEEDS_PROJECT:
-        project = find(args["project"], names) or project
+        project = find(args["project"], names)
+        if not project:
+            raise Bad(f"There is no project called “{args['project']}”. You have: {', '.join(names[:12]) or 'none yet'}.")
     if action in NEEDS_PROJECT and not project:
-        raise Bad("Open a project first: /open and its name, or /projects to see them all.")
+        if len(names) != 1:
+            raise Bad(f"Which project? You have: {', '.join(names[:12])}. Say for example: open {names[0]}." if names else
+                      "There are no projects yet. Say what you want to make, such as: start a project for a USB-C desk lamp.")
+        project = names[0]
     if action == "new":
         if not args.get("name"):
-            raise Bad("Give the new project a name: /new device Lamp: a USB-C desk lamp")
+            raise Bad("What should the new project be called, and what is it?")
         if not pj.name_ok(args["name"]):
             raise Bad("Give the project a name without / \\ : * ? \" < > | and not starting with a dot.")
         if args.get("kind") not in pj.KINDS:
             args = {**args, "kind": "other"}
     if action in ("firmware", "picture", "describe") and not args.get("text"):
-        raise Bad("Say what you want after the command, such as /firmware blink the LED every second.")
+        raise Bad({"firmware": "What should the firmware do? For example: blink the LED every second.",
+                   "picture": "What should the picture show?", "describe": "What should the description say?"}[action])
     if action == "3d" and not args.get("text"):
-        raise Bad("Say what to model: /3d bracket: an L bracket 40 x 20 mm with two M3 holes")
+        raise Bad("What should I model? For example: an L bracket 40 x 20 mm with two M3 holes.")
     if action == "setup":
-        want = (args.get("name") or "").strip().lower()
-        hits = [k for k, v in firmware.BOARDS.items() if want and (want == k.lower() or want in v[0].lower() or want in k.lower())]
+        want = plain(args.get("name") or "")
+        for test in (lambda k, v: want == plain(k), lambda k, v: want == plain(v[3]), lambda k, v: want in plain(k) or want in plain(v[0])):
+            hits = [k for k, v in firmware.BOARDS.items() if want and test(k, v)]
+            if hits:
+                break
         if len(hits) != 1:
             raise Bad("Which board? " + ", ".join(f"{k} ({v[0]})" for k, v in firmware.BOARDS.items()))
         args = {**args, "name": hits[0], "text": (args.get("text") or "").strip().lower()}
@@ -219,12 +359,12 @@ def describe(action, args, project):
     }.get(action, ACTIONS[action][0] + on)
 
 
-def propose(action, args, project, what):
+def propose(action, args, project, what, following=""):
     i = secrets.token_hex(12)
     with _lock:
         for k in [k for k, v in _waiting.items() if time.time() - v["time"] > 3600]:
             del _waiting[k]
-        _waiting[i] = {"action": action, "args": args, "project": project, "what": what, "time": time.time()}
+        _waiting[i] = {"action": action, "args": args, "project": project, "what": what, "next": following, "time": time.time()}
     return i
 
 
@@ -238,7 +378,11 @@ def take(i):
 
 
 def help_text():
-    lines = ["Type what you want in your own words, or a command:"]
+    lines = ["Say what you want in your own words. One message can hold several steps, and the next message can build on the last:",
+             "- “Start a project for a desk lamp with an ESP32 and write code that fades it in slowly”",
+             "- “Does it still compile?” … “OK, now put it on the board”",
+             "- “I need a holder for a 20 x 70 mm battery”", "",
+             "Or type a command:"]
     for k, (what, changes, takes) in ACTIONS.items():
         lines.append(f"- /{k}{' ' + takes if takes else ''}: {what}{' (asks first)' if changes else ''}")
     lines.append("Anything that changes files, deletes, uploads or runs a program shows a Run button first.")

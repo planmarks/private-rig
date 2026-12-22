@@ -343,6 +343,8 @@ body.wide main { max-width:1500px; }
 #dash-switch .sw-text { color:var(--soft); }
 #dash-switch[aria-checked=false] .sw-text:first-child, #dash-switch[aria-checked=true] .sw-text:last-child { color:var(--ink); font-weight:600; }
 #chat.av #home, #chat.av #messages { display:none; }
+/* Engineering's newest panel has buttons to click, so it also shows in the avatar view */
+#chat.av #messages:has(> .msg.eng:last-child) { display:block; } #chat.av #messages > .msg:not(:last-child) { display:none; }
 #avatar { display:grid; grid-template-columns:minmax(260px, 1fr) minmax(0, 1.25fr); grid-template-areas:"stage talk" "tools tools" "note note"; gap:14px; flex:1; padding:10px 0 14px; min-height:0; }
 /* the face's box has a fixed height and the canvas sits on top of it: visi sizes its drawing from the canvas's size,
    so the canvas must never change the layout, or the two keep growing each other */

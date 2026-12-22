@@ -558,8 +558,17 @@ page at port 8081. When My Space asks you for missing details, your next message
 
 ## Engineering in Chat
 
-Choose **Tools → Engineering** below the message box. Type a command, such as `/help`, or say what you want in your own
-words ("make a new device project called Desk Lamp, a USB-C lamp"); the chat model picks one action from your words.
+Choose **Tools → Engineering** below the message box, and type or say what you want in your own words. The chat model of
+Engineering's Settings turns it into steps. Everyday phrases ("show my projects", "compile it") and commands (`/help`
+lists them) work at once, without the model.
+
+- One message can hold several steps: "Start a project for a desk lamp with an ESP32 and write code that fades it in". Each
+  step that changes something has its own **Run**; if one fails or you click Cancel, the ones after it do not run.
+- The next message can build on the last: "now put it on the board". If something is missing, such as which board, it asks.
+- Saying "yes" shows the **Run** button again; only a click runs something. "Never mind" drops what waits.
+- It also works in the avatar view: the panel shows below the face. Activity shows what Engineering is doing (working,
+  waiting for another AI task, waiting for Run), but not what you asked or what it answered.
+
 The answer appears in a frame that belongs to Engineering, so the chat program cannot read it or click its buttons. It
 works only on the computer itself. The first time, click **Unlock Engineering** and type the password in the tab that opens.
 

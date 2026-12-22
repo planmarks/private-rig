@@ -206,6 +206,17 @@ document.addEventListener("chat-space", () => {
   avState(AV.listening ? "Listening" : "");
 });
 
+// Engineering answers in its own panel, which shows below the face (style.css). Only what it is doing is known here.
+document.addEventListener("chat-eng", (e) => {
+  const s = e.detail, was = AV.busy;
+  AV.busy = s === "working" || s === "waiting";
+  if (s === "ask") avBubble("ai", "Click Run below to start it, or Cancel.", "note");
+  else if (s === "locked") avBubble("ai", "Engineering is locked. Click Unlock Engineering below.", "note");
+  else if (s === "failed") { avBubble("ai", "That did not work. The reason is below.", "note"); avFeel("failing", 2); }
+  else if (s === "done" && was) { avBubble("ai", "The answer is below.", "note"); AV.answeredUntil = performance.now() + 1200; avFeel("answering", 3); }
+  avState(AV.busy ? (s === "waiting" ? "Waiting for another AI task" : "Engineering is working") : AV.listening ? "Listening" : "");
+});
+
 // ---------- listening: it waits for speech, keeps it until you pause, then writes it down and sends it
 function avRecButton(on) {  // the Rec button by the message box starts and stops it
   const b = $("rec");

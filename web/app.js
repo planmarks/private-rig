@@ -9,7 +9,7 @@ const el = (tag, text, cls) => {
 const HINTS = {
   auto: "Ask anything", chat: "Chat with the model (offline)", news: "Special topic, or leave empty",
   geonews: "Ask about world events, such as what is happening in Gaza", weather: "Place and days, such as Tartu tomorrow, or leave empty", wikipedia: "Ask offline Wikipedia and your documents", web: "Search the web", research: "What should I research?", space: "Ask about your own files",
-  engineering: "Projects and actions, such as /projects, /open Lamp, /build, or in your own words",
+  engineering: "Say what you want, such as: start a project for a desk lamp with an ESP32",
 };
 const NAMES = { auto: "Auto", chat: "Chat", news: "News", geonews: "Geonews", weather: "Weather", wikipedia: "Library", web: "Web search", research: "Research", space: "My Space", engineering: "Engineering" };
 const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
@@ -274,7 +274,7 @@ $("prices-form").addEventListener("submit", async (ev) => {
 setInterval(() => { if (atHome()) loadPrices(); }, 300000);
 setInterval(() => { if (atHome()) loadNow(); }, 900000);
 
-// the avatar view listens to these: asked, step, answer, error, space
+// the avatar view listens to these: asked, step, answer, error, space, eng
 const tell = (what, text) => document.dispatchEvent(new CustomEvent("chat-" + what, { detail: text }));
 
 function addMsg(cls) {
@@ -341,7 +341,7 @@ $("ask").addEventListener("submit", async (ev) => {
       await saveChat();
       if (no !== chatNo) return;
       await engTurn(addMsg("ai"), text);
-    } catch (e) { if (no === chatNo) addMsg("ai").append(el("p", e.message, "error")); }
+    } catch (e) { if (no === chatNo) { addMsg("ai").append(el("p", e.message, "error")); tell("error", e.message); } }
     if (no === chatNo) $("send").disabled = false;
     return;
   }
@@ -443,11 +443,21 @@ function askEng(box, text, key, again) {
   box.textContent = "";
   box.append(el("div", NAMES.engineering, "steps"));
   if (!LOCAL) { box.append(el("p", "Engineering works only on the computer that runs Local AI.", "error")); return; }
+  box.classList.add("eng");
+  const head = box.firstChild;
+  let heard = false, last = "";
+  const now = (state) => {  // the frame tells only one of these words, not what is asked or answered
+    if (!Object.hasOwn(ENG_SAYS, state) || state === last) return;
+    last = state; head.textContent = `${NAMES.engineering}: ${ENG_SAYS[state]}`;
+    if (!again) { logHere("Engineering: " + ENG_SAYS[state], state === "failed" ? "error" : "step"); tell("eng", state); }
+  };
   const origin = `http://${location.hostname}:8083`, f = el("iframe", undefined, "space eng");
   f.title = "Answer from Engineering"; f.src = origin + "/embed";
   const on = (ev) => {
     if (!f.isConnected) { window.removeEventListener("message", on); return; }
     if (ev.origin !== origin || ev.source !== f.contentWindow) return;
+    heard = true;
+    now(ev.data?.eng);
     const h = Number(ev.data?.height);
     if (h > 0) {
       f.style.height = Math.min(Math.max(h, 60), 4000) + "px";
@@ -457,6 +467,19 @@ function askEng(box, text, key, again) {
   window.addEventListener("message", on);
   f.onload = () => f.contentWindow.postMessage(again ? { show: true, key } : { cmd: text, key }, origin);
   box.append(f);
+  setTimeout(() => {
+    if (heard || !f.isConnected) return;
+    f.remove();
+    box.append(el("p", "Engineering is not answering. Open http://localhost:8083 to see if it runs. To start it again: sudo systemctl restart local-engineering", "error"));
+    now("failed");
+  }, 10000);
+}
+const ENG_SAYS = { locked: "locked, click Unlock Engineering", waiting: "waiting for another AI task to finish", working: "working",
+  ask: "waiting for you to click Run", done: "done", failed: "it did not work" };
+function logHere(text, kind) {  // a line in Activity from this page: Engineering is another program, so the chat's own log has none
+  const li = el("li", undefined, kind), log = $("st-log");
+  li.append(el("time", new Date().toLocaleTimeString("en-GB")), " ", text);
+  log.append(li); log.scrollTop = log.scrollHeight;
 }
 function newChat() {
   chatNo++;

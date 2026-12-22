@@ -22,6 +22,9 @@ const get = async (path, q) => (await call(path + (q ? "?" + new URLSearchParams
 const post = async (path, body) => (await call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
 
 function tell(state) { if (chat) window.parent.postMessage({ eng: state, height: Math.ceil(document.documentElement.scrollHeight) }, chat); }
+// what the chat page may know: one of these words, never what is asked or answered
+let state = "";
+function say(s) { if (s !== state) { state = s; tell(s); } }
 new ResizeObserver(() => tell("size")).observe(document.body);
 
 // ---------- a small, safe text view: only text nodes, never HTML from the files or the model
@@ -80,10 +83,16 @@ async function handle(r) {
   project(r.project);
   if (r.reply && !r.text) add("reply", r.reply);
   if (r.text) add("text", r.text);
-  if (r.propose) await propose(r);
-  if (r.job) await follow(r.job, r.action);
+  let ok = true;
+  if (r.propose) ok = await propose(r);
+  if (r.job) ok = await follow(r.job, r.action);
+  if (!r.next) return ok;
+  if (!ok) { add("note", "Stopped here. Not done: " + (r.later || []).join(", ") + "."); return false; }
+  say("working");
+  try { return await handle(await post("/api/cmd/next", { id: r.next })); }
+  catch (e) { if (e.message !== "locked") add("error", e.message); return false; }
 }
-// a change: it runs only when Run is clicked here
+// a change: it runs only when Run is clicked here. True when it went well.
 function propose(r) {
   return new Promise((done) => {
     const box = el("div", undefined, "line propose"), mark = { kind: "note", text: "Not run: " + r.what };  // a saved chat shows this
@@ -92,16 +101,17 @@ function propose(r) {
     const run = btn("Run", async () => {
       run.disabled = no.disabled = true;
       box.remove(); mark.kind = "what"; mark.text = "Ran: " + r.what; add("what", mark.text, false);
-      try { await handle(await post("/api/cmd/run", { id: r.propose })); }
-      catch (e) { if (e.message !== "locked") add("error", e.message); }
-      done();
+      say("working");
+      try { done(await handle(await post("/api/cmd/run", { id: r.propose }))); }
+      catch (e) { add("error", e.message === "locked" ? "Engineering was locked, so this did not run. Unlock it, then ask again." : e.message); done(false); }
     }, "main");
     const no = btn("Cancel", () => {
-      box.remove(); mark.text = "Not done: " + r.what; add("note", mark.text, false); keep(); done();
+      box.remove(); mark.text = "Not done: " + r.what; add("note", mark.text, false); keep(); done(false);
     });
+    if (r.later?.length) box.append(el("p", "After that: " + r.later.join(", ") + ".", "hint"));
     box.append(el("div", undefined, "tools"));
     box.lastChild.append(run, no);
-    $("out").append(box); tell("size");
+    $("out").append(box); tell("size"); say("ask");
     keep();
   });
 }
@@ -111,19 +121,23 @@ async function follow(job, action) {
   const stop = btn("Stop", () => { stop.disabled = true; post("/api/job/stop", { id: job }).catch(() => {}); });
   row.append(el("span", undefined, "spin"), step, stop);
   $("out").append(row, live); tell("size");
+  const from = Date.now();
   for (;;) {
     let j;
-    try { j = await get("/api/job", { id: job }); } catch (e) { row.remove(); if (e.message !== "locked") add("error", e.message); return; }
-    step.textContent = j.step || "";
+    try { j = await get("/api/job", { id: job }); } catch (e) { row.remove(); if (e.message !== "locked") add("error", e.message); return false; }
+    const took = Math.round((Date.now() - from) / 1000);
+    step.textContent = (j.step || "") + (took >= 3 ? ` (${took} s)` : "");
+    say(j.state === "waiting" ? "waiting" : "working");
     if (j.partial) { live.textContent = ""; render(j.partial, live); }
     if (j.state === "done" || j.state === "failed") break;
     await new Promise((ok) => setTimeout(ok, 700));
   }
   row.remove(); live.remove();
   let d;
-  try { d = await post("/api/cmd/done", { job, action }); } catch (e) { if (e.message !== "locked") add("error", e.message); return; }
-  if (action === "command" && !d.failed) await handle(d);
-  else add(d.failed ? "error" : "text", d.text || "Done.");
+  try { d = await post("/api/cmd/done", { job, action }); } catch (e) { if (e.message !== "locked") add("error", e.message); return false; }
+  if (action === "command" && !d.failed) return handle(d);
+  add(d.failed ? "error" : "text", d.text || "Done.");
+  return !d.failed;
 }
 
 async function go(w) {
@@ -136,15 +150,20 @@ async function go(w) {
     busy = false; tell("done"); return;
   }
   asked = w.cmd;
+  say("working");
   try { await handle(await post("/api/cmd", { text: w.cmd })); }
-  catch (e) { if (e.message !== "locked") add("error", e.message); }
+  catch (e) {
+    if (e.message === "locked") { waiting = w; busy = false; return; }  // an old key: it goes on after Unlock
+    add("error", e.message);
+  }
   await keep();
-  busy = false; tell("done");
+  busy = false;
+  if (token) say(lines.at(-1)?.kind === "error" ? "failed" : "done");
 }
 function locked() {
   token = "";
   try { sessionStorage.removeItem("eng"); } catch { /* gone anyway */ }
-  $("locked").hidden = false; tell("locked");
+  $("locked").hidden = false; say("locked");
 }
 $("unlock").onclick = () => window.open("/?unlock");
 window.addEventListener("message", (ev) => {
