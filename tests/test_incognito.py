@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_private import c  # noqa: F401
 
-from app import check
+from app import check, pages
 from private import files
 from private import incognito as inc
 from private import vault
@@ -114,6 +114,8 @@ def fake(calls, page="a", signed_in=True):
                 "/email-breaches": lambda: {"source": "XposedOrNot", "breaches": [{"name": "Big", "domain": "big.com", "date": "2020", "data": ["Emails"]}]},
                 "/email-accounts": lambda: {"accounts": [{"site": "Gravatar", "found": False, "url": "https://g"}]},
                 "/username": lambda: {"sites": [{"site": "GitHub", "url": "https://github.com/" + body.get("username", ""), "found": True}], "by_hand": []},
+                "/page": lambda: {"on": "yes", "title": "A page", "quote": "… Kim Õun …", "where": "text", "also": [], "date": "", "gone": False, "why": ""},
+                "/podcasts": lambda: {"results": []},
                 "/mentions": lambda: {"results": [{"url": "https://a.ee/" + page, "title": "A", "text": ""}]}}[path]()
     return call
 
@@ -143,8 +145,11 @@ def test_checks(c, clean, monkeypatch):  # noqa: F811
     assert all(not x["new"] for row in r["results"]["mentions"]["items"] for x in row["results"])  # the first check has nothing new
     monkeypatch.setattr(inc, "call", fake(calls, "b"))
     inc._all(["mentions"])
-    rows = [x for row in inc.load()["results"]["mentions"]["items"] for x in row["results"]]
+    items = inc.load()["results"]["mentions"]["items"]
+    rows = [x for row in items if row["query"] != "Found earlier" for x in row["results"]]
     assert rows and all(x["new"] and x["url"] == "https://a.ee/b" for x in rows)
+    # a page that named you stays, also when the search does not show it this time
+    assert [(x["url"], x["new"]) for row in items if row["query"] == "Found earlier" for x in row["results"]] == [("https://a.ee/a", False)]
     # the passwords part asks for the vault
     vault.lock()
     inc._run["errors"] = []
@@ -182,11 +187,13 @@ def test_brokers_and_letter(c, clean):  # noqa: F811
 
 def test_incognito_settings(c, clean):  # noqa: F811
     assert c.post("/api/incognito/settings", json={"auto": True, "hibp_key": "abc123"}).status_code == 200
-    assert c.get("/api/incognito").json()["settings"] == {"auto": True, "hibp": True, "tools": inc.TOOLS}
+    got = c.get("/api/incognito").json()["settings"]
+    assert (got["auto"], got["hibp"], got["tools"]) == (True, True, inc.TOOLS) and got["pages"] == inc.PAGES
     c.post("/api/incognito/settings", json={"auto": False})  # no key given: the key stays
     assert inc.load()["settings"]["hibp_key"] == "abc123"
     c.post("/api/incognito/settings", json={"auto": False, "hibp_key": ""})
-    assert c.get("/api/incognito").json()["settings"] == {"auto": False, "hibp": False, "tools": inc.TOOLS}
+    got = c.get("/api/incognito").json()["settings"]
+    assert (got["auto"], got["hibp"], got["tools"]) == (False, False, inc.TOOLS) and got["pages"] == inc.PAGES
     assert c.post("/api/incognito/settings", json={"hibp_key": "a b"}).status_code == 422
 
 
@@ -270,3 +277,158 @@ def test_username_check(monkeypatch):
     r = TestClient(check.app).post("/username", json={"username": "kimoun"}, headers={"x-check-key": KEY}).json()
     assert r["sites"] and all(s["found"] in (False, None) for s in r["sites"]) and r["by_hand"]
     assert TestClient(check.app).post("/username", json={"username": "../etc"}, headers={"x-check-key": KEY}).status_code == 422
+
+
+# ---------- pages about you
+
+ARTICLE = """<html><head><title>Seriaalist tuntud noored</title><meta property="article:published_time" content="2021-08-17T16:00:00+03:00">
+<meta property="og:description" content="Lugu saatest Rannamaja."></head><body><nav>Avaleht</nav><article><h1>Seriaalist tuntud noored</h1>
+<p>%s</p><p>%s</p></article></body></html>"""
+LONG = "Saates osalesid mitu noort, kellest paljud on tuttavad ka teistest saadetest ja lugudest. " * 8
+
+
+def see(body, names=("Kim Õun",), url="https://a.ee/1", **k):
+    return pages.look((ARTICLE % (body, LONG)).encode(), url, list(names), **k)
+
+
+def test_page_names_you():
+    r = see("Kohal olid Mari Tamm, Jaan Kask ja Kim Õun. Saade kestis tunni.", also=["Rannamaja", "Tartu"])
+    assert r["on"] == "yes" and r["where"] == "text" and "Kim Õun" in r["quote"] and r["date"] == "2021-08-17" and r["also"] == ["Rannamaja"]
+    for text in ("Kim Õunaga", "kim oun", "KIM ÕUN", "Kim J. Õun", "Õun, Kim", "Kim\u00a0Õun", "Kim Õuna", "Kim Õun’s"):
+        assert see(f"Räägime {text} loost.")["on"] == "yes", text
+    for text in ("Kim Õunapuu", "Joakim Õun", "Kim Tamm ja Mari Õun", "Kimõun"):
+        assert see(f"Räägime {text} loost.")["on"] == "no", text
+    assert see("Räägime Kim Tammega loost", ["Kim Tamm"])["on"] == "yes" and see("Kim Tammsaar", ["Kim Tamm"])["on"] == "no"
+    assert see("Говорим о Киме Тамме", ["Ким Тамм"])["on"] == "no" and see("Это Ким Тамма друг", ["Ким Тамм"])["on"] == "yes"
+
+
+def test_page_other_places():
+    assert see("Nimeta lugu.", ["Kim Tammsoo"], "https://pod.ee/kimtammsoo")["where"] == "address"
+    assert see("Helista (+372) 5123-4567.", [], terms=["+372 5123 4567"])["on"] == "yes"
+    assert see("Kiri kim@x.ee siia", [], terms=["kim@x.ee"])["on"] == "yes" and see("Kiri joakim@x.ee siia", [], terms=["kim@x.ee"])["on"] == "no"
+    hidden = b'<html><title>Lugu</title><script type="application/ld+json">{"articleBody":"Seal oli ka Kim \xc3\x95un."}</script><body><p>Telli</p></body></html>'
+    assert pages.look(hidden, "https://a.ee/2", ["Kim Õun"])["where"] == "code"
+    empty = pages.look(b"<html><title>App</title><body><div id=app></div></body></html>", "https://a.ee/3", ["Kim Õun"])
+    assert empty["on"] == "unknown"  # its text shows only in a browser: that is not a no
+
+
+def test_searches(c, clean):  # noqa: F811
+    me(c, name="Kim Tamm")
+    s = {**inc.PAGES, "names": ["Ким Тамм"], "words": ["Rannamaja", "Tartu Ülikool"]}
+    got = inc.searches(inc.targets(), s, {"marks": {"https://www.pod.ee/kim": "me", "https://no.ee/x": "not"}})
+    assert ('"Kim Tamm"', "ee-et") in got and ('"Kim Tamm"', "wt-wt") in got and ('"Kim Tammi"', "ee-et") in got
+    assert ('"Kim Tamm" Rannamaja', "ee-et") in got and ('"Kim Tamm" "Tartu Ülikool"', "ee-et") in got
+    assert ('"Kim Tamm" site:postimees.ee', "ee-et") in got and ('"Kim Tamm" site:pod.ee', "ee-et") in got and "no.ee" not in str(got)
+    assert ('"Ким Тамм"', "ee-et") in got and ('"kim@x.ee"', "wt-wt") in got and len(got) == len(set(got)) <= 60
+
+
+def test_mentions_are_opened_and_marked(c, clean, monkeypatch):  # noqa: F811
+    me(c)
+    monkeypatch.setattr(inc, "PAUSE", 0)
+    opened, state = [], {"human": 0, "down": False}
+
+    def call(path, body, seconds=180):
+        if path == "/podcasts":
+            return {"results": [{"url": "https://pod/1", "title": "Kim Õun · Show", "text": "talk"}]}
+        if path == "/page":
+            opened.append(body["url"])
+            if state["down"]:
+                return {"on": "unknown", "gone": False, "why": "closed"}
+            on = {"https://a.ee/yes": "yes", "https://a.ee/no": "no"}.get(body["url"], "unknown")
+            return {"on": on, "title": "T " + on, "quote": "q", "where": "text", "also": [], "date": "", "gone": False, "why": ""}
+        if state["human"]:
+            state["human"] -= 1
+            raise files.Bad("DuckDuckGo asks for a human check now. Try again later.")
+        return {"results": [{"url": "https://a.ee/" + x, "title": x, "text": ""} for x in ("yes", "no", "shut")]
+                + [{"url": "https://closed.ee/1", "title": "Kim Õun | Closed site", "text": "about"}]}
+    monkeypatch.setattr(inc, "call", call)
+    inc._all(["mentions"])
+    r = c.get("/api/incognito").json()
+    assert sorted(opened) == ["https://a.ee/no", "https://a.ee/shut", "https://a.ee/yes", "https://closed.ee/1"]  # each once, the podcast not
+    assert r["summary"]["pages"] == 4 and not r["results"]["mentions"]["late"]  # yes, shut, closed and the podcast
+    closed = next(x for i in r["results"]["mentions"]["items"] for x in i["results"] if "closed" in x["url"])
+    assert closed["on"] == "yes" and closed["where"] == "search"  # the search result itself names you
+    inc._all(["mentions"])
+    assert sorted(opened[4:]) == ["https://a.ee/shut", "https://closed.ee/1"]  # what was read is not opened again
+    # not me: it no longer counts, and is not opened
+    assert c.post("/api/incognito/page", json={"url": "https://a.ee/shut", "value": "not"}).status_code == 200
+    assert c.post("/api/incognito/page", json={"url": "https://zzz.ee", "value": "me"}).status_code == 400
+    assert c.post("/api/incognito/page", json={"url": "https://a.ee/yes", "value": "bad"}).status_code == 400
+    assert c.get("/api/incognito").json()["summary"]["pages"] == 3
+    # one human check: a pause and on; two: stop and say so. The pages found before stay
+    state["human"] = 1
+    inc._all(["mentions"])
+    m = inc.load()["results"]["mentions"]
+    assert not m["late"] and all(x["results"] for x in m["items"] if x["query"] == '"Kim Õun"')  # the same search was done again
+    state["human"] = 99
+    inc._all(["mentions"])
+    m = inc.load()["results"]["mentions"]
+    assert "human check" in m["late"] and "https://a.ee/yes" in str(m["items"])
+    # the next check starts with what was left
+    asked, state["human"] = [], 0
+    with files._lock:
+        d = inc.load()
+        d["results"]["mentions"]["left"] = [['"kimgit"', "wt-wt"]]
+        inc._save(d)
+    monkeypatch.setattr(inc, "call", lambda path, body, seconds=180: asked.append(body.get("query")) or call(path, body))
+    inc._all(["mentions"])
+    assert [q for q in asked if q][:2] == ['"kimgit"', '"Kim Õun"'] and inc.load()["results"]["mentions"]["left"] == []
+    # a page added by hand; it stays after the next check, and what named you is not lost when the site is closed
+    assert c.post("/api/incognito/page/add", json={"url": "javascript:alert(1)"}).status_code == 400
+    assert c.post("/api/incognito/page/add", json={"url": "a.ee/mine"}).json()["url"] == "https://a.ee/mine"
+    state.update(human=0, down=True)
+    with files._lock:
+        d = inc.load()
+        for x in inc._rows(d["results"]["mentions"]):
+            x.pop("read", None)
+        inc._save(d)
+    inc._all(["mentions"])
+    d = inc.load()
+    rows = {x["url"]: x for x in inc._rows(d["results"]["mentions"])}
+    assert "https://a.ee/mine" in rows and rows["https://a.ee/yes"]["on"] == "yes" and d["marks"]["https://a.ee/mine"] == "me"
+
+
+def test_page_settings(c, clean, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(inc, "installed", lambda: None)
+    p = {"region": "ee-et", "names": [' Kim "K" Õun ', "", "Kim K Õun"], "words": ["Rannamaja"], "sites": ["https://www.delfi.ee/x", "err.ee", ""], "podcasts": False, "service": "serper"}
+    assert c.post("/api/incognito/settings", json={"auto": False, "pages": p, "search_key": "abc123"}).status_code == 200
+    r = c.get("/api/incognito")
+    s = r.json()["settings"]
+    assert s["pages"] == {**p, "names": ["Kim K Õun"], "sites": ["delfi.ee", "err.ee"]} and s["search_key"] is True and "abc123" not in r.text
+    assert c.post("/api/incognito/settings", json={"auto": False, "pages": {**p, "sites": ["not a site"]}}).status_code == 400
+    assert c.post("/api/incognito/settings", json={"auto": False, "pages": {**p, "region": "xx"}}).status_code == 422
+    c.post("/api/incognito/settings", json={"auto": True})
+    assert inc.load()["settings"]["pages"]["words"] == ["Rannamaja"] and inc.load()["settings"]["search_key"] == "abc123"  # kept
+
+
+def test_check_helper_pages(monkeypatch):
+    from app import search
+    from app.netguard import FetchError
+    monkeypatch.delenv("CREDENTIALS_DIRECTORY", raising=False)
+    monkeypatch.setenv("LOCALAI_CHECK_KEY", KEY)
+    monkeypatch.setattr(check.time, "sleep", lambda s: None)
+    t, asked = TestClient(check.app, headers={"x-check-key": KEY}), []
+
+    def duck(q, n, recent, key, region):
+        asked.append(region)
+        if q == "stop":
+            raise FetchError("answered 202", 202)
+        return [("https://a.ee/1", "A", "x"), ("https://a.ee/1", "A", "x"), ("javascript:x", "B", "")]
+    monkeypatch.setattr(search, "_duck", duck)
+    assert [x["url"] for x in t.post("/mentions", json={"query": "kim", "region": "ee-et"}).json()["results"]] == ["https://a.ee/1"] and asked == ["ee-et"]
+    r = t.post("/mentions", json={"query": "stop"})
+    assert r.status_code == 503 and "human check" in r.json()["detail"]
+    monkeypatch.setitem(search.CALLS, "serper", lambda q, n, recent, key: [("https://g.ee/" + key, "G", "")])
+    assert t.post("/mentions", json={"query": "kim", "service": "serper", "key": "k1"}).json()["results"][0]["url"] == "https://g.ee/k1"
+
+    def fetch(url, **k):
+        if "gone" in url:
+            raise FetchError("a.ee answered 404", 404)
+        return (ARTICLE % ("Kohal oli Kim Õun.", LONG)).encode(), url
+    monkeypatch.setattr(check, "fetch", fetch)
+    assert t.post("/page", json={"url": "https://a.ee/1", "names": ["Kim Õun"]}).json()["on"] == "yes"
+    assert t.post("/page", json={"url": "https://a.ee/gone", "names": ["Kim Õun"]}).json()["gone"] is True
+    assert t.post("/page", json={"url": "file:///etc/passwd", "names": ["Kim Õun"]}).status_code == 422
+    monkeypatch.setattr(check, "_json", lambda url, *a, **k: (200, {"results": [
+        {"trackName": "Kim Õun räägib", "collectionName": "Show", "trackViewUrl": "https://pod/1"}, {"trackName": "Kim Tamm", "trackViewUrl": "https://pod/2"}]}))
+    assert [x["url"] for x in t.post("/podcasts", json={"name": "Kim Õun", "country": "EE"}).json()["results"]] == ["https://pod/1"]

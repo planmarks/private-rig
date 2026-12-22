@@ -226,25 +226,82 @@ def username(b: Username):
 
 # ---------- what the web shows
 
+REGIONS = ("wt-wt", "ee-et", "lv-lv", "lt-lt", "fi-fi", "se-sv", "ru-ru", "de-de", "uk-en", "us-en")
+
+
 class Query(BaseModel):
     query: str = Field(min_length=2, max_length=200)
+    region: str = Field("wt-wt", pattern="^(" + "|".join(REGIONS) + ")$")
+    service: str = Field("duckduckgo", pattern="^(duckduckgo|brave|serper)$")
+    key: str = Field("", max_length=200, pattern=r"^[A-Za-z0-9_.:-]*$")
 
 
 @app.post("/mentions")
 def mentions(b: Query):
-    """Pages that a search finds. DuckDuckGo, free; if it asks for a human check we stop and say so."""
-    from .search import _duck
+    """Pages that a search finds. DuckDuckGo, free; if it asks for a human check we stop and say so. Brave and Serper
+    (Google's results) only with the user's own key."""
+    from . import search
+    name = {"duckduckgo": "DuckDuckGo", "brave": "Brave Search", "serper": "Serper"}[b.service]
     try:
-        rows = _duck(b.query, 30, False, "")
+        rows = search._duck(b.query, 30, False, "", b.region) if b.service == "duckduckgo" else search.CALLS[b.service](b.query, 20, False, b.key)
     except FetchError as e:
-        raise HTTPException(503 if e.status == 429 else 502, "DuckDuckGo " + ("asks for a human check now. Try again later." if e.status == 429 else "did not answer."))
+        human = b.service == "duckduckgo" and e.status in (202, 429)
+        raise HTTPException(503 if human or e.status in (402, 429) else 502, f"{name} " + (
+            "asks for a human check now. Try again later." if human else "did not accept the key." if e.status in (401, 403) else
+            "says its limit is used up." if e.status in (402, 429) else "did not answer."))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(502, f"{name} did not answer properly.")
     seen, out = set(), []
     for url, title, text in rows:
         if url and url.startswith("http") and url not in seen:
             seen.add(url)
             out.append({"url": url[:500], "title": (title or "")[:200], "text": (text or "")[:300]})
-    time.sleep(1.5)  # gently: searches come one after another
+    time.sleep(7 if b.service == "duckduckgo" else 1.1)  # gently: searches come one after another
     return {"results": out}
+
+
+class Person(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    country: str = Field("US", pattern="^[A-Z]{2}$")
+
+
+@app.post("/podcasts")
+def podcasts(b: Person):
+    """Podcast episodes that name you, from Apple's free directory. No account or key."""
+    from urllib.parse import urlencode
+
+    from .pages import _name, fold
+    s, d = _json("https://itunes.apple.com/search?" + urlencode({"term": b.name, "entity": "podcastEpisode", "country": b.country, "limit": 50}))
+    if s != 200 or not isinstance(d, dict):
+        raise HTTPException(502, "Apple's podcast directory did not answer.")
+    p, out = _name(b.name), []
+    for x in d.get("results", []):
+        text = str(x.get("description") or "")
+        t = f"{x.get('trackName', '')} · {x.get('collectionName', '')}"
+        if str(x.get("trackViewUrl", "")).startswith("http") and p and p.search(fold(t + " " + text)):  # it also returns loose matches
+            out.append({"url": x["trackViewUrl"][:500], "title": t[:200], "text": re.sub(r"\s+", " ", text)[:300]})
+    return {"results": out}
+
+
+class Page(BaseModel):
+    url: str = Field(min_length=8, max_length=500, pattern="^https?://")
+    names: list[str] = Field([], max_length=10)
+    terms: list[str] = Field([], max_length=60)
+    also: list[str] = Field([], max_length=60)
+
+
+@app.post("/page")
+def page(b: Page):
+    """Opens one found page and looks for the name in it. The names are only compared here, never sent to the page."""
+    from . import pages
+    try:
+        raw, final = fetch(b.url, kinds=("text/", "xml", "json", "pdf"), seconds=20, max_bytes=pages.BIG)
+    except FetchError as e:
+        return {"on": "unknown", "gone": e.status in (404, 410), "why": str(e)[:200]}
+    try:
+        return {**pages.look(raw, final, b.names, b.terms, b.also), "gone": False, "why": ""}
+    except Exception as e:  # odd pages must not stop the rest
+        return {"on": "unknown", "gone": False, "why": f"The page could not be read ({type(e).__name__})."}
 
 
 # ---------- Sherlock, Maigret and GHunt: free OSINT programs, each in its own folder under /opt/local-ai/osint

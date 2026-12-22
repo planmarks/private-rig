@@ -99,7 +99,7 @@ class Known:
                                                          + (f", shown as {x['name']}" if x.get("name") else ""))
         for x in items("mentions"):
             for y in x.get("results", []):
-                out["incognito:page/" + y["url"]] = (y.get("title") or y["url"], f"{y.get('title') or ''} {y['url']}. {y.get('text') or ''}".strip())
+                out["incognito:page/" + y["url"]] = (y.get("title") or y["url"], f"{y.get('title') or ''} {y['url']}. {y.get('quote') or y.get('text') or ''}".strip())
         for b in inc.brokers():
             state = inc.STATUS.get(b["status"], "")
             out["incognito:broker/" + b["id"]] = ("Data broker: " + b["name"], f"{b['name']} ({b['kind']}, {b['where']}). {state}. {b['note']}".strip())

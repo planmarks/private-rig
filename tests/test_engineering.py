@@ -689,7 +689,7 @@ void loop() { digitalWrite(LED, digitalRead(BTN)); analogRead(36); }"""
     assert set(fw.pins_used("void setup(){ pinMode(PA5, OUTPUT); digitalWrite(PB_12, 1); }", "stm32")) == {"PA5", "PB12"}
     assert set(fw.pins_used("const int L = 13; void setup(){ pinMode(L, OUTPUT); analogRead(A0); digitalRead(15); }", "avr")) == {"D13", "A0", "A1"}
     for bad in ('#include "/etc/passwd"', "#include <../../secret.h>", '__asm__(".incbin \\"/etc/shadow\\"");', "# include <C:/x.h>"):
-        name = new(e, "Fw refuse " + str(abs(hash(bad)) % 1000), "device", "x")
+        name = new(e, "Fw refuse " + "".join(ch for ch in bad if ch.isalnum())[:30], "device", "x")
         fw.setup(name, "esp32dev")
         (fw.folder(name) / "src" / "main.cpp").write_text(bad + "\nvoid setup(){}\n")
         assert "reads a file outside" in fw.refused(name), bad

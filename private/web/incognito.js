@@ -164,7 +164,7 @@ function incCharts(d) {
   if (top.length) list.push(incChart("What leaked", "Kinds of data in those breaches", incBars(top, (n) => `in ${n} ${n === 1 ? "leak" : "leaks"}`)));
   const users = (r.usernames?.items || []).map((x) => [x.username, x.sites.filter((s) => s.found === true).length]);
   if (users.some(([, n]) => n)) list.push(incChart("Accounts per username", "Sites where each username was found", incBars(users, (n) => `${n} sites`)));
-  const pages = (r.mentions?.items || []).map((x) => [x.query.replace(/^"|"$/g, ""), x.results.length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const pages = (r.mentions?.items || []).map((x) => [x.query.replace(/^"([^"]*)"$/, "$1"), x.results.filter((y) => y.on !== "no" && !y.gone && d.marks[y.url] !== "not").length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 8);
   if (pages.length) list.push(incChart("Pages per search", "Search results for each of your details", incBars(pages, (n) => `${n} pages`)));
   if (d.brokers.some((b) => b.status)) list.push(incChart("Data brokers", "Where you are with each company", incStack(d)));
   if (!list.length) return null;
@@ -254,6 +254,9 @@ function incPart(k, name, r, d) {
     catch (e) { await question({ title: "Not started", text: e.message, ok: "OK" }); }
   }));
   p.append(head);
+  if (k === "mentions") {
+    p.append(incAddPage(), el("p", `The next check makes ${d.plan} searches, about ${Math.max(1, Math.round(d.plan * 8 / 60))} min, then opens the pages. Other names, words about you and the sites to look in are in Settings above.`, "hint inc-src"));
+  }
   if (!r) return p;
   const items = r.items || [];
   const row = (title, small, ...extra) => {
@@ -311,22 +314,72 @@ function incPart(k, name, r, d) {
       x.services?.length ? "Services: " + x.services.join(", ") : ""].filter(Boolean).join(" · ");
     p.append(row(x.email + (x.id ? ` (Google ID ${x.id})` : ""), facts, incTopic("google/" + x.email, "Google account: " + x.email), ...(x.maps ? [incLink("Maps profile", x.maps)] : [])));
   }
-  if (k === "mentions") {
-    const all = items.flatMap((x) => x.results), fresh = all.filter((x) => x.new);
-    p.append(el("p", `${all.length} pages found${fresh.length ? `, ${fresh.length} new since the last check` : ""}. Search engines show only the first page of results.`, "hint inc-src"));
-    for (const x of items) {
-      const g = el("details");
-      g.open = x.results.some((y) => y.new);
-      g.append(el("summary", `${x.query}: ${x.results.length} pages${x.error ? " (" + x.error + ")" : ""}`));
-      for (const y of x.results) {
-        const t = el("span"); t.append(y.new ? incBadge("bad", "New") : "", " ", y.title || y.url);
-        g.append(row(t, y.text, incTopic("page/" + y.url, y.title || y.url), incLink("Open", y.url)));
-      }
-      p.append(g);
-    }
-    if (d.targets.phones.length) p.append(el("p", "No free service tells which sites have your phone number, so it is searched on public pages here.", "hint inc-src"));
-  }
+  if (k === "mentions") incPages(p, r, d);
   return p;
+}
+
+// ---------- pages about you: each one once, with the passage that names you
+
+const INC_WHERE = { title: "in the title", code: "in the hidden part of the page (it may be behind a paywall)", address: "in the page's address", podcast: "in the podcast directory", search: "in the search result; the site did not let this program open the page" };
+const incDate = (t) => (/^\d{4}-\d\d-\d\d$/.test(t || "") ? t.split("-").reverse().join("/") : "");
+function incPages(p, r, d) {
+  const all = new Map();
+  for (const x of r.items || []) for (const y of x.results) {
+    const was = all.get(y.url);
+    if (was) { was.by.push(x.query); if (was.on !== "yes" && y.on === "yes") Object.assign(was, y); } else all.set(y.url, { ...y, by: [x.query] });
+  }
+  const groups = { me: [], yes: [], unknown: [], no: [], not: [] };
+  for (const y of all.values()) groups[d.marks[y.url] || (y.gone ? "no" : y.on || "unknown")].push(y);
+  // most likely you first: words that belong to you, then new ones
+  for (const g of Object.values(groups)) g.sort((a, b) => (b.also?.length || 0) - (a.also?.length || 0) || !!b.new - !!a.new || (b.date || "").localeCompare(a.date || ""));
+  const n = groups.me.length + groups.yes.length, fresh = [...groups.me, ...groups.yes].filter((y) => y.new).length;
+  if (r.late) p.append(el("p", r.late, "error"));
+  p.append(el("p", `${n} ${n === 1 ? "page names" : "pages name"} you${fresh ? `, ${fresh} new since the last check` : ""}. Each page was opened to see if your name is there. It can still be somebody with the same name: say so with Not me.`, "hint inc-src"));
+  const say = (y, value) => async () => {
+    try { await post("/api/incognito/page", { url: y.url, value }); await showIncognito(); $("inc-mentions").scrollIntoView({ block: "start" }); }
+    catch (e) { await question({ title: "Not saved", text: e.message, ok: "OK" }); }
+  };
+  const line = (y) => {
+    const x = el("div", undefined, "item inc-row inc-page"), t = el("div", undefined, "inc-page-text"), host = (() => { try { return new URL(y.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
+    const head = el("span"); head.append(...(y.new ? [incBadge("bad", "New"), " "] : []), y.page_title || y.title || y.url);
+    t.append(head, el("small", [host, incDate(y.date), INC_WHERE[y.where] && "Your name is " + INC_WHERE[y.where]].filter(Boolean).join(" · ")));
+    if (y.quote || y.text) t.append(el("small", y.quote || y.text, "inc-quote"));
+    if (y.also?.length) t.append(el("small", "Also on the page: " + y.also.join(", "), "inc-also"));
+    if (d.marks[y.url] === "me" && y.on === "no") t.append(el("small", "Your name was not found on this page."));
+    if (y.why && y.on === "unknown") t.append(el("small", y.why));
+    t.append(el("small", /^(Added by you|Found earlier)$/.test(y.by[0]) ? y.by[0] : "Found with " + y.by.slice(0, 4).join(", "), "inc-by"));
+    const m = d.marks[y.url], acts = el("span", undefined, "inc-acts");
+    if (m) acts.append(incSmall(m === "me" ? "✓ About me" : "Not me: undo", say(y, "")));
+    else acts.append(incSmall("About me", say(y, "me")), incSmall("Not me", say(y, "not")));
+    if (m !== "not") acts.append(incTopic("page/" + y.url, y.page_title || y.title || y.url));
+    acts.append(incLink("Open", y.url));
+    x.append(t, acts);
+    return x;
+  };
+  const some = (box, rows, first) => {
+    rows.slice(0, first).forEach((y) => box.append(line(y)));
+    if (rows.length > first) box.append(incSmall(`Show all ${rows.length}`, (ev) => ev.currentTarget.replaceWith(...rows.slice(first).map(line))));
+  };
+  if (groups.me.length) { p.append(el("h3", "About you")); some(p, groups.me, 10); }
+  if (groups.yes.length) { p.append(el("h3", groups.me.length ? "Your name is on these too" : "Your name is on these")); some(p, groups.yes, 10); }
+  for (const [g, title] of [["unknown", "could not be checked, look yourself"], ["no", "came up in the search, but do not name you or are gone"], ["not", "you said are not about you"]]) {
+    if (!groups[g].length) continue;
+    const x = el("details"); x.append(el("summary", `${groups[g].length} ${groups[g].length === 1 ? "page" : "pages"} ${title}`)); some(x, groups[g], 20); p.append(x);
+  }
+  const errors = new Map(); for (const x of r.items || []) if (x.error) errors.set(x.error, [...(errors.get(x.error) || []), x.query]);
+  for (const [e, q] of errors) p.append(el("p", `${e} (${q.slice(0, 3).join(", ")}${q.length > 3 ? ` and ${q.length - 3} more` : ""})`, "hint inc-src"));
+  if (d.targets.phones.length) p.append(el("p", "No free service tells which sites have your phone number, so it is searched on public pages here.", "hint inc-src"));
+}
+function incAddPage() {  // a page you know of
+  const f = el("form", undefined, "inc-bar inc-add"), i = el("input"), b = el("button", "Add a page", "small"), msg = el("span", undefined, "hint");
+  i.type = "url"; i.required = true; i.maxLength = 500; i.placeholder = "https://… a page about you that is missing"; i.setAttribute("aria-label", "Address of a page about you"); msg.setAttribute("role", "status");
+  f.onsubmit = async (ev) => {
+    ev.preventDefault(); b.disabled = true; msg.className = "hint"; msg.textContent = "Opening it…";
+    try { await post("/api/incognito/page/add", { url: i.value }); await showIncognito(); $("inc-mentions").scrollIntoView({ block: "start" }); }
+    catch (e) { msg.textContent = e.message; msg.className = "error"; b.disabled = false; }
+  };
+  f.append(i, b, msg);
+  return f;
 }
 
 // ---------- data brokers, tracked by hand
@@ -393,18 +446,31 @@ function incSettings(d) {
     ["hibp_key", "Have I Been Pwned key (optional)", { type: "password", max: 100, note: d.settings.hibp ? "A key is saved. Leave empty to keep it." : "Without a key, the free XposedOrNot checks your emails." }]],
   { auto: d.settings.auto, ...tl });
   f.inputs.hibp_key.autocomplete = "off";
+  const pg = d.settings.pages, rows = (v) => v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean);
+  p.append(el("h3", "Finding pages about you"));
+  const g = fields(p, [["names", "Other names", { rows: 3, max: 400, note: "Other spellings, a former name, a nickname, or your name in Cyrillic. One per line." }],
+    ["words", "Words about you", { rows: 3, max: 1500, note: "Employer, school, town, hobby, a show or project you were in. They find more pages, and tell you from others with your name. The first 6 are searched for." }],
+    ["sites", "Sites to look in", { rows: 3, max: 1000, note: "News sites often name people only in the text, so each is searched on its own. Up to 12." }],
+    ["region", "Country for the search", { options: [["ee-et", "Estonia"], ["lv-lv", "Latvia"], ["lt-lt", "Lithuania"], ["fi-fi", "Finland"], ["se-sv", "Sweden"], ["ru-ru", "Russia"], ["de-de", "Germany"], ["uk-en", "United Kingdom"], ["us-en", "United States"], ["wt-wt", "No country"]] }],
+    ["service", "Search with your own key too", { options: [["", "No, only DuckDuckGo"], ["serper", "Serper (Google's results)"], ["brave", "Brave Search"]] }],
+    ["search_key", "Key for it", { type: "password", max: 200, note: d.settings.search_key ? "A key is saved. Leave empty to keep it." : "Optional. Google's results usually find the most. The same key as in Chat's Options works." }],
+    ["podcasts", "Look in podcasts (Apple's free directory)", { type: "checkbox" }]],
+  { ...pg, names: pg.names.join("\n"), words: pg.words.join("\n"), sites: pg.sites.join("\n") });
+  g.inputs.search_key.autocomplete = "off";
   p.append(el("p", has === null ? "The online check helper is not running." :
     ["Sherlock", "Maigret", "GHunt"].map((n) => `${n} ${has[n.toLowerCase()] ? "✓" : "not installed"}`).join(" · ") +
     (has.ghunt ? (has.ghunt_signed_in ? " · GHunt signed in" : " · GHunt not signed in (see the README)") : ""), "hint"));
   const tools = el("div", undefined, "inc-bar");
   tools.append(incSmall("Save settings", async () => {
-    const v = f();
+    const v = f(), w = g();
     try {
-      await post("/api/incognito/settings", { auto: v.auto, hibp_key: v.hibp_key || null, tools: { sherlock: v.sherlock, maigret: v.maigret, maigret_all: v.maigret_all } });
-      msg.textContent = "Saved."; msg.className = ""; f.inputs.hibp_key.value = "";
+      await post("/api/incognito/settings", { search_key: w.search_key || null,
+        pages: { region: w.region, service: w.service, podcasts: w.podcasts, names: rows(w.names), words: rows(w.words), sites: rows(w.sites) }, auto: v.auto, hibp_key: v.hibp_key || null, tools: { sherlock: v.sherlock, maigret: v.maigret, maigret_all: v.maigret_all } });
+      msg.textContent = "Saved."; msg.className = ""; f.inputs.hibp_key.value = g.inputs.search_key.value = "";
     } catch (e) { msg.textContent = e.message; msg.className = "error"; }
   }, "main"));
-  if (d.settings.hibp) tools.append(incSmall("Remove the key", async () => { try { await post("/api/incognito/settings", { auto: f().auto, hibp_key: "" }); await showIncognito(); } catch (e) { msg.textContent = e.message; msg.className = "error"; } }));
+  if (d.settings.search_key) tools.append(incSmall("Remove the search key", async () => { try { await post("/api/incognito/settings", { auto: f().auto, search_key: "" }); await showIncognito(); } catch (e) { msg.textContent = e.message; msg.className = "error"; } }));
+  if (d.settings.hibp) tools.append(incSmall("Remove the leak-check key", async () => { try { await post("/api/incognito/settings", { auto: f().auto, hibp_key: "" }); await showIncognito(); } catch (e) { msg.textContent = e.message; msg.className = "error"; } }));
   p.append(tools, msg);
   return p;
 }

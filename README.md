@@ -913,13 +913,34 @@ After 5 wrong tries it waits a minute. If you forget the vault password, nobody 
 | Where your emails show | Gravatar (a fingerprint of the email) and GitHub's commit search. |
 | Accounts with your usernames | Each username, to about 35 sites, plus Sherlock (about 400 sites) and Maigret (500, or all of about 3,000). 12 big sites that block checks get links to check yourself. |
 | Google accounts behind your emails | Each email, to Google, through GHunt. Only after you sign GHunt in (below). Shows what others can see: name, picture, Maps reviews, public calendar. |
-| Pages that mention you | Your name, emails, phone numbers and usernames, in quotes, to DuckDuckGo. |
+| Pages that mention you | Your name (also with your words, and held to the sites you list), other names, emails, phone numbers and usernames, to DuckDuckGo. Your name and other names to Apple's podcast directory. With your own key, the searches with your name also go to Serper or Brave. Each page found is then opened like in a browser; the page is not told what is looked for. |
 | Data brokers | Nothing is sent. A list of about 30 companies with search and removal links, where you note what you found, and a GDPR letter to send yourself. |
 
 My Space has no internet, so the online part runs in a small helper, `local-ai-check` (port 8082, this computer only).
 It has internet but cannot see any files, and only My Space has its key. Sherlock, Maigret and GHunt are free open-source
 programs; the installer puts each in its own folder under `/opt/local-ai/osint`, and they run inside the same helper.
 Choose which ones to use in Incognito's settings.
+
+### Pages that mention you
+
+A news article may name you once, far down in the text, so one plain search does not show it. Incognito therefore makes several
+narrow searches, opens each page found (up to 150 in one check) and looks for the name in it. You see each page once, with the passage that names you.
+
+| In Incognito's Settings | What it does |
+|---|---|
+| Words about you | Employer, school, town, a show or project. The biggest help: they find more pages and tell you from others with your name. The first 6 are searched for. |
+| Sites to look in | Each is searched on its own for your name. At first Postimees, Delfi, ERR and Õhtuleht. |
+| Other names | A former name, a nickname, another spelling, your name in Cyrillic. |
+| Country for the search | Which country's results come first. |
+| Search with your own key too | Optional: Serper (Google's results) or Brave. The key stays in My Space and goes only to that service. |
+| Podcasts | Episodes that name you, from Apple's free directory. |
+
+- **About me** also adds that site to the next searches. **Not me** hides a page of somebody with your name and stops counting it.
+- **Add a page**: paste the address of a page that is missing. It is read and kept with the others.
+- A name counts in small or big letters, without accents, with a middle name, as "Last, First" and with common endings ("Tamme", "Tammega").
+- A page that named you before stays in the list when a search does not show it. Pages are read again after 30 days.
+- Searches go slowly on purpose, about 8 seconds each. If DuckDuckGo asks for a human check, Incognito waits, tries that search once more, then stops and says how far it got. The next check starts with the searches that were left.
+- It cannot find everything: pages no search engine has, posts behind a sign-in (Facebook, Instagram), and names only in a picture or a video.
 
 ### GHunt sign-in
 
@@ -934,7 +955,7 @@ and follow GHunt's own steps (its browser extension "GHunt Companion" is the eas
 `login --clean`. Without the sign-in, the Google check just says it is not signed in; everything else works.
 
 Limits: there is no free way to find which sites have your phone number, so phone numbers are only searched on the web.
-Usernames found on a site may belong to someone else. DuckDuckGo may ask for a human check; Incognito then stops and does not
+Usernames found on a site may belong to someone else. DuckDuckGo may ask for a human check; Incognito then waits once, stops and does not
 try to get around it. Maigret's Cloudflare bypass is never used either. Sign-in and password-reset pages are never used to
 test for accounts. Sherlock and Maigret find many sites, so expect some wrong hits: open each one before you act on it.
 

@@ -23,10 +23,10 @@ _usage_lock = threading.Lock()
 
 # ---------- each service
 
-def _duck(q, n, recent, key):
+def _duck(q, n, recent, key, region="wt-wt"):
     """DuckDuckGo's simple results page. If it asks for a human check, we stop; we never try to get around it."""
     raw = fetch("https://html.duckduckgo.com/html/?" + urlencode(
-        {"q": q, "kl": "wt-wt", **({"df": "w"} if recent else {})}))[0]
+        {"q": q, "kl": region, **({"df": "w"} if recent else {})}))[0]
     if b"anomaly" in raw or b"captcha" in raw.lower():
         raise FetchError("wants a human check", 429)
     return parse_duck(raw)

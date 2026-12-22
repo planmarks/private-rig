@@ -80,8 +80,10 @@ def incognito():
     d = inc.load()
     t = inc.targets()
     return {"targets": t, "queries": inc.queries(t), "parts": inc.PARTS, "results": d["results"], "progress": inc.progress(),
-            "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key")), "tools": d["settings"]["tools"]},
-            "installed": inc.installed(), "summary": inc.summary(d["results"]), "history": d["history"][-12:],
+            "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key")), "tools": d["settings"]["tools"],
+                         "pages": d["settings"]["pages"], "search_key": bool(d["settings"].get("search_key"))},
+            "marks": d["marks"], "plan": len(inc.searches(t, d["settings"]["pages"], d)),
+            "installed": inc.installed(), "summary": inc.summary(d["results"], d["marks"]), "history": d["history"][-12:],
             "brokers": inc.brokers(), "statuses": inc.STATUS, "vault": vault.state()}
 
 
@@ -100,10 +102,21 @@ def incognito_progress():
     return inc.progress()
 
 
+class PageSettings(BaseModel):
+    region: Literal["wt-wt", "ee-et", "lv-lv", "lt-lt", "fi-fi", "se-sv", "ru-ru", "de-de", "uk-en", "us-en"] = "ee-et"
+    names: list[str] = Field([], max_length=20)
+    words: list[str] = Field([], max_length=50)
+    sites: list[str] = Field([], max_length=50)
+    podcasts: bool = True
+    service: Literal["", "brave", "serper"] = ""
+
+
 class Settings(BaseModel):
     auto: bool = False
     hibp_key: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9]*$")  # None keeps the saved key, "" removes it
     tools: dict[str, bool] | None = None
+    pages: PageSettings | None = None
+    search_key: str | None = Field(None, max_length=200, pattern=r"^[A-Za-z0-9_.:-]*$")  # as hibp_key
 
 
 @api.post("/incognito/settings")
@@ -116,8 +129,28 @@ def incognito_settings(b: Settings):
             d["settings"]["hibp_key"] = b.hibp_key
         if b.tools is not None:
             d["settings"]["tools"] = {k: bool(b.tools.get(k, v)) for k, v in inc.TOOLS.items()}
+        if b.pages is not None:
+            d["settings"]["pages"] = inc.page_settings(b.pages.model_dump())
+        if b.search_key is not None:
+            d["settings"]["search_key"] = b.search_key
         inc._save(d)
     return {"ok": True}
+
+
+class PageMark(BaseModel):
+    url: str = Field(min_length=4, max_length=500)
+    value: str = Field("", max_length=5)
+
+
+@api.post("/incognito/page")
+def incognito_page(b: PageMark):
+    inc.mark(b.url, b.value)
+    return {"ok": True}
+
+
+@api.post("/incognito/page/add")
+def incognito_page_add(b: PageMark):
+    return inc.add_page(b.url)
 
 
 class Broker(BaseModel):

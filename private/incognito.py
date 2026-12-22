@@ -22,6 +22,8 @@ PARTS = {"passwords": "Passwords in leaks", "breaches": "Emails in leaks", "acco
          "usernames": "Accounts with your usernames", "google": "Google accounts behind your emails",
          "mentions": "Pages that mention you"}
 TOOLS = {"sherlock": True, "maigret": True, "maigret_all": False}  # which extra username programs to use
+# how pages about you are looked for. names: other spellings; words: what tells you from others with your name
+PAGES = {"region": "ee-et", "names": [], "words": [], "sites": ["postimees.ee", "delfi.ee", "err.ee", "ohtuleht.ee"], "podcasts": True, "service": ""}
 WEEK = 7 * 86400
 _run = {"running": False, "step": "", "done": 0, "total": 0, "errors": [], "started": 0.0}
 _lock = threading.Lock()
@@ -39,6 +41,9 @@ def load():
     d = biz._load(_file(), {})
     d.setdefault("settings", {"hibp_key": "", "auto": False})
     d["settings"].setdefault("tools", dict(TOOLS))
+    d["settings"]["pages"] = {**PAGES, **(d["settings"].get("pages") or {})}
+    d.setdefault("marks", {})  # page: "me" or "not", as you said
+    d.setdefault("added", [])  # pages you added yourself
     d.setdefault("results", {})
     d.setdefault("seen", {})
     d.setdefault("brokers", {})
@@ -97,8 +102,34 @@ def targets():
             "social": {k: v for k, v in m["social"].items() if v}, "address": m["address"]}
 
 
+def names(t, s):
+    return list(dict.fromkeys(n for n in [t["name"], *s["names"]] if len(n) >= 2))[:6]
+
+
+def owned(name):
+    """'Kim Tamm' -> 'Kim Tammi', as Estonian texts write whose something is. Only where the ending is regular."""
+    return name + "i" if re.search(r"[bcdfghjklmnpqrstvwxz]$", name) and " " in name else ""
+
+
+def searches(t, s, d=None):
+    """[(search, region)] for DuckDuckGo. One search shows about ten pages, so several narrow ones find more than one
+    wide one: a news article that names you once comes up only when the search is held to that site."""
+    out, who, home = [], names(t, s), s["region"]
+    for i, n in enumerate(who):
+        out += [(f'"{n}"', home), (f'"{n}"', "wt-wt")]
+        if i == 0:
+            out += [(f'"{n}" {w if " " not in w else chr(34) + w + chr(34)}', home) for w in s["words"][:6]]
+        # the sites of pages you said are about you are looked at too
+        mine = [(urlsplit(u).hostname or "").removeprefix("www.") for u, m in (d or {}).get("marks", {}).items() if m == "me"]
+        out += [(f'"{n}" site:{x}', home) for x in list(dict.fromkeys([*s["sites"], *filter(None, mine)]))[:12 if i == 0 else 4]]
+        if home == "ee-et" and owned(n):
+            out.append((f'"{owned(n)}"', home))
+    out += [(q, "wt-wt") for q in queries(t)[1 if t["name"] else 0:]]
+    return list(dict.fromkeys(out))[:60]
+
+
 def queries(t):
-    """Searches for pages about you. Quoted, so the words must come together."""
+    """The plain searches: each detail in quotes, so the words must come together."""
     out = []
     if t["name"]:
         out.append(f'"{t["name"]}"')
@@ -138,7 +169,7 @@ def _all(parts):
     try:
         t = targets()
         jobs = {"passwords": [None], "breaches": t["emails"], "accounts": t["emails"], "usernames": t["usernames"],
-                "google": t["emails"], "mentions": queries(t)}
+                "google": t["emails"], "mentions": searches(t, load()["settings"]["pages"], load())}
         with _lock:
             _run["total"] = sum(len(jobs[p]) for p in parts)
         for p in parts:
@@ -156,15 +187,14 @@ def _all(parts):
                 d = load()
                 if p == "mentions":
                     now, before = time.time(), set(d["seen"])
-                    for r in got["items"]:
-                        for x in r["results"]:
-                            x["new"] = x["url"] not in before and bool(before)  # the first check has nothing to compare with
-                            d["seen"].setdefault(x["url"], now)
+                    for x in _rows(got):
+                        x["new"] = x["url"] not in before and bool(before)  # the first check has nothing to compare with
+                        d["seen"].setdefault(x["url"], now)
                 d["results"][p] = {"time": time.time(), **got}
                 _save(d)
         with files._lock:  # the totals after each run, for "since the last check" and the trend lines
             d = load()
-            d["history"] = (d["history"] + [{"time": time.time(), **summary(d["results"])}])[-60:]
+            d["history"] = (d["history"] + [{"time": time.time(), **summary(d["results"], d["marks"])}])[-60:]
             _save(d)
     except Exception as e:  # the page must always learn that it ended
         print("incognito:", type(e).__name__)
@@ -175,7 +205,17 @@ def _all(parts):
             _run.update(running=False, step="")
 
 
-def summary(res):
+def _rows(r):
+    return [x for i in (r or {}).get("items", []) for x in i.get("results", [])]
+
+
+def counts(y, marks):
+    """Is this a page about you, as far as is known? Not when you said no, or when it was read and does not name you."""
+    m = marks.get(y["url"])
+    return m == "me" or (m != "not" and y.get("on") != "no" and not y.get("gone"))
+
+
+def summary(res, marks=None):
     """The numbers on the dashboard's tiles."""
     def items(p):
         return (res.get(p) or {}).get("items") or []
@@ -183,7 +223,7 @@ def summary(res):
     leaks = {b["name"].lower() for x in items("breaches") for b in x.get("breaches", [])}
     sites = {s["url"] for x in items("usernames") for s in x.get("sites", []) if s.get("found") is True}
     sites |= {a["url"] for x in items("accounts") for a in x.get("accounts", []) if a.get("found") is True}
-    pages = {y["url"]: y.get("new") for x in items("mentions") for y in x.get("results", [])}
+    pages = {y["url"]: y.get("new") for x in items("mentions") for y in x.get("results", []) if counts(y, marks or {})}
     return {"passwords": sum(1 for x in pw if x["count"] > 0), "passwords_total": len(pw), "breaches": len(leaks),
             "accounts": len(sites), "google": sum(1 for x in items("google") if x.get("found")),
             "pages": len(pages), "pages_new": sum(1 for v in pages.values() if v)}
@@ -291,18 +331,194 @@ def _google(emails):
     return {"items": rows}
 
 
-def _mentions(qs):
-    rows = []
-    for q in qs:
-        _step(f"Searching the web for {q}")
+def _known(d):
+    """{page: what an earlier check read there}, so a page is not opened again every time."""
+    return {x["url"]: x for x in _rows(d["results"].get("mentions")) if x.get("read")}
+
+
+def _look(urls, who, t, s, known=None, tell=True):
+    """Opens the pages, four at a time, and says for each whether you are named there."""
+    from concurrent.futures import ThreadPoolExecutor
+    terms = [*t["emails"], *t["phones"], *t["usernames"]]
+    also = [*s["words"], *terms]
+    sig = hashlib.sha1(json.dumps([who, sorted(also)]).encode()).hexdigest()[:12]  # other names or words: read again
+    out, todo = {}, []
+    for u in urls:
+        k = (known or {}).get(u)
+        if k and k.get("sig") == sig and time.time() - k["read"] < 30 * 86400:
+            out[u] = {f: k[f] for f in ("on", "quote", "where", "also", "date", "gone", "why", "read", "sig", "page_title") if f in k}
+        else:
+            todo.append(u)
+
+    def one(u):
         try:
-            rows.append({"query": q, "results": call("/mentions", {"query": q})["results"]})
+            r = call("/page", {"url": u, "names": who, "terms": terms[:60], "also": also[:60]}, 60)
         except files.Bad as e:
-            rows.append({"query": q, "results": [], "error": str(e)})
-            if "human check" in str(e):
-                break  # never try to get around it
+            r = {"on": "unknown", "why": str(e)}
+        r["page_title"] = r.pop("title", "")
+        if r["on"] != "unknown" or r.get("gone"):  # what could not be opened is tried again next time
+            r["read"] = time.time()
+        if tell:
+            _step("Opening the pages found, to see if they name you", 1)
+        return u, {**r, "sig": sig}
+    if tell:
+        with _lock:
+            _run["total"] += len(todo)
+    with ThreadPoolExecutor(4) as pool:
+        out.update(pool.map(one, todo))
+    return out
+
+
+PAUSE = 45  # seconds
+MOST = 150  # pages opened in one check
+
+
+def _mentions(jobs):
+    d, t = load(), targets()
+    s = d["settings"]["pages"]
+    who, items, late, pauses = names(t, s), {}, "", 0
+    left = [tuple(x) for x in (d["results"].get("mentions") or {}).get("left", [])]
+    jobs = sorted(jobs, key=lambda j: j not in left)  # what the last check did not get to comes first
+    left = []
+
+    def add(label, rows, error=""):
+        x = items.setdefault(label, {"query": label, "results": []})
+        have = {r["url"] for r in x["results"]}
+        for r in rows:
+            if r["url"] not in have:
+                have.add(r["url"])
+                x["results"].append(r)
+        if error:
+            x["error"] = error
+    for i, (q, region) in enumerate(jobs):
+        for again in (False, True):
+            _step(f"Searching the web for {q}")
+            try:
+                add(q, call("/mentions", {"query": q, "region": region})["results"])
+            except files.Bad as e:
+                if "human check" not in str(e):
+                    add(q, [], str(e))
+                elif again or pauses >= 5:  # it said no: stop, never try to get around it
+                    late = f"DuckDuckGo asked for a human check after {i} of {len(jobs)} searches. The next check starts with the rest."
+                    left = jobs[i:]
+                else:  # it may only want us slower: one wait, then the same search once more
+                    pauses += 1
+                    _step("DuckDuckGo asked to slow down. Waiting a little")
+                    time.sleep(PAUSE)
+                    continue
+            break
+        if late:
+            _step("", len(jobs) - i)
+            break
         _step("", 1)
-    return {"items": rows}
+    key = d["settings"].get("search_key", "")
+    if s["service"] and key:
+        for q in list(dict.fromkeys(q for q, _ in jobs if any(n in q for n in who)))[:20]:
+            _step(f"Searching with your own key for {q}")
+            try:
+                add(q, call("/mentions", {"query": q, "service": s["service"], "key": key})["results"])
+            except files.Bad as e:
+                add(q, [], str(e))
+                break
+    if s["podcasts"]:
+        for n in who:
+            _step(f"Looking for {n} in podcasts")
+            try:
+                got = call("/podcasts", {"name": n, "country": {"ee-et": "EE", "lv-lv": "LV", "lt-lt": "LT", "fi-fi": "FI", "se-sv": "SE",
+                                                              "ru-ru": "RU", "de-de": "DE", "uk-en": "GB"}.get(s["region"], "US")})["results"]
+                # the directory's own text names you, so there is nothing to open
+                add("Podcasts", [{**x, "on": "yes", "where": "podcast", "quote": x["text"]} for x in got])
+            except files.Bad as e:
+                add("Podcasts", [], str(e))
+    # what you added, and pages that named you before: a search engine does not show the same pages every time
+    now = {r["url"] for x in items.values() for r in x["results"]}
+    keep = ("url", "title", "text", "on", "where", "quote", "also", "date")
+    add("Added by you", [{k: a[k] for k in keep if k in a} for a in d["added"]])
+    add("Found earlier", [{k: r[k] for k in keep if k in r} for r in _rows(d["results"].get("mentions"))
+                          if r["url"] not in now and r["url"] not in {a["url"] for a in d["added"]}
+                          and (r.get("on") == "yes" or d["marks"].get(r["url"]) == "me")])
+    items = {k: x for k, x in items.items() if x["results"] or k not in ("Added by you", "Found earlier", "Podcasts")}
+    rows = [r for x in items.values() for r in x["results"]]
+    urls = list(dict.fromkeys(r["url"] for r in rows if r.get("where") != "podcast" and d["marks"].get(r["url"]) != "not"))
+    from app.pages import named
+    terms = [*t["emails"], *t["phones"], *t["usernames"]]
+    read = _look(urls[:MOST], who, t, s, _known(d))
+    before = {r["url"]: dict(r) for r in _rows(d["results"].get("mentions")) if r.get("on") == "yes"}
+    for r in rows:
+        was = before.get(r["url"])
+        r.update(read.get(r["url"], {}))
+        if was and r.get("on", "unknown") == "unknown" and not r.get("gone"):  # closed today, but it named you before
+            r.update({k: was[k] for k in ("on", "quote", "where", "also", "date") if k in was})
+        elif r.get("on", "unknown") == "unknown" and not r.get("gone") and named(f"{r['title']}\n{r['text']}", who, terms):
+            r.update(on="yes", where="search", quote=r["text"])  # the site lets no program in, but the search result names you
+    return {"items": list(items.values()), "late": late, "left": left}
+
+
+def _address(url):
+    url = url.strip()
+    if "//" not in url:
+        url = "https://" + url
+    try:
+        p = urlsplit(url)
+    except ValueError:
+        p = None
+    if not p or p.scheme not in ("http", "https") or not p.hostname or "." not in p.hostname or len(url) > 500 or re.search(r"\s", url):
+        raise files.Bad("That is not a web address.")
+    return p._replace(fragment="").geturl()
+
+
+def add_page(url):
+    """A page you know of: it is opened, looked at and kept with the others."""
+    url, d, t = _address(url), load(), targets()
+    s = d["settings"]["pages"]
+    try:
+        r = _look([url], names(t, s), t, s, tell=False)[url]
+    except Off as e:
+        raise files.Bad(str(e))
+    row = {"url": url, "title": r.get("page_title") or url, "text": "", "new": False, **r}
+    with files._lock:
+        d = load()
+        d["added"] = ([a for a in d["added"] if a["url"] != url] + [row])[-200:]
+        d["marks"][url] = "me"
+        d["seen"].setdefault(url, time.time())
+        m = d["results"].setdefault("mentions", {"time": time.time(), "items": []})
+        if url not in {x["url"] for x in _rows(m)}:
+            mine = next((x for x in m["items"] if x["query"] == "Added by you"), None)
+            if not mine:
+                mine = {"query": "Added by you", "results": []}
+                m["items"].append(mine)
+            mine["results"].append(row)
+        _save(d)
+    return row
+
+
+def mark(url, value):
+    if value not in ("", "me", "not"):
+        raise files.Bad("Choose About me or Not about me.")
+    with files._lock:
+        d = load()
+        if url not in {x["url"] for x in _rows(d["results"].get("mentions"))}:
+            raise files.Bad("That page is not in the list any more.")
+        d["marks"].pop(url, None)
+        if value:
+            d["marks"][url] = value
+        if value == "not":
+            d["added"] = [a for a in d["added"] if a["url"] != url]
+        _save(d)
+
+
+def page_settings(v):
+    """The settings for finding pages, made tidy."""
+    def tidy(x, most):
+        return list(dict.fromkeys(y for y in (biz.line(z, 80).replace('"', "") for z in x) if len(y) >= 2))[:most]
+    sites = []
+    for x in v.get("sites", []):
+        h = (urlsplit(x if "//" in x else "//" + x).hostname or "").removeprefix("www.") if x.strip() else ""
+        if h and not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", h):
+            raise files.Bad(f"{biz.line(x, 60)} is not a website. Write it like postimees.ee.")
+        sites.append(h)
+    return {"region": v["region"], "names": tidy(v.get("names", []), 5), "words": tidy(v.get("words", []), 20),
+            "sites": list(dict.fromkeys(filter(None, sites)))[:12], "podcasts": bool(v.get("podcasts")), "service": v.get("service", "")}
 
 
 def forever():
