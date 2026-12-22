@@ -91,7 +91,7 @@ function ntInline(text, into) {
     if (who) into.append(ntChip(who[1], label.replace(/^@/, "")));
     else if (NT_SAFE.test(href)) {
       const a = el("a", label || href); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; into.append(a);
-    } else if (!/^([a-z][\w+.-]*:|#|\/)/i.test(href)) into.append(ntFile(m[0], ntDecode(href.split("#")[0]), label));
+    } else if (REF.test(href) || !/^([a-z][\w+.-]*:|#|\/)/i.test(href)) into.append(ntFile(m[0], ntDecode(href.split("#")[0]), label));
     else add(label);
     at = m.index + m[0].length;
   }
@@ -102,10 +102,13 @@ function ntInline(text, into) {
 const NT_CHECK = /^\s*[-*+] \[([ xX])\] ?(.*)$/;
 // tick(i, box) is given when reading: real checkboxes that save. Without it, the editor's items (data-done).
 function ntRender(body, into, tick) {
-  let para = [], list = null;
+  let para = [], list = null, quote = [];
+  const endQuote = () => { if (quote.length) { const e = el("blockquote"); ntInline(quote.join("\n"), e); into.append(e); } quote = []; };
   const endPara = () => { if (para.length) { const e = el("p"); ntInline(para.join("\n"), e); into.append(e); } para = []; };
   body.split("\n").forEach((line, i) => {
-    const c = NT_CHECK.exec(line), h = /^#{1,6} (.*)$/.exec(line);
+    const c = NT_CHECK.exec(line), h = /^#{1,6} (.*)$/.exec(line), quoted = /^ {0,3}> ?(.*)$/.exec(line);
+    if (quoted) { endPara(); list = null; quote.push(quoted[1]); return; }
+    endQuote();
     if (c) {
       endPara();
       if (!list) { list = el("ul", undefined, "nt-checks"); into.append(list); }
@@ -117,7 +120,7 @@ function ntRender(body, into, tick) {
     else if (h) { endPara(); const e = el("h3"); ntInline(h[1], e); into.append(e); }
     else para.push(line);
   });
-  endPara();
+  endPara(); endQuote();
 }
 
 function ntItem(text, done, tick) {
@@ -174,6 +177,11 @@ function ntMarkdown(root) {
         flush();
         const items = [...c.children].map((li) => [li.dataset.done ? "x" : " ", inline(li).replace(/\s+/g, " ").trim()]).filter(([, t]) => t);
         if (items.length) blocks.push(items.map(([d, t]) => `- [${d}] ${t}`).join("\n"));
+      } else if (c.nodeName === "BLOCKQUOTE") {  // a quote: every line starts with >
+        flush();
+        const kids = [...c.childNodes], parts = kids.some((x) => x.nodeType === 1 && BLOCK.test(x.nodeName)) ? kids.map((x) => (x.nodeType === 1 ? inline(x) : ntEsc(x.nodeValue || ""))) : [inline(c)];
+        const t = parts.map((x) => x.replace(/^\n+|\n+$/g, "")).filter((x) => x.trim()).join("\n");
+        if (t.trim()) blocks.push(t.split("\n").map((l) => ("> " + l).trimEnd()).join("\n"));
       } else if (c.nodeType === 1 && BLOCK.test(c.nodeName)) {
         flush();
         if ([...c.childNodes].some((x) => x.nodeType === 1 && BLOCK.test(x.nodeName))) walk(c);
@@ -186,7 +194,7 @@ function ntMarkdown(root) {
   };
   walk(root);
   // a line of text that starts with # is text, not a heading
-  return blocks.map((b) => (b.startsWith("## ") || b.startsWith("- [") ? b : b.replace(/^#/gm, "\\#"))).join("\n\n");
+  return blocks.map((b) => (b.startsWith("## ") || b.startsWith("- [") || b.startsWith(">") ? b : b.replace(/^#/gm, "\\#"))).join("\n\n");
 }
 
 // ---------- reading one note
@@ -204,14 +212,24 @@ function ntShow(n, body, tick) {
     if (!a) return;
     ev.preventDefault();
     if (a.dataset.person) ntOpenPerson(a.dataset.person);
-    else if (a.dataset.file) openSource(a.dataset.file);
+    else if (a.dataset.file) openSource(a.dataset.file, a.closest("blockquote") ? ntQuoted(a.closest("blockquote"), a) : "");
     else ntSay("This file was not found. It was moved or renamed outside My Space, or deleted.", true);
   };
 }
 
+// the words of a quote, without the link to where they are from
+function ntQuoted(q, a) {
+  const c = q.cloneNode(true);
+  for (const br of c.querySelectorAll("br")) br.replaceWith("\n");
+  for (const x of c.querySelectorAll("a[data-raw]")) if (x.dataset.raw === a.dataset.raw) x.remove();
+  return c.textContent.replace(/[\s\u2014-]+(\([^()]*\))?\s*$/, "").trim();
+}
+
 function ntRead(p) {
   const n = nt.open, art = el("article", undefined, "nt-note");
-  art.append(el("h3", n.title, "nt-title"), el("p", "Created " + ntDate(n.created), "hint"));
+  const made = el("p", "Created " + ntDate(n.created), "hint");
+  made.append(originPick(n.path, n.origin, ntSay));
+  art.append(el("h3", n.title, "nt-title"), made);
   if (n.tags.length) art.append(ntTags(n.tags));
   const body = el("div", undefined, "nt-body");
   const draw = () => ntShow(nt.open, body, ntDo(async (box, done) => {
@@ -263,12 +281,13 @@ function ntEditor(p, o) {
     tool("Checkbox", "Make these lines checkboxes, or checkboxes back into text", () => ntChecks(ed)),
     tool("Person", "Link a person from Contacts (or type @)", () => ntPerson(ed, false)),
     tool("File", "Link a file or another note (or type [[)", () => ntFilePick(ed, false)),
+    tool("Quote", "Quote a passage from a file or a book", () => ntQuote(ed)),
     tool("Link", "Add a link (Ctrl+K)", () => ntLink(ed)), tool("Remove link", "Remove the link here", () => ntUnlink(ed)));
   const when = el("p", n ? "Created " + ntDate(n.created) : "The date and time are added when you save.", "hint");
   const save = el("button", "Save", "main"); save.type = "submit";
   const row = el("div", undefined, "row");
   row.append(save, btn("Cancel", () => ntLeave(o.leave)));
-  f.append(lt, title, ...(o.tags ? [lg, tags, list] : []), when, bar, ed, row);
+  f.append(lt, title, ...(o.more ? [o.more] : []), ...(o.tags ? [lg, tags, list] : []), when, bar, ed, row);
   for (const x of [title, tags]) x.oninput = () => { nt.dirty = true; };
   ed.oninput = (ev) => {
     nt.dirty = true;
@@ -326,7 +345,9 @@ async function ntLeave(leave) {
 
 function ntBlock(ed, tag) {
   const li = ntLi(ed);
+  const r = ntRange(ed), q = r && (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement).closest("blockquote");
   if (li) ntUnlist(li, tag);
+  else if (q && ed.contains(q)) { const e = el(tag); e.append(...q.childNodes); q.replaceWith(ntFill(e)); ntCaret(e, true); }
   else document.execCommand("formatBlock", false, tag);
 }
 
@@ -477,6 +498,24 @@ async function ntFilePick(ed, typed) {
   const got = await chooser({ title: "Link a file", hint: "Search files by name or folder",
     load: async (q) => (await get("/api/choose", { q })).map((f) => ({ value: f.path, label: f.name, sub: parent(f.path) || "Top level", link: f.link })) });
   ntPut(ed, range, got && ntFile(got.link, got.value, got.label, got.value), typed ? "[[" : "");
+}
+
+// a passage from a file or a Library book, as a quote with a link to it
+async function ntQuote(ed) {
+  const range = ntRange(ed);
+  if (!range) { ntSay("Click in the text first.", true); return; }
+  const got = await chooseFiles({ title: "Quote from", kinds: ["text", "file", "library"], whole: true });
+  if (!got) return;
+  const x = await pickQuote(got.value, got.label);
+  if (!x) return;
+  let at = range.startContainer;
+  while (at !== ed && at.parentNode !== ed) at = at.parentNode;
+  const q = el("blockquote"), after = ntFill(el("p"));
+  x.quote.split("\n").forEach((l, i) => { if (i) q.append(el("br")); q.append(l); });
+  q.append(el("br"), "\u2014 ", ntFile(got.link, got.value, got.label, got.value), x.place ? ` (${x.place})` : "");
+  if (at === ed) ed.append(q); else if (!at.textContent.trim()) at.replaceWith(q); else at.after(q);
+  q.after(after);
+  ed.focus(); ntCaret(after, false); nt.dirty = true;
 }
 
 // puts a person or a file where the cursor was, in place of the signs typed for it

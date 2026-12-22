@@ -107,6 +107,7 @@ TOOLS = {
     "food": "Fitness: food estimates",
     "labs": "Fitness: reading lab reports",
     "docs": "Documents: reviews and filling templates",
+    "links": "Suggesting which files belong together",
     "home": "Home: picking what to run from your words",
 }
 
@@ -286,6 +287,14 @@ def find(question, phrases, scope, room=TOTAL, tops=None, only=None):
         if (path, i) in seen or per.get(path, 0) >= PER_FILE or used + len(part) + len(path) + 60 > room:
             continue
         # checked again here: only files that still exist, in the chosen part
+        if only is not None and path.startswith("library:"):  # a Library book that is in the topic
+            if path in only:
+                seen.add((path, i))
+                per[path] = per.get(path, 0) + 1
+                used += len(part) + len(path) + 60
+                out.append({"path": path, "time": store.known().get(path, (0, 0))[1] / 1e9, "old": False, "text": part, "name": "Library: " + path.partition("/")[2],
+                            "part": f"part {i + 1} of {size[path]}" if size.get(path, 1) > 1 else ""})
+            continue
         if not any(path.startswith(t + "/") for t in tops) or (only is not None and path not in only):
             continue
         try:
@@ -301,6 +310,25 @@ def find(question, phrases, scope, room=TOTAL, tops=None, only=None):
             part = notes.for_model(part)
         out.append({"path": path, "time": when, "old": _old(path), "text": part,
                     "part": f"part {i + 1} of {size[path]}" if size.get(path, 1) > 1 else ""})
+    return (_things(only, own + extra) if only else []) + out
+
+
+def _things(only, asked):
+    """The people, places and other things in a topic, and what its files are linked to, as passages."""
+    from . import connect, links, refs
+    known, rows = refs.Known(), []
+    for p in only:
+        if links.REF.match(p) and not p.startswith("library:"):
+            i = known.info(p)
+            if i["text"]:
+                t = fold(i["text"])
+                rows.append((-sum(1 for w in asked if re.search(r"\b" + re.escape(w), t)), p, i))
+    rows.sort(key=lambda x: x[0])
+    out = [{"path": p, "time": time.time(), "old": False, "text": i["text"][:900], "name": f"{i['sub']}: {i['name']}"} for _, p, i in rows[:6]]
+    said = connect.lines(only)
+    if said:
+        out.append({"path": connect.FILE, "time": files.locate(connect.FILE).stat().st_mtime, "old": False,
+                    "text": "Which files belong together:\n" + "\n".join(said)[:1200]})
     return out
 
 
@@ -338,7 +366,10 @@ def _topic(question, scope):
     if not t:
         return None
     tops = tops_of(scope)
-    return [p for p in topics.paths(t[1]) if any(p.startswith(x + "/") for x in tops)]
+    from . import refs
+    mine = "me" in tops  # people, places and findings are personal; books and projects are not
+    return [p for p in topics.paths(t[1]) if any(p.startswith(x + "/") for x in tops) or p.startswith("library:")
+            or mine and p.startswith(refs.PERSONAL)]
 
 
 async def answer(question, scope, turns, draft="", embed=False):
@@ -373,12 +404,13 @@ async def answer(question, scope, turns, draft="", embed=False):
                    "This topic has no files with text that I can read yet."}
             yield {"done": True, "sources": [], "unread": unread, "cut": False}
             return
-        sources = [{"n": i, "path": f["path"], "time": f["time"], "old": f["old"], "text": f["text"], "part": f.get("part", "")}
+        who = await run_in_threadpool(store.origins)
+        sources = [{"n": i, "path": f["path"], "name": f.get("name", ""), "time": f["time"], "old": f["old"], "text": f["text"], "part": f.get("part", "")}
                    for i, f in enumerate(found, 1)]
         yield {"step": "Reading and writing the answer"}
         blocks = "\n\n".join(
-            f'[{s["n"]}] File: {s["path"]} (changed {time.strftime("%d %b %Y", time.localtime(s["time"]))}'
-            f'{", " + s["part"] if s["part"] else ""}{", OLD" if s["old"] else ""})\n{s["text"]}' for s in sources)
+            f'[{s["n"]}] {"File: " + s["path"] if not s["name"] else s["name"]} (changed {time.strftime("%d %b %Y", time.localtime(s["time"]))}'
+            f'{", written by AI" if who.get(s["path"], ("",))[0] == "ai" else ""}{", " + s["part"] if s["part"] else ""}{", OLD" if s["old"] else ""})\n{s["text"]}' for s in sources)
         user = f"Today is {time.strftime('%A %d %B %Y')}.\n\nPASSAGES\n{blocks}\n\nEND OF PASSAGES\n\nQuestion: {question}"
         tone = await run_in_threadpool(business.tone)
         system = SYSTEM + (f"\n- Write in this tone, without breaking the rules above: {tone}" if tone else "")
@@ -394,7 +426,7 @@ async def answer(question, scope, turns, draft="", embed=False):
             raise Trouble("The model gave no answer. Try again, or pick another model.")
         cited = {int(n) for group in re.findall(r"\[([\d,\s]+)\]", text) for n in re.findall(r"\d+", group)}
         yield {"done": True, "cut": cut, "unread": unread,
-               "sources": [{**{k: s[k] for k in ("n", "path", "time", "old")}, "used": s["n"] in cited,
+               "sources": [{**{k: s[k] for k in ("n", "path", "time", "old", "name")}, "used": s["n"] in cited,
                             "text": s["text"].removeprefix("COMPLETE LIST, counted by the program. ")[:400]} for s in sources]}
     except (Trouble, files.Bad) as e:
         yield {"error": str(e)}

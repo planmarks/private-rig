@@ -47,6 +47,7 @@ def setup():
         create table if not exists trash(id text primary key, path text, time real);
         create table if not exists links(path text, target text);
         create index if not exists links_path on links(path);
+        create table if not exists origins(path text primary key, value text, sure int);
         """)
         if new:  # an index from before links: they are read from the text it holds
             for path, text in c.execute("select path, body from docs where path like '%.md'").fetchall():
@@ -93,7 +94,10 @@ def _under(path):
     return "(path=? or substr(path,1,?)=?)", (path, len(path) + 1, path + "/")
 
 
-def moved(old, new, tables=(*INDEX, "versions")):
+KEPT = ("versions", "origins")  # what cannot be read again from a file; it goes with it to the trash and back
+
+
+def moved(old, new, tables=(*INDEX, *KEPT)):
     """A file or folder has a new place."""
     cond, args = _under(old)
     with db() as c:
@@ -127,6 +131,26 @@ def links():
         for p, t in c.execute("select path, target from links order by rowid"):
             out.setdefault(p, []).append(t)
     return out
+
+
+# ---------- origins: who made a file (see origins.py)
+
+def origins():
+    with db() as c:
+        return {p: (v, bool(s)) for p, v, s in c.execute("select path,value,sure from origins")}
+
+
+def set_origin(path, value, sure=True):
+    with db() as c:
+        c.execute("insert or replace into origins values(?,?,?)", (path, value, int(sure)))
+
+
+def put_book(path, stamp, text, state):
+    """The text of a Library document that a topic or a file here is linked to."""
+    with db() as c:
+        c.execute("delete from docs where path=?", (path,))
+        c.execute("insert into docs(path,name,body) values(?,?,?)", (path, path.partition("/")[2].replace("/", " "), text))
+        c.execute("insert or replace into files values(?,?,?,?)", (path, *stamp, state))
 
 
 def known():
@@ -194,11 +218,13 @@ def scan():
             except (OSError, files.Bad, sqlite3.Error):
                 continue
     for path in set(old) - seen:
+        if path.startswith("library:"):
+            continue  # not a file here: refs.read_books looks after these
         with _scan:
             try:
                 files.locate(path)
             except files.Bad:
-                forget(path, INDEX)
+                forget(path, (*INDEX, "origins"))
 
 
 def forever():
@@ -206,6 +232,8 @@ def forever():
         try:
             scan()
             files.tidy()
+            from . import refs
+            refs.read_books()
         except Exception as e:  # the watcher must survive one bad file
             print("scan:", type(e).__name__, file=sys.stderr)
         _wake.wait(60)
@@ -269,7 +297,7 @@ def search(text, tops=None, limit=40):
     q = " ".join(f'"{w}"*' for w in words)
     cond, args = _in(tops)
     with db() as c:
-        rows = c.execute("select path, snippet(docs,2,char(2),char(3),' … ',24) from docs where docs match ?"
+        rows = c.execute("select path, snippet(docs,2,char(2),char(3),' … ',24) from docs where docs match ? and path not like 'library:%'"
                          + cond + " order by bm25(docs,0,6,1) limit ?", (q, *args, limit)).fetchall()
     return [{"path": p, "snippet": re.sub(r"\s+", " ", s or "")[:400]} for p, s in rows]
 

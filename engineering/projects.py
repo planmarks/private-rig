@@ -137,9 +137,35 @@ def update_card(name, **changes):
         return d
 
 
+ORIGINS = ("obtained", "me", "ai")  # obtained, created by the owner, created by AI
+MADE = ("kicad", "cad", "firmware", "art")  # folders the AI tools here write to
+
+
+def origin(path, c):
+    """Who made a file: what the owner chose, else what is known from where it came from."""
+    chosen = c.get("origins") if isinstance(c.get("origins"), dict) else {}
+    if chosen.get(path) in ORIGINS:
+        return chosen[path]
+    top = path.partition("/")[0]
+    if top == "sources":
+        return "obtained"
+    return "ai" if top in MADE or path in (c.get("written") or {}) else "me"
+
+
+def set_origin(project, path, value):
+    if value not in ORIGINS:
+        raise Bad("Choose Obtained, Created by me or Created by AI.")
+    if not locate(project, path).is_file():
+        raise Bad("That file is gone.")
+    with _lock:
+        c = card(project)
+        update_card(project, origins={**(c.get("origins") or {}), path: value})
+
+
 def tree(project):
-    """Every file and folder, as [{path, folder, size, time}], folders first."""
+    """Every file and folder, as [{path, folder, size, time, origin}], folders first."""
     base = project_dir(project)
+    c = card(project)
     out = []
     for dirpath, dirs, names in os.walk(base):
         here = Path(dirpath)
@@ -152,7 +178,8 @@ def tree(project):
             if n.startswith(".") or f.is_symlink():
                 continue
             st = f.stat()
-            out.append({"path": n if rel == "." else f"{rel}/{n}", "folder": False, "size": st.st_size, "time": st.st_mtime})
+            out.append({"path": n if rel == "." else f"{rel}/{n}", "folder": False, "size": st.st_size, "time": st.st_mtime,
+                        "origin": origin(n if rel == "." else f"{rel}/{n}", c)})
         if len(out) > MOST:
             break
     def order(x):  # folders first at each level, and what is in a folder right after it
@@ -166,7 +193,8 @@ def read(project, path):
     if not p.is_file():
         raise Bad("That file is gone.")
     st, k = p.stat(), kind(p.name)
-    out = {"path": path, "name": p.name, "size": st.st_size, "time": st.st_mtime, "kind": k, "text": None, "edit": False}
+    out = {"path": path, "name": p.name, "size": st.st_size, "time": st.st_mtime, "kind": k, "text": None, "edit": False,
+           "origin": origin(path, card(project))}
     if k in EDIT and st.st_size <= SMALL:
         raw = p.read_bytes()
         out.update(text=raw.decode("utf-8", "replace"), edit=True, hash=sha(raw))
@@ -217,7 +245,7 @@ def remove_file(project, path):
         keep_version(project, path, p.read_bytes()) if p.stat().st_size <= SMALL else None
         p.unlink()
         (project_dir(project) / META / "texts" / (path.replace("/", "~") + ".txt")).unlink(missing_ok=True)
-    update_card(project)
+        update_card(project, origins={k: v for k, v in (card(project).get("origins") or {}).items() if k != path})
 
 
 def upload_target(project, name):

@@ -220,7 +220,7 @@ def describe(name):
 def installed():
     from . import docs
     inside, tags = docs.inside(), docs.all_tags()
-    return [{"file": p.name, "label": describe(p.name), "size": p.stat().st_size, "docs": inside.get(p.name, 0), "tags": tags.get("zim:" + p.name, [])}
+    return [{"file": p.name, "base": m[1] if (m := ANY.fullmatch(p.name)) else p.name.removesuffix(".zim"), "label": describe(p.name), "size": p.stat().st_size, "docs": inside.get(p.name, 0), "tags": tags.get("zim:" + p.name, [])}
             for p in sorted(config.LIBRARY.glob("*.zim")) if p.is_file() and not p.is_symlink()]
 
 

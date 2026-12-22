@@ -141,6 +141,8 @@ def reply(b):
         return "## Test F\n\nSet a current-limited bench supply to 4.2 V in place of the cell, then short its output."
     if "Now write OPEN_QUESTIONS.md" in last and "argued with itself" not in system:
         return "Is R 20 ohm? Wait, no. Actually, let me check the datasheet."
+    if "related" in props:  # links between files: the first candidate
+        return json.dumps({"related": [{"n": 1, "why": "the invoice for this offer"}, {"n": 99, "why": "x"}, {"n": True, "why": "x"}]})
     if "phrases" in props:
         return json.dumps({"phrases": ["honey"]})
     if "queries" in props:

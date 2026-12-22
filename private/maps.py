@@ -32,7 +32,7 @@ from pmtiles.writer import finalize_header
 from app import config
 
 from . import business as biz
-from . import files
+from . import files, origins
 from .incognito import CHECK, Off, _key
 
 FILE, NOTE = ".maps.json", "My maps.md"
@@ -77,6 +77,7 @@ def data():
         m["items"] = [x for x in m.get("items", []) if isinstance(x, dict) and x.get("id") and x.get("kind") in KINDS]
         for x in m["items"]:
             x["group"] = x.get("group") if x.get("group") in ids else ""
+            x["origin"] = x.get("origin") if x.get("origin") in origins.NAMES else "me"  # who made it, see origins.py
         m["loose_hidden"] = bool(m.get("loose_hidden"))  # the things in no group
     if not maps:
         maps = [{"id": "main", "name": "My map", "items": [], "groups": [], "loose_hidden": False}]
@@ -181,6 +182,8 @@ def clean(x, old=None, groups=()):
     if x.get("group") and x["group"] not in groups:
         raise files.Bad("That group is gone. Reload the page.")
     out["group"] = x.get("group") or ""
+    who = x.get("origin") or (old or {}).get("origin")
+    out["origin"] = who if who in origins.NAMES else "me"
     if kind == "place":
         out["lon"], out["lat"] = _point(x, "The place")
         out["icon"] = x.get("icon") if x.get("icon") in ICONS else ICONS[0]
@@ -264,6 +267,16 @@ def save_item(mid, x):
             m["items"][at] = got
         _store(d)
         return got
+
+
+def set_origin(mid, iid, value):
+    with files._lock:
+        d = data()
+        x = next((x for x in _map(d, mid)["items"] if x["id"] == iid), None)
+        if not x:
+            raise files.Bad("That was removed meanwhile. Reload the page.")
+        x["origin"] = value
+        _store(d)
 
 
 def remove_item(mid, iid):

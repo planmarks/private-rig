@@ -21,11 +21,11 @@ from .netguard import FetchError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 FILES = {"": "index.html", "app.js": "app.js", "style.css": "style.css", "mic.js": "mic.js", "speech.js": "speech.js",
-         "geonews.js": "geonews.js", "voice.js": "voice.js", "world.json": "world.json", "visi.js": "visi.js", "avatar.js": "avatar.js",
+         "geonews.js": "geonews.js", "voice.js": "voice.js", "world.json": "world.json", "visi.js": "visi.js", "waves.js": "waves.js", "avatar.js": "avatar.js",
          "home.js": "home.js"}
 ASSETS = WEB.parent / "assets"
 LOGOS = {"logo.svg": "LocalAI icon.svg", "favicon.svg": "LocalAI favicon.svg"}
-OPEN = {"/", "/logo.svg", "/favicon.svg", "/app.js", "/speech.js", "/geonews.js", "/voice.js", "/visi.js", "/avatar.js", "/home.js", "/style.css", "/api/login"}
+OPEN = {"/", "/logo.svg", "/favicon.svg", "/app.js", "/speech.js", "/geonews.js", "/voice.js", "/visi.js", "/waves.js", "/avatar.js", "/home.js", "/style.css", "/api/login"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,150}(:[A-Za-z0-9._-]{1,80})?")
 UPLOAD = "/api/library/upload"
 SOUND = re.compile(r"/api/speech/(once|live/[0-9a-f]{32}/audio)")  # plain sound from the microphone
@@ -452,7 +452,7 @@ def library_browse(q: str = "", group: str = "", searchable: bool = True, offset
 
 @app.get("/api/library/names")
 def library_names():
-    return [{k: x[k] for k in ("file", "label", "size", "docs", "tags")} for x in library.installed()]
+    return [{k: x[k] for k in ("file", "base", "label", "size", "docs", "tags")} for x in library.installed()]
 
 
 @app.get("/api/library/documents")
@@ -513,6 +513,20 @@ def document_file(name: str):
     kind = p.suffix[1:].lower()
     return FileResponse(p, media_type=SHOWN.get(kind, "application/octet-stream"), filename=p.name,
                         content_disposition_type="inline" if kind in SHOWN else "attachment")
+
+
+class Origin(BaseModel):
+    name: str = Field(max_length=250)
+    value: str = Field(max_length=20)
+
+
+@app.post("/api/library/documents/origin")
+def document_origin(b: Origin):
+    try:
+        docs.set_origin(b.name, b.value)
+    except FetchError as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
 
 
 class Tags(BaseModel):

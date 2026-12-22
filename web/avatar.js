@@ -9,7 +9,7 @@ const AV = {
   listening: false, mic: null, utter: null, pre: [], floor: 0.02, writing: false, quietUntil: 0,
   ctx: null, analyser: null, wave: null,
   cfg: null,  // the settings from Options → Avatar, kept on the computer
-  phase: "idle", level: 0, answeredUntil: 0,  // the glow behind the face
+  phase: "idle", level: 0, answeredUntil: 0,  // the waves behind the face
   vol: 0, lowSince: 0,  // the ring: how loud you are next to how loud is enough
 };
 const AVP = { visi: null, view: null, raf: 0, activity: "", timer: 0 };  // the preview in Options
@@ -81,6 +81,7 @@ async function avShow() {
 function avHide() {
   cancelAnimationFrame(AV.raf);
   AV.view?.destroy(); AV.view = null;  // the graphics card is free again on the dashboard
+  wvShow("");
 }
 
 // ---------- what the face does, every frame
@@ -108,7 +109,7 @@ function avTick() {
   }
 }
 
-// the glow behind the face: one look for each thing it does (style.css, #av-glow)
+// the waves behind the face: one look for each thing it does (waves.js)
 function avGlow(talking) {
   const now = performance.now(), playing = !VO.audio.paused;
   const phase = now < AV.answeredUntil ? "answered"  // the flash for the answer always shows in full
@@ -120,8 +121,7 @@ function avGlow(talking) {
   if (phase !== AV.phase) { AV.phase = phase; box.dataset.phase = phase; }
   const want = phase === "speaking" ? (playing ? avLoudness() : 0) : phase === "recording" ? AV.vol / 2 : 0;
   AV.level += (want - AV.level) * (want > AV.level ? 0.5 : 0.12);  // quick to rise, slow to fall
-  box.style.setProperty("--level", AV.level.toFixed(3));
-  box.classList.toggle("no-glow", !avCfg().glow);
+  wvShow(avCfg().glow && !$("chat").hidden ? phase : "", AV.level);
 }
 
 // the ring behind the face while it listens: it grows and shrinks with your voice, live. The dashed circle marks "loud
@@ -173,10 +173,10 @@ function avFeel(when, hold) {
 function avBubble(who, text, cls = "") {
   const b = el("div", undefined, `av-bubble ${who} ${cls}`.trim());
   if (who === "ai" && !cls) render(b, text); else b.textContent = text;
-  const box = $("av-talk");
+  const box = $("av-talk"), was = box.scrollHeight;
   box.append(b);
-  while (box.children.length > 12) box.firstChild.remove();
-  box.scrollTop = box.scrollHeight;  // only the bubbles scroll, never the page
+  while (box.children.length > 30) box.firstChild.remove();
+  box.scrollTo({ top: box.scrollHeight, behavior: was > box.clientHeight && !WV.still.matches ? "smooth" : "auto" });  // only the bubbles scroll, never the page
   return b;
 }
 document.addEventListener("chat-asked", (e) => {
@@ -189,7 +189,7 @@ document.addEventListener("chat-step", (e) => { if (AV.busy) avState(e.detail); 
 document.addEventListener("chat-answer", (e) => {
   AV.busy = false;
   avBubble("ai", e.detail || "(No answer.)");
-  AV.answeredUntil = performance.now() + 1200;  // the glow shows the answer has come, then the voice takes over
+  AV.answeredUntil = performance.now() + 1200;  // the waves show the answer has come, then the voice takes over
   avFeel("answering", 3);
   if (avCfg().gestures) AV.visi?.accent("soft-nod");
   avState(AV.listening ? "Listening" : "");

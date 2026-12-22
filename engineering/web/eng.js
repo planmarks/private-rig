@@ -223,9 +223,30 @@ async function openProject(name) {
   drawJobs(d.jobs);
   for (const j of d.jobs) watched.add(j.id);
   await loadProjects();
+  if (!same) topicsField(d.card.name);
   if (!same) { open = null; kcPic = ""; say(""); setTab("files"); drawOverview(); loadChat(); }
   else if (open && !d.files.some((f) => f.path === open.path)) { open = null; drawOverview(); }
   if (d.jobs.length) watch();
+}
+// the project's topics are My Space's: they show in My Space's own frame, and this page never learns their names
+function topicsField(name) {
+  const f = el("iframe"); f.title = "Topics from My Space"; f.src = `http://${location.hostname}:8081/tag`; f.dataset.item = "engineering:" + name;
+  $("p-topics").replaceChildren(f);
+}
+window.addEventListener("message", (ev) => {
+  const f = $("p-topics").querySelector("iframe"), origin = `http://${location.hostname}:8081`;
+  if (!f || ev.source !== f.contentWindow || ev.origin !== origin || typeof ev.data?.tag !== "object") return;
+  if (ev.data.tag.ready) f.contentWindow.postMessage({ item: f.dataset.item }, origin);
+  const h = Number(ev.data.tag.h);
+  if (h > 0) f.style.height = Math.min(h, 600) + "px";
+});
+const ORIGINS = { obtained: "Obtained", me: "Created by me", ai: "Created by AI" };
+function originPick(path, value) {
+  const l = el("label", "Origin ", "origin"), s = el("select");
+  for (const [v, t] of Object.entries(ORIGINS)) { const o = el("option", t); o.value = v; s.append(o); }
+  s.value = value; l.append(s);
+  s.onchange = act(async () => { await post("/api/file/origin", { project: cur.card.name, path, value: s.value }); say("Origin saved."); await refresh(); });
+  return l;
 }
 async function refresh() { if (cur) await openProject(cur.card.name); }
 
@@ -237,7 +258,7 @@ function drawTree() {
     else {
       const b = btn(f.path.split("/").pop(), act(() => openFile(f.path)), "file");
       if (open && open.path === f.path) b.setAttribute("aria-current", "true");
-      if (cur.hand.includes(f.path)) b.title = "Changed by hand: the AI will not write over it";
+      b.title = [ORIGINS[f.origin], cur.hand.includes(f.path) ? "changed by hand: the AI will not write over it" : ""].filter(Boolean).join(", ");
       li.append(b);
     }
     ul.append(li);
@@ -288,7 +309,7 @@ async function openFile(path) {
   const head = el("div", undefined, "file-head");
   head.append(el("h2", f.path), el("small", `${size(f.size)} · changed ${when(f.time)}`, "hint"));
   const tools = el("div", undefined, "tools");
-  head.append(tools); v.append(head);
+  head.append(originPick(f.path, f.origin), tools); v.append(head);
   const body = el("div"); v.append(body);
   if (f.edit) {
     const view = () => {

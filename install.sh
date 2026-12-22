@@ -129,9 +129,9 @@ install -d -o "$PERSON" -g aieng -m 2770 "$E/Libraries"
 setfacl -m u:aieng:--x "$W"
 setfacl -R -P -m "u:$PERSON:rwX,g:aieng:rwX,o::-" "$E"
 find "$E" -type d -exec setfacl -m "d:u:$PERSON:rwX,d:g:aieng:rwX,d:o::-" {} +
-# Engineering reads the Library, now and what is added later
-setfacl -R -P -m u:aieng:rX /srv/ai-library
-find /srv/ai-library -type d -exec setfacl -m d:u:aieng:rX {} +
+# Engineering and My Space read the Library, now and what is added later. They cannot change it
+setfacl -R -P -m u:aieng:rX,u:aiprivate:rX /srv/ai-library
+find /srv/ai-library -type d -exec setfacl -m d:u:aieng:rX,d:u:aiprivate:rX {} +
 
 echo "3. Installing the program"
 D=/opt/local-ai

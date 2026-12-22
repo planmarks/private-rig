@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from . import business as biz
 from . import contacts as people
 from . import events as cal
-from . import files, todo
+from . import files, origins, todo
 from . import notes as nts
 from . import health as hl
 from . import market as mk
@@ -1264,6 +1264,7 @@ def save(draft_id):
     elif d["kind"] == "newnote":
         x = d["newnote"]
         n = nts.create(x["title"], x["body"], x["tags"])
+        origins.mark(n["path"], "ai", sure=False)  # the model wrote its words
         out = {"text": f"{n['title']} is saved in Notes.", "path": n["path"]}
     elif d["kind"] == "note":
         x = d["note"]

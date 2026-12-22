@@ -64,6 +64,7 @@ def db():
         c.executescript("""
         create table if not exists files(key text primary key, stamp text, title text, state text, parts int);
         create table if not exists zims(book text primary key, stamp text);
+        create table if not exists origins(key text primary key, value text);
         create table if not exists tags(key text, tag text, primary key(key, tag));
         create virtual table if not exists passages using fts5(doc unindexed, n unindexed, place unindexed, title, body,
             tokenize='porter unicode61 remove_diacritics 2');
@@ -238,13 +239,13 @@ def wake():
 def listed():
     with db() as c:
         known = {k[4:]: (stamp, s, n) for k, stamp, s, n in c.execute("select key,stamp,state,parts from files where key like 'doc:%'")}
-    out, tags = [], all_tags()
+    out, tags, who = [], all_tags(), origins()
     for name, p in sorted(_walk().items(), key=lambda x: x[0].lower()):
         try:
             stamp, state, n = known.get(name, ("", "waiting", 0))
             st = p.stat()
             out.append({"name": name, "size": st.st_size, "time": st.st_mtime, "state": state if stamp == _stamp(p) else "waiting", "parts": n,
-                        "kind": p.suffix[1:].lower(), "tags": tags.get("doc:" + name, [])})
+                        "kind": p.suffix[1:].lower(), "tags": tags.get("doc:" + name, []), "origin": who.get("doc:" + name, "obtained")})
         except OSError:
             continue
     return out
@@ -298,6 +299,7 @@ def remove(name):
         c.execute("delete from passages where doc=?", ("doc:" + name,))
         c.execute("delete from files where key=?", ("doc:" + name,))
         c.execute("delete from tags where key=?", ("doc:" + name,))
+        c.execute("delete from origins where key=?", ("doc:" + name,))
     _tag_cache.clear()
 
 
@@ -321,6 +323,7 @@ def rename(name, new):
             c.execute("update passages set doc=?, title=? where doc=?", (key, title_of(to.name), old))
             c.execute("update files set key=?, title=? where key=?", (key, title_of(to.name), old))
             c.execute("update or replace tags set key=? where key=?", (key, old))
+            c.execute("update or replace origins set key=? where key=?", (key, old))
         _tag_cache.clear()
         return key[4:]
 
@@ -361,6 +364,25 @@ def text_of(name):
         out.append(("\n" + place + "\n" if place and place != last else "") + body)
         last = place
     return {"title": row[0], "state": row[1], "text": "\n\n".join(out).strip()}
+
+
+# ---------- origins: obtained, created by the user ("me"), or created by AI. Not set: obtained
+
+ORIGINS = ("obtained", "me", "ai")
+
+
+def origins():
+    with db() as c:
+        return dict(c.execute("select key,value from origins").fetchall())
+
+
+def set_origin(name, value):
+    if value not in ORIGINS:
+        raise FetchError("Choose Obtained, Created by me or Created by AI.")
+    if name not in _walk():
+        raise FetchError("That document is not in the library.")
+    with db() as c:
+        c.execute("insert or replace into origins values(?,?)", ("doc:" + name, value))
 
 
 # ---------- tags: words the user gives a file, such as 'recipe' or 'manual', so the right files are found first

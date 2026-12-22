@@ -13,6 +13,8 @@ from . import files, store
 LINK = re.compile(r"```.*?(?:```|\Z)|`[^`\n]+`"
                   r"|(?<!\\)!?\[\[(?P<t>[^\[\]|\n#^]*)(?P<h>[#^][^\[\]|\n]*)?(?:\|(?P<a>[^\[\]\n]*))?\]\]"
                   r"|(?<!\\)\[(?P<l>(?:\\.|[^\[\]\\\n])*)\]\((?P<u>[^)\s]+)\)", re.S)
+# things that are not files: a person, a place, a book in the Library… (see refs.py)
+REF = re.compile(r"(?:contact|map|library|incognito|engineering):")
 SCHEME = re.compile(r"[a-z][\w+.-]*:|#|/", re.I)
 
 
@@ -47,13 +49,13 @@ def name_of(path):
 
 
 def markdown(path, label, hash_=""):
-    return "[" + re.sub(r"([\\\[\]])", r"\\\1", label) + f"]({quote(path, safe='/')}{hash_})"
+    return "[" + re.sub(r"([\\\[\]])", r"\\\1", label) + f"]({quote(path, safe='/:' if REF.match(path) else '/')}{hash_})"
 
 
 def text_for(path, label=""):
     """How a link to this file is written. Names with [ ] # ^ | cannot be in [[ ]]."""
     label = label or name_of(path)
-    if re.search(r"[\[\]#^|]", path + label):
+    if REF.match(path) or re.search(r"[\[\]#^|]", path + label):
         return markdown(path, label)
     return f"[[{path}|{label}]]"
 
@@ -61,8 +63,8 @@ def text_for(path, label=""):
 def parse(text):
     out = []
     for m in LINK.finditer(text or ""):
-        if m["t"] is None and (m["u"] is None or SCHEME.match(m["u"])):
-            continue
+        if m["t"] is None and (m["u"] is None or SCHEME.match(m["u"]) and (not REF.match(m["u"]) or m["l"].startswith("@"))):
+            continue  # [@Name](contact:…) only mentions a person
         x = Link(m)
         if x.target:
             out.append(x)
@@ -80,6 +82,8 @@ class Names:
 
     def find(self, target, src=""):
         """The path a link in the file src leads to, or None. The full path first, then beside src, then the name anywhere."""
+        if REF.match(target):
+            return target
         t = target.strip().lower()
         here = src.rpartition("/")[0].lower()
         for full in (t.strip("/"), posixpath.normpath(posixpath.join(here, t))):
@@ -110,9 +114,12 @@ def everything():
 
 def around(path):
     """What links to a file: {topics: [{path, name}], from: [{path, name}]}."""
-    _, rows = everything()
+    from . import connect, topics
+    names, rows = everything()
     out = {"topics": [], "from": []}
-    for src in sorted({s for s, _, dst in rows if dst == path and s != path}, key=lambda s: name_of(s).lower()):
+    for src in sorted({s for s, _, dst in rows if dst == path and s not in (path, connect.FILE)}, key=lambda s: name_of(s).lower()):
+        if src.startswith("topics/") and path.startswith("topics/") and not topics.holds(src, path, names):
+            continue  # only its sub-topic
         out["topics" if src.startswith("topics/") else "from"].append({"path": src, "name": name_of(src)})
     return out
 
@@ -134,7 +141,7 @@ def move(path, folder, name=None):
         names, rows = everything()
         new = files.move(path, folder, name)
         if new != path:
-            store.forget(new, store.INDEX)
+            store.forget(new, (*store.INDEX, "origins"))
             store.moved(path, new)
     if new == path:
         return new, 0

@@ -102,11 +102,15 @@
   <section id="library-page" hidden>
     <h1>Library</h1>
     <p class="hint">Your own files and offline libraries. The AI searches them in the Library tool, and in Auto. Tags such as
-      <em>recipe</em> or <em>manual</em> help it find the right files first.</p>
+      <em>recipe</em> or <em>manual</em> help it find the right files first. Topics
+      come from My Space, and tie a book to your own files, people and projects.</p>
     <p id="lib-note" role="status"></p>
     <div class="panel">
       <div class="row">
         <input id="lib-q" type="search" placeholder="Find by name or tag" aria-label="Find files by name or tag">
+        <select id="lib-origin" aria-label="Show by origin">
+          <option value="">Any origin</option><option value="obtained">Obtained</option><option value="me">Created by me</option><option value="ai">Created by AI</option>
+        </select>
         <button id="lib-add-go" class="main" type="button">Add files</button>
         <input id="lib-add" type="file" multiple accept=".pdf,.epub,.docx,.odt,.txt,.md,.zim" hidden>
       </div>
@@ -154,14 +158,13 @@
       <button id="ho-edit" type="button">Customise</button>
     </div>
     <div id="avatar" hidden data-phase="idle">
-      <div id="av-glow" aria-hidden="true"></div>
       <div id="av-ring" aria-hidden="true"><i class="fill"></i><i class="need"></i></div>
       <div id="av-stage">
         <canvas id="av-canvas" role="img" aria-label="The AI's face"></canvas>
         <p id="av-state" class="st-head" role="status"></p>
         <p id="av-loud" class="hint" hidden></p>
       </div>
-      <div id="av-talk" aria-live="polite" aria-label="Conversation"></div>
+      <div id="av-talk" role="log" tabindex="0" aria-live="polite" aria-label="Conversation"></div>
       <div id="av-tools">
         <button id="av-quiet" type="button" hidden>Stop talking</button>
       </div>
@@ -356,8 +359,8 @@
     <label class="check"><input id="avs-gestures" type="checkbox"> Nods when an answer arrives</label>
     <label class="check"><input id="avs-ball" type="checkbox"> Gathers into a ball while it works on an answer</label>
     <label class="check"><input id="avs-follow" type="checkbox"> Its eyes follow the mouse</label>
-    <label class="check"><input id="avs-glow" type="checkbox"> A glow behind it shows what it is doing: green while it hears you,
-      a swirl while it works, a flash when the answer comes, pink while it speaks</label>
+    <label class="check"><input id="avs-glow" type="checkbox"> Waves behind it show what it is doing: green while it hears you,
+      waves that draw in while it works, one bright ring when the answer comes, pink while it speaks</label>
     </div>
     </div>
     </div>
@@ -470,6 +473,10 @@
   <p class="hint">Weather places are chosen in Options, News and weather. Markets are chosen with Edit in their own tile.</p>
   <div class="pair"><button id="ho-reset" type="button">Back to the usual dashboard</button><span id="ho-state" class="hint" role="status"></span></div>
 </dialog>
+<dialog id="lib-topics" aria-labelledby="lib-topics-title">
+  <div class="tr-btns lt-head"><h2 id="lib-topics-title"></h2><button id="lib-topics-close" type="button">Close</button></div>
+  <div id="lib-topics-frame"></div>
+</dialog>
 <dialog id="reader">
   <div class="pair"><button id="reader-close" type="button">Close</button><button id="reader-file" type="button" hidden>Open the file</button></div>
   <h1 id="reader-title"></h1>
@@ -489,6 +496,7 @@
 <script src="/geonews.js"></script>
 <script src="/voice.js"></script>
 <script src="/visi.js"></script>
+<script src="/waves.js"></script>
 <script src="/avatar.js"></script>
 </body>
 </html>

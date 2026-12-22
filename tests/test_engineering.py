@@ -1340,3 +1340,26 @@ def test_chat_commands(e):
     assert cmd.summary("build", {"ok": False, "errors": ["main.c:3: x"], "trouble": ""}) == "The build failed.\n- main.c:3: x"
     for name in ("Chat Lamp", "Other Box"):
         e.post("/api/projects/delete", json={"name": name})
+
+
+def test_origin_of_project_files_and_the_topics_field(e):
+    p = new(e, "Origin test")
+
+    def of(path):
+        return next(f for f in e.get("/api/project", params={"name": p}).json()["files"] if f["path"] == path)["origin"]
+    folder = pj.project_dir(p)
+    (folder / "sources").mkdir(exist_ok=True)
+    (folder / "sources" / "chip.txt").write_text("a datasheet")
+    (folder / "cad").mkdir(exist_ok=True)
+    (folder / "cad" / "box.scad").write_text("cube(1);")
+    (folder / "MINE.md").write_text("# Mine")
+    assert (of("sources/chip.txt"), of("cad/box.scad"), of("MINE.md")) == ("obtained", "ai", "me")
+    assert e.post("/api/file/origin", json={"project": p, "path": "cad/box.scad", "value": "me"}).status_code == 200
+    assert of("cad/box.scad") == "me" and e.get("/api/file", params={"project": p, "path": "cad/box.scad"}).json()["origin"] == "me"
+    assert e.post("/api/file/origin", json={"project": p, "path": "cad/box.scad", "value": "x"}).status_code in (400, 422)
+    assert e.post("/api/file/origin", json={"project": p, "path": "../x", "value": "me"}).status_code in (400, 404)
+    # topics show in My Space's own frame; this page only says which project it is
+    r = e.get("/")
+    assert "http://localhost:8081" in r.headers["content-security-policy"] and 'id="p-topics"' in r.text
+    js = e.get("/eng.js").text
+    assert ":8081/tag" in js and 'f.dataset.item = "engineering:" + name' in js

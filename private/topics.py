@@ -11,11 +11,18 @@ A topic is a Markdown page in the Topics folder. Its files are the links on it, 
     - [[documents/Invoices/Roofer.pdf|Roofer.pdf]]: the quote we chose
     - [[notes/Call with Toomas.md|Call with Toomas]]
 
-The files themselves are never changed, and one file can be in many topics.
+The files themselves are never changed, and one file can be in many topics. People, places, Library books, Incognito
+findings and Engineering projects can be in a topic too: they have an address instead of a path (see refs.py).
+
+A sub-topic says at its top which topic it belongs to:
+
+    ---
+    parent: "[[topics/House renovation.md|House renovation]]"
+    ---
 """
 import re
 
-from . import files, links, notes, store
+from . import files, links, notes, origins, refs, store
 
 DIR = "topics"
 HEAD = re.compile(r"^## Files[ \t]*$", re.M)
@@ -63,16 +70,68 @@ def _line(text, x):
     return a, b, None
 
 
-def _members(path, body, names):
-    """The files linked on a topic page, each once."""
+TOP = re.compile(r"\ufeff?---\n.*?\n---[ \t]*(?:\n|\Z)", re.S)  # the settings at the top of a page
+PARENT = re.compile(r"\s*parent\s*:", re.I)
+
+
+def _under(path, extra, names):
+    """The topic a page says it belongs to, or None."""
+    for line in extra:
+        if PARENT.match(line):
+            for x in links.parse(line):
+                p = names.find(x.target, path)
+                if p and p != path and p.startswith(DIR + "/") and p.lower().endswith(".md"):
+                    return p
+    return None
+
+
+def _tree(rows):
+    """{topic: its parent or None} with circles made in another program cut open."""
     out = {}
+    for path in rows:
+        seen, p = {path}, rows[path]
+        while p in rows and p not in seen:
+            seen.add(p)
+            p = out[p] if p in out else rows[p]
+        out[path] = rows[path] if rows[path] in rows and p not in seen else None
+    return out
+
+
+def _parents(names):
+    return _tree({path: _under(path, n["extra"], names) for path, _, n in _pages()})
+
+
+def _below(path, tree):
+    """The sub-topics of a topic, and theirs."""
+    out = [p for p in tree if tree[p] == path]
+    return out + [y for x in out for y in _below(x, tree)]
+
+
+def holds(topic, path, names):
+    """True if the topic page itself links to the file, not only as the topic above it."""
+    try:
+        n = notes._read(files.locate(topic))[1]
+    except (OSError, files.Bad):
+        return False
+    return any(names.find(x.target, topic) == path for x in links.parse(n["body"]))
+
+
+def _members(path, body, names, known=None):
+    """The files and other things linked on a topic page, each once."""
+    out, known = {}, known or refs.Known()
     for x in links.parse(body):
         p = names.find(x.target, path)
         if p == path:
             continue
         _, _, why = _line(body, x)
         key = p or x.target
-        m = out.setdefault(key, {"target": x.target, "path": p, "name": links.name_of(p) if p else x.name, "why": "", "listed": False})
+        if key not in out:
+            m = {"target": x.target, "path": p, "name": links.name_of(p) if p else x.name, "why": "", "listed": False, "kind": "file", "sub": ""}
+            if p and links.REF.match(p):
+                i = known.info(p, x.name)
+                m.update(path=p if i["exists"] is not False else None, name=i["name"], kind=i["kind"], sub=i["sub"])
+            out[key] = m
+        m = out[key]
         if why is not None:
             m["listed"], m["why"] = True, m["why"] or why
     return list(out.values())
@@ -88,14 +147,18 @@ def _pages():
 
 
 def topics():
-    """Every topic by name: [{path, title, preview, count, missing, changed}]."""
+    """Every topic by name: [{path, title, parent, preview, count, missing, changed, files}]."""
     names = links.Names([p for p, _ in files.walk()])
-    out = []
+    out, known, under = [], refs.Known(), {}
     for path, st, n in _pages():
-        m = _members(path, n["body"], names)
+        m = _members(path, n["body"], names, known)
+        under[path] = _under(path, n["extra"], names)
         out.append({"path": path, "title": n["title"] or links.name_of(path), "preview": notes._plain(_own(n["body"]))[:160],
                     "count": sum(1 for x in m if x["path"]), "missing": sum(1 for x in m if not x["path"]), "changed": st.st_mtime,
                     "files": [x["path"] for x in m if x["path"]]})
+    tree = _tree(under)
+    for t in out:
+        t["parent"] = tree[t["path"]]
     return sorted(out, key=lambda x: x["title"].lower())
 
 
@@ -105,15 +168,30 @@ def get(path):
     names, rows = links.everything()
     gone = {t["path"] for t in store.trash_list()}
     got = _members(path, n["body"], names)
+    who = store.origins()
     for m in got:
-        if m["path"]:
+        if m["path"] and m["kind"] == "file":
+            m["origin"] = origins.of(m["path"], who)["value"]
+        if m["kind"] != "file":
+            m["trash"] = False
+        elif m["path"]:
             st = files.locate(m["path"]).stat()
             m.update(size=st.st_size, time=st.st_mtime)
         else:
             m["trash"] = m["target"] in gone
     inside = {m["path"] for m in got}
-    back = sorted({s for s, _, dst in rows if dst == path and s != path and s not in inside}, key=str.lower)
+    back = sorted({s for s, _, dst in rows if dst == path and s not in inside | {path, connect.FILE}}, key=str.lower)
+    tree = _parents(names)
+    over, p = [], tree.get(path)
+    while p:
+        over.insert(0, {"path": p, "title": links.name_of(p)})
+        p = tree.get(p)
+    subs = sorted((p for p in tree if tree[p] == path), key=str.lower)
+    back = [s for s in back if s not in subs or holds(s, path, names)]
+    n.pop("extra", None)
     return {**n, "body": _own(n["body"]), "files": got, "from": [{"path": s, "name": links.name_of(s)} for s in back],
+            "parent": tree.get(path), "over": over, "subs": [{"path": p, "title": links.name_of(p)} for p in subs],
+            "linked": connect.of(path, names),
             "links": links.of(path, _own(n["body"]), names)}
 
 
@@ -126,18 +204,32 @@ def _free(title, but=""):
             raise files.Bad("There is already a topic with that name.")
 
 
-def create(title, body=""):
+def _parent_line(parent, path=""):
+    """The settings line for a sub-topic. A topic cannot be under itself or under its own sub-topics."""
+    if not parent:
+        return []
+    _check(parent)
+    if path:
+        tree = _parents(links.Names([p for p, _ in files.walk()]))
+        if parent == path or parent in _below(path, tree):
+            raise files.Bad("A topic cannot be inside itself or inside one of its own sub-topics.")
+    return ["parent: '" + links.text_for(parent).replace("'", "''") + "'" if '"' in parent else f'parent: "{links.text_for(parent)}"']
+
+
+def create(title, body="", parent=""):
     _free(title)
-    return get(notes.create(title, body, [], DIR)["path"])
+    return get(notes.create(title, body, [], DIR, _parent_line(parent))["path"])
 
 
-def save(path, hash_, title, body):
+def save(path, hash_, title, body, parent=None):
+    """parent: the topic this one is under, "" for none, None to leave it as it is."""
     _check(path)
     _free(title, path)
     old = notes.get(path)
+    extra = old["extra"] if parent is None else [x for x in old["extra"] if not PARENT.match(x)] + _parent_line(parent, path)
     part = _split(old["body"])[1].strip()
     new = body.replace("\r\n", "\n").strip() + (f"\n\n{part}" if part else "")
-    return get(notes.update(path, hash_, title, new, old["tags"])["path"])
+    return get(notes.update(path, hash_, title, new, old["tags"], extra)["path"])
 
 
 def tick(path, hash_, box, done):
@@ -156,8 +248,7 @@ def add(path, paths):
     if len(paths) > ADD:
         raise files.Bad(f"Add up to {ADD} files at once.")
     for p in paths:
-        if not files.locate(p).is_file():
-            raise files.Bad("Only files can be in a topic, not folders.")
+        refs.check(p)
     names, n = links.Names([p for p, _ in files.walk()]), 0
 
     def edit(text):
@@ -167,7 +258,7 @@ def add(path, paths):
         n = len(new)
         if not new:
             return text
-        rows = "\n".join("- " + links.text_for(p) for p in new)
+        rows = "\n".join("- " + refs.text_for(p) for p in new)
         a, part, b = _split(text)
         if not part:
             return text.rstrip("\n") + f"\n\n## Files\n\n{rows}\n"
@@ -184,8 +275,9 @@ def _each(path, target, change):
     want = names.find(target, path)
 
     def edit(text):
+        top = TOP.match(text)  # there, a link is the topic above
         for x in reversed(links.parse(text)):
-            if (names.find(x.target, path) == want) if want else (x.target == target):
+            if x.start >= (top.end() if top else 0) and (names.find(x.target, path) == want) if want else (x.target == target):
                 got = change(text, x)
                 if got:
                     text = text[:got[0]] + got[2] + text[got[1]:]
@@ -223,10 +315,8 @@ def explain(path, target, why):
 
 def repoint(path, target, new):
     """A link that leads nowhere gets the right file."""
-    p = files.locate(new)
-    if not p.is_file():
-        raise files.Bad("Choose a file.")
-    _each(path, target, lambda text, x: (x.start, x.end, links.text_for(new)))
+    refs.check(new)
+    _each(path, target, lambda text, x: (x.start, x.end, refs.text_for(new)))
 
 
 # ---------- for Ask
@@ -243,15 +333,78 @@ def named(question):
 
 
 def paths(path):
-    """The files Ask reads for a topic: its page, the files in it and the notes that link to it. Never the Inbox."""
-    d = get(path)
-    got = [path, *(m["path"] for m in d["files"] if m["path"]), *(x["path"] for x in d["from"])]
+    """What Ask reads for a topic: its page, what is in it and the notes that link to it, then the same for its
+    sub-topics. Never the Inbox."""
+    names, got = links.Names([p for p, _ in files.walk()]), []
+    for t in [path, *_below(path, _parents(names))]:
+        d = get(t)
+        got += [t, *(m["path"] for m in d["files"] if m["path"]), *(x["path"] for x in d["from"])]
     return [p for p in dict.fromkeys(got) if not p.startswith("inbox/")]
 
 
 def describe(path=""):
     """Lines for a list of all topics, or of the files in one."""
     if not path:
-        return [f"{t['title']}: {t['count']} file{'' if t['count'] == 1 else 's'}" for t in topics()]
-    return [f"{m['name']} ({m['path'].rpartition('/')[0] or 'top level'})" + (f": {m['why']}" if m["why"] else "")
-            for m in get(path)["files"] if m["path"]]
+        return [f"{t['title']}: {t['count']} file{'' if t['count'] == 1 else 's'}"
+                + (f", inside {links.name_of(t['parent'])}" if t["parent"] else "") for t in topics()]
+    names, out, seen = links.Names([p for p, _ in files.walk()]), [], set()
+    for t in [path, *_below(path, _parents(names))]:
+        for m in get(t)["files"]:
+            if m["path"] and m["path"] not in seen:
+                seen.add(m["path"])
+                place = m["path"].rpartition("/")[0] or "top level" if m["kind"] == "file" else m["sub"]
+                out.append(f"{m['name']} ({place}" + (f", in {links.name_of(t)}" if t != path else "") + ")" + (f": {m['why']}" if m["why"] else ""))
+    return out
+
+
+# ---------- the picture of everything: topics, what is in them, and what is linked to what
+
+MAP = 1500  # things drawn
+
+
+def graph():
+    """{nodes: [{id, name, kind, sub, parent}], edges: [{a, b, kind: sub | in | link | mention, why}], left}."""
+    names, rows = links.everything()
+    known, nodes, edges = refs.Known(), {}, {}
+
+    def node(p, name=""):
+        if p not in nodes:
+            if links.REF.match(p):
+                i = known.info(p, name)
+                if i["exists"] is False:
+                    return False
+                nodes[p] = {"id": p, "name": i["name"], "kind": i["kind"], "sub": i["sub"]}
+            else:
+                top = p.partition("/")[0]
+                nodes[p] = {"id": p, "name": links.name_of(p), "kind": "topic" if _is(p) else "note" if top in ("notes", "essays") else "file",
+                            "sub": p.rpartition("/")[0]}
+        return True
+
+    def edge(a, b, kind, why=""):
+        edges.setdefault((a, b) if kind != "link" else (*sorted((a, b)), "link"), {"a": a, "b": b, "kind": kind, "why": why})
+    tree = _parents(names)
+    for path, _, n in _pages():
+        node(path)
+        nodes[path].update(name=n["title"] or links.name_of(path), parent=tree.get(path))
+        if tree.get(path):
+            edge(path, tree[path], "sub")
+        for m in _members(path, n["body"], names, known):
+            if m["path"] and node(m["path"], m["name"]):
+                edge(m["path"], path, "in", m["why"])
+    for r in connect.everything(names):
+        a, b = r["a"], r["b"]
+        if a["path"] and b["path"] and node(a["path"], a["name"]) and node(b["path"], b["name"]):
+            edge(a["path"], b["path"], "link", r["why"])
+    for src, _, dst in rows:  # [[links]] written in notes and other pages
+        if dst and dst != src and not _is(src) and src != connect.FILE and (src, dst) not in edges and node(src) and node(dst):
+            edge(src, dst, "mention")
+    keep = set(list(nodes)[:MAP])
+    return {"nodes": [nodes[p] for p in keep], "edges": [e for e in edges.values() if e["a"] in keep and e["b"] in keep],
+            "left": len(nodes) - len(keep)}
+
+
+def _is(p):
+    return p.startswith(DIR + "/") and p.lower().endswith(".md")
+
+
+from . import connect  # noqa: E402 (it needs refs and links, which are ready now)

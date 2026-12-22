@@ -8,10 +8,12 @@ const incSmall = (text, fn, cls = "") => btn(text, fn, ("small " + cls).trim());
 const incNum = (n) => Number(n || 0).toLocaleString();
 const INC_ORDER = ["passwords", "breaches", "google", "usernames", "accounts", "mentions"];  // results first, by how much they matter
 
+let incBy = new Map();  // which topics the findings are in
+const incTopic = (ref, name) => topicBit("incognito:" + ref, incBy, name);
 async function showIncognito() {
   const box = $("incognito");
   let d;
-  try { d = await get("/api/incognito"); } catch (e) { box.textContent = ""; box.append(el("p", e.message, "error")); return; }
+  try { [d, incBy] = await Promise.all([get("/api/incognito"), topicsBy()]); } catch (e) { box.textContent = ""; box.append(el("p", e.message, "error")); return; }
   if (tab !== "incognito") return;
   box.textContent = "";
   box.append(incTop(d), incTiles(d));
@@ -28,7 +30,7 @@ function incTop(d) {
   const p = el("div", undefined, "panel inc-top"), t = d.targets;
   const head = el("div", undefined, "inc-head"), last = Math.max(0, ...Object.values(d.results).map((r) => r.time || 0));
   const title = el("div");
-  title.append(el("h2", "Incognito"), el("p", `Last check: ${incWhen(last)}`, "hint"));
+  title.append(el("h2", "Incognito"), el("p", `Last check: ${incWhen(last)}. Origin of all findings: Obtained.`, "hint"));
   const bar = el("div", undefined, "inc-bar");
   const pick = el("select");
   pick.setAttribute("aria-label", "Check one part");
@@ -274,11 +276,11 @@ function incPart(k, name, r, d) {
   if (k === "breaches") for (const x of items) {
     p.append(el("h3", `${x.email}: ${x.breaches.length ? x.breaches.length + " leaks" : "no known leaks"}`), el("p", "Source: " + x.source, "hint inc-src"));
     some(p, [...x.breaches].sort((a, b) => String(b.date).localeCompare(String(a.date)))
-      .map((b) => row(b.name + (b.domain ? ` (${b.domain})` : ""), [b.date, b.data.join(", ")].filter(Boolean).join(" · "))));
+      .map((b) => row(b.name + (b.domain ? ` (${b.domain})` : ""), [b.date, b.data.join(", ")].filter(Boolean).join(" · "), incTopic("leak/" + b.name, "Leak: " + b.name))));
   }
   if (k === "accounts") for (const x of items) {
     p.append(el("h3", x.email));
-    for (const a of x.accounts) p.append(row(a.site, (a.found === true ? "Found" : a.found === false ? "Not found" : "Not sure") + (a.count ? ` (${a.count})` : ""), incLink("Open", a.url)));
+    for (const a of x.accounts) p.append(row(a.site, (a.found === true ? "Found" : a.found === false ? "Not found" : "Not sure") + (a.count ? ` (${a.count})` : ""), ...(a.found === true ? [incTopic("account/" + a.url, a.site)] : []), incLink("Open", a.url)));
   }
   if (k === "usernames") for (const x of items) {
     const found = x.sites.filter((s) => s.found === true), unsure = x.sites.filter((s) => s.found === null);
@@ -286,7 +288,7 @@ function incPart(k, name, r, d) {
     p.append(el("p", "Checked with " + Object.entries(x.checked || {}).map(([k, v]) => `${k} (${v})`).join(", ") + ". Open each one: it may be someone else.", "hint inc-src"));
     for (const e of x.errors || []) p.append(el("p", e, "error"));
     const about = (s) => [`Found by ${(s.by || []).join(", ")}`, ...Object.entries(s.info || {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)].join(" · ");
-    some(p, found.map((s) => row(s.site, about(s), incLink("Open", s.url))), 8);
+    some(p, found.map((s) => row(s.site, about(s), incTopic("account/" + s.url, s.site), incLink("Open", s.url))), 8);
     const more = el("div", undefined, "inc-more");
     if (unsure.length) {
       const u = el("details");
@@ -307,7 +309,7 @@ function incPart(k, name, r, d) {
       x.last_edit && `Profile last changed: ${x.last_edit}`, `Maps: ${x.maps_reviews} reviews, ${x.maps_photos} photos`,
       x.calendar ? "Calendar is PUBLIC" : "Calendar not public", x.games ? "Has a Play Games profile" : "",
       x.services?.length ? "Services: " + x.services.join(", ") : ""].filter(Boolean).join(" · ");
-    p.append(row(x.email + (x.id ? ` (Google ID ${x.id})` : ""), facts, ...(x.maps ? [incLink("Maps profile", x.maps)] : [])));
+    p.append(row(x.email + (x.id ? ` (Google ID ${x.id})` : ""), facts, incTopic("google/" + x.email, "Google account: " + x.email), ...(x.maps ? [incLink("Maps profile", x.maps)] : [])));
   }
   if (k === "mentions") {
     const all = items.flatMap((x) => x.results), fresh = all.filter((x) => x.new);
@@ -318,7 +320,7 @@ function incPart(k, name, r, d) {
       g.append(el("summary", `${x.query}: ${x.results.length} pages${x.error ? " (" + x.error + ")" : ""}`));
       for (const y of x.results) {
         const t = el("span"); t.append(y.new ? incBadge("bad", "New") : "", " ", y.title || y.url);
-        g.append(row(t, y.text, incLink("Open", y.url)));
+        g.append(row(t, y.text, incTopic("page/" + y.url, y.title || y.url), incLink("Open", y.url)));
       }
       p.append(g);
     }
@@ -356,7 +358,7 @@ function incBrokers(d) {
     x.dataset.st = b.status;
     acts.append(incLink(b.search ? "Search" : "Website", b.search || b.site));
     if (b.removal) acts.append(incLink("Removal", b.removal));
-    acts.append(s, note);
+    acts.append(s, note, incTopic("broker/" + b.id, "Data broker: " + b.name));
     x.append(t, acts); rows.push(x);
   }
   // the ones that need you, then a few more; the rest behind a button

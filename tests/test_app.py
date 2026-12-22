@@ -1239,3 +1239,32 @@ def test_choosing_and_media_have_their_own_models(client, monkeypatch):
             f.unlink(missing_ok=True)
         else:
             f.write_text(old, encoding="utf-8")
+
+
+def test_library_origin_and_topics_button(client, library_docs):
+    """Each document says where it came from. Topics stay in My Space: this program only names the book to it."""
+    folder = library_docs.folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Mine.txt").write_text("My own guide to bees")
+
+    def of(name):
+        return {x["name"]: x["origin"] for x in client.get("/api/library/documents").json()}[name]
+    assert of("Mine.txt") == "obtained"
+    assert client.post("/api/library/documents/origin", json={"name": "Mine.txt", "value": "me"}).status_code == 200
+    assert of("Mine.txt") == "me"
+    assert client.post("/api/library/documents/origin", json={"name": "Mine.txt", "value": "stolen"}).status_code == 409
+    assert client.post("/api/library/documents/origin", json={"name": "nothing.txt", "value": "ai"}).status_code == 409
+    client.post("/api/library/documents/rename", json={"name": "Mine.txt", "new": "Bees.txt"})
+    assert of("Bees.txt") == "me"  # it follows a new name
+    client.post("/api/library/documents/remove", json={"name": "Bees.txt"})
+    (folder / "Bees.txt").write_text("another file with the same name")
+    assert of("Bees.txt") == "obtained"  # and goes with the file
+    js = client.get("/app.js").text
+    assert ":8081/tag" in js and "ev.source !== f.contentWindow || ev.origin !== origin || typeof ev.data?.tag" in js
+
+
+def test_avatar_waves_are_one_page_wide_picture(client):
+    page, js, css = client.get("/").text, client.get("/waves.js"), client.get("/style.css").text
+    assert page.index('src="/waves.js"') < page.index('src="/avatar.js"') and "av-glow\"" not in page
+    assert js.status_code == 200 and "javascript" in js.headers["content-type"] and "prefers-reduced-motion" in js.text
+    assert "#waves { position:fixed; inset:0; z-index:-1;" in css and "#av-talk::-webkit-scrollbar { display:none; }" in css

@@ -92,7 +92,7 @@ function setToken(t) {
 }
 function signedOut() {
   setToken("");
-  for (const d of ["view", "ask", "choose", "form"]) if ($(d).open) $(d).close();
+  for (const d of ["view", "ask", "choose", "quote", "form"]) if ($(d).open) $(d).close();
   $("list").textContent = ""; $("view-body").textContent = ""; $("view-links").textContent = ""; $("q").value = "";
   clearAsk();
   clearBusiness();
@@ -264,19 +264,22 @@ const load = act(async () => {
   // the first screen of some tabs is a set of folders, so there is no one place to save to
   const place = tab !== "trash" && !q && (dir || tab === "all");
   const work = !q && (tab === "business" && !dir || /^portfolio(\/|$)|^business\/[^/]+\/Portfolio(\/|$)/.test(dir));
-  $("tools").hidden = !place && !work;
+  $("tools").hidden = tab === "trash";
+  $("origin-only").hidden = tab === "trash";
+  const only = tab === "trash" ? "" : $("origin-only").value;
   for (const id of ["up", "note", "dir"]) $(id).hidden = !place;
   $("pf-add").hidden = !work;
   if (tab === "all" && !dir && !q) showStats(no).catch(() => {});
   let rows;
   if (tab === "trash") rows = await get("/api/trash");
-  else if (q) rows = await get("/api/search", { q, space: tab === "all" ? "" : tab });
+  else if (q) rows = await get("/api/search", { q, space: tab === "all" ? "" : tab, origin: only });
+  else if (only) rows = await get("/api/origin/files", { value: only, path: dir, space: tab === "all" ? "" : tab });  // from all folders in here
   else rows = await get("/api/list", dir ? { path: dir } : { space: tab });
   if (no !== turn) return;  // something newer was asked for
   const list = $("list");
   list.textContent = "";
-  if (!rows.length) list.append(el("p", tab === "trash" ? "The trash is empty." : q ? (tab === "all" ? "Nothing found." : `Nothing found in ${TABS[tab]}. Click All to search everywhere.`) + " Text in new files can take a minute to appear." : "Nothing here yet. Drop files here or click Upload.", "hint"));
-  for (const x of rows) list.append(tab === "trash" ? trashRow(x) : row(x, !!q));
+  if (!rows.length) list.append(el("p", tab === "trash" ? "The trash is empty." : only && !q ? `No files here are marked ${ORIGINS[only]}.` : q ? (tab === "all" ? "Nothing found." : `Nothing found in ${TABS[tab]}. Click All to search everywhere.`) + " Text in new files can take a minute to appear." : "Nothing here yet. Drop files here or click Upload.", "hint"));
+  for (const x of rows) list.append(tab === "trash" ? trashRow(x) : row(x, !!q || !!only));
 });
 
 function row(x, found) {
@@ -286,8 +289,8 @@ function row(x, found) {
   if (found) {
     const s = el("small");
     for (const [i, part] of (x.snippet || "").split(/[\u0002\u0003]/).entries()) s.append(i % 2 ? el("mark", part) : part);
-    t.append(el("small", x.path), s);
-  } else if (!x.folder) t.append(el("small", `${size(x.size)}, ${when(x.time)}`));
+    t.append(el("small", x.path + (x.origin ? " · " + ORIGINS[x.origin] : "")), s);
+  } else if (!x.folder) t.append(el("small", `${size(x.size)}, ${when(x.time)}` + (x.origin ? " · " + ORIGINS[x.origin] : "")));
   open.append(el("span", icon(x), "icon"), t);
   d.append(open);
   if (!x.fixed) {
@@ -337,6 +340,11 @@ function trashRow(x) {
   return d;
 }
 
+// who made a file: see origins.py
+const ORIGINS = { obtained: "Obtained", me: "Created by me", ai: "Created by AI" };
+for (const [v, t] of [["", "Any origin"], ...Object.entries(ORIGINS)]) { const o = el("option", t); o.value = v; $("origin-only").append(o); }
+$("origin-only").onchange = () => load();
+
 // adding
 $("up").onclick = () => $("pick").click();
 $("pick").onchange = () => { upload([...$("pick").files]); $("pick").value = ""; };
@@ -383,13 +391,14 @@ const vact = (fn) => async () => { try { await fn(); } catch (e) { vsay(e.messag
 const blob = async (path, type) => new Blob([await (await call("/api/raw?" + new URLSearchParams({ path }))).arrayBuffer()], { type });
 function keepUrl(b) { const u = URL.createObjectURL(b); pics.push(u); return u; }
 
-const view = act(async (path) => {
+const view = act(async (path, quote = "") => {
   const f = await get("/api/file", { path });
   const body = $("view-body"), tools = $("view-tools");
   dirty = false; vsay("");
   $("view-title").textContent = f.name;
   $("view-info").textContent = `${path}. ${size(f.size)}, ${when(f.time)}`;
   body.textContent = ""; tools.textContent = "";
+  $("view-info").append(originPick(path, f.origin, vsay));
   if (f.edit) {
     const t = el("textarea");
     t.value = f.text; t.setAttribute("aria-label", "Text of " + f.name);
@@ -429,6 +438,7 @@ const view = act(async (path) => {
   })));
   $("view-links").replaceChildren(linksBox(path));
   if (!$("view").open) $("view").showModal();
+  if (quote) showPassage(body, quote);
 });
 async function closeView() {
   if (dirty && !(await question({ title: "Close without saving?", text: "Your changes to this file will be lost.", ok: "Close", danger: true }))) return;
@@ -536,7 +546,7 @@ function sourceList(d) {
   if (seen.size) box.append(el("strong", "Sources"));
   for (const [path, all] of seen) {
     const b = btn("", () => openSource(path), "source");
-    b.append(`${all.map((s) => `[${s.n}]`).join(" ")} ${path}${all[0].old ? " (old)" : ""}`, el("small", `Changed ${when(all[0].time)}. “${all[0].text.replace(/\s+/g, " ").slice(0, 160)}…”`));
+    b.append(`${all.map((s) => `[${s.n}]`).join(" ")} ${all[0].name || path}${all[0].old ? " (old)" : ""}`, el("small", `Changed ${when(all[0].time)}. “${all[0].text.replace(/\s+/g, " ").slice(0, 160)}…”`));
     box.append(b);
   }
   if (d.unread) box.append(el("p", `${d.unread} of the chosen files have no text that can be read, such as photos, scans or very new files. They were not used.`, "hint"));
@@ -634,12 +644,13 @@ function actionCard(c, id) {
 
 // inside the chat page: Ask, and the cards above. The chat page gets no text, only a size and whether Ask waits for an answer.
 // notes open in Notes, topic pages in Topics; other files in the preview
-function openSource(path) {
+function openSource(path, quote = "") {
   if (EMBED) window.open("/#" + encodeURIComponent(path));
+  else if (REF.test(path)) openThing(path, quote);
   else if (path === "topics") { tp.open = null; tp.editing = false; go("topics"); }
   else if (path.startsWith("topics/") && path.toLowerCase().endsWith(".md")) openTopic(path);
   else if (path === "notes" || (path.startsWith("notes/") && path.toLowerCase().endsWith(".md"))) openNote(path);
-  else view(path);
+  else view(path, quote);
 }
 const CHAT = ["http://localhost:8080", "http://127.0.0.1:8080"];
 let chat = "", waiting = null;

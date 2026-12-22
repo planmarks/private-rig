@@ -151,3 +151,5 @@ body.embed .line.head { display:block; margin-top:6px; }
 body.embed .propose { padding:10px 14px; border-radius:16px; border:1px solid var(--line); background:var(--card); }
 body.embed .propose .what { margin:0 0 10px; }
 body.embed pre { white-space:pre-wrap; font-size:.85rem; }
+#p-topics iframe { display:block; width:100%; height:44px; border:0; background:transparent; color-scheme:inherit; }
+.origin { display:inline-flex; align-items:center; gap:6px; margin:0; font-weight:400; font-size:.92rem; color:var(--soft); } .origin select { width:auto; min-height:34px; padding:3px 8px; font-size:.92rem; }

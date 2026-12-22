@@ -18,7 +18,7 @@ import re
 import time
 from datetime import datetime
 
-from . import files, links, store
+from . import files, links, origins, store
 
 DIR = "notes"
 PLACES = ("notes/", "topics/")  # topic pages are read and saved like notes, see topics.py
@@ -132,7 +132,7 @@ def notes():
     top = files.locate(DIR, exists=False)
     if not top.is_dir():
         return []
-    out = []
+    out, who = [], store.origins()
     for path, st in files.walk(DIR):
         if not path.lower().endswith(".md") or st.st_size > BIG:
             continue
@@ -143,7 +143,7 @@ def notes():
             continue
         made = _date(n["created"], p)
         out.append({"path": path, "title": n["title"] or p.stem, "created": n["created"] or time.strftime(STAMP, time.localtime(made)),
-                    "time": made, "changed": st.st_mtime, "tags": n["tags"], "preview": _plain(n["body"])[:160],
+                    "time": made, "changed": st.st_mtime, "tags": n["tags"], "preview": _plain(n["body"])[:160], "origin": origins.of(path, who)["value"],
                     "folder": path[len(DIR) + 1:].rpartition("/")[0]})
         if len(out) >= MOST:
             break
@@ -175,7 +175,7 @@ def get(path):
     made = _date(n["created"], p)
     return {"path": path, "title": n["title"] or p.stem, "created": n["created"] or time.strftime(STAMP, time.localtime(made)),
             "tags": n["tags"], "body": n["body"], "hash": store.sha(raw), "changed": p.stat().st_mtime,
-            "links": links.of(path, n["body"])}
+            "links": links.of(path, n["body"]), "extra": n["extra"], "origin": origins.of(path)}
 
 
 def _title(v):
@@ -197,21 +197,23 @@ def _body(v):
     return b
 
 
-def create(title, body, tags_, folder=DIR):
+def create(title, body, tags_, folder=DIR, extra=()):
     title, body, tg = _title(title), _body(body), clean_tags(tags_)
     if not title and not body.strip():
         raise files.Bad("Write a title or some text first.")
     created = time.strftime(STAMP)
     files.locate(folder, exists=False).mkdir(exist_ok=True)
-    path = files.new_note(folder, _file_name(title, created), compose(created, tg, title, body))
+    text = compose(created, tg, title, body, extra)
+    path = files.new_note(folder, _file_name(title, created), text)
     store.keep(path, files.locate(path).read_bytes())
-    store.set_links(path, body)
+    store.set_links(path, text)
     store.wake()
     return get(path)
 
 
-def update(path, hash_, title, body, tags_):
-    """Saves a changed note, unless it changed somewhere else since it was opened. A new title renames the file."""
+def update(path, hash_, title, body, tags_, extra=None):
+    """Saves a changed note, unless it changed somewhere else since it was opened. A new title renames the file.
+    extra, if given, are the other settings lines at the top; else they stay."""
     p = _check(path)
     title, body, tg = _title(title), _body(body), clean_tags(tags_)
     if not title and not body.strip():
@@ -222,11 +224,11 @@ def update(path, hash_, title, body, tags_):
             raise files.Bad("This note changed somewhere else, for example in Obsidian. Copy your text, then open it again.")
         n = parse(old.decode("utf-8", "replace"))
         created = n["created"] or time.strftime(STAMP, time.localtime(p.stat().st_mtime))
-        new = compose(created, tg, title, body, n["extra"]).encode()
+        new = compose(created, tg, title, body, n["extra"] if extra is None else extra).encode()
         store.keep(path, old)
         files.save(path, new)
         store.keep(path, new)
-    store.set_links(path, body)
+    store.set_links(path, new.decode())
     want = _file_name(title, created)
     same = re.sub(r" \(\d+\)$", "", p.stem).lower() == want[:-3].lower()  # "Title (2).md" is still "Title"
     if title and not same:

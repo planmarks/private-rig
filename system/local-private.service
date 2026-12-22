@@ -26,8 +26,9 @@ IPAddressAllow=127.0.0.1 ::1
 StateDirectory=local-private
 StateDirectoryMode=0700
 ProtectSystem=strict
+# The Library is readable (never writable), for books you put in a topic or link to a file
 ReadWritePaths=/srv/ai-workspace/knowledge
-InaccessiblePaths=-/srv/ai-workspace/digests -/srv/ai-workspace/research -/srv/ai-workspace/invoices -/srv/ai-library -/var/lib/local-ai -/run/systemd/resolve -/run/dbus
+InaccessiblePaths=-/srv/ai-workspace/digests -/srv/ai-workspace/research -/srv/ai-workspace/invoices -/var/lib/local-ai -/run/systemd/resolve -/run/dbus
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

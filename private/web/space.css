@@ -377,6 +377,28 @@ button.choose-item { display:block; text-align:left; font-weight:500; border-rad
 .choose-item small { display:block; color:var(--soft); font-weight:400; } .choose-item[aria-pressed=true] small { color:inherit; }
 #qa-scope select { width:auto; max-width:16em; } #qa-topic.on { border-color:var(--main); }
 
+.tp-row { position:relative; display:grid; grid-template-columns:34px 1fr; align-items:start; } .tp-row > .hint { grid-column:1 / -1; }
+.tp-fold { width:34px; min-width:34px; min-height:44px; padding:0; } button.tp-fold { border:0; background:none; box-shadow:none; }
+.tp-switch { margin:0; flex:none; } .tp-over { margin:0 0 4px; color:var(--soft); }
+.origin { display:inline-flex; align-items:center; gap:6px; margin:0 0 0 10px; font-weight:400; font-size:.92rem; } .origin select { width:auto; min-height:34px; padding:3px 8px; border-radius:10px; font-size:.92rem; }
+#origin-only { width:auto; margin-left:auto; } #choose .row { margin-top:8px; } #choose-kind { flex:0 0 auto; width:auto; }
+.topic-bit { display:inline-flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px 8px; } .topic-words { color:var(--soft); overflow-wrap:anywhere; }
+.inc-row .topic-bit button { min-height:34px; padding:3px 12px; font-size:.9rem; }
+.item.lk { flex-wrap:wrap; } blockquote.lk-quote, button.lk-quote, .nt-body blockquote, .nt-editor blockquote { margin:4px 0 10px; padding:6px 14px; border:0; border-left:3px solid var(--main); border-radius:0 10px 10px 0; background:color-mix(in srgb, var(--main) 7%, transparent); box-shadow:none; text-align:left; font-weight:400; }
+.lk-quote { flex-basis:100%; white-space:pre-wrap; overflow-wrap:anywhere; } .lk-quote small { display:block; color:var(--soft); margin-top:4px; }
+#quote { max-width:820px; width:min(820px, 94vw); } #quote-text { height:52vh; overflow:auto; margin-top:10px; padding:4px 14px; border:1px solid var(--line); border-radius:14px; text-align:left; user-select:text; }
+#quote-text h4 { margin:14px 0 2px; color:var(--soft); font-size:.88rem; } #quote-text .plain { white-space:pre-wrap; overflow-wrap:anywhere; }
+#tag-root { display:flow-root; padding-bottom:4px; text-align:left; } #tag-root .tp-back { margin:0; } #tag-root ul { list-style:none; margin:8px 0; padding:0; max-height:300px; overflow:auto; } #tag-root li button { width:100%; text-align:left; margin-bottom:4px; min-height:38px; border-radius:10px; }
+
+/* The map of topics */
+.tm { position:relative; margin-top:10px; } .tm-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; } .tm-tools input[type=search] { flex:1 1 180px; min-width:0; } .tm-tools label.check { margin:0; white-space:nowrap; } .tm-tools select { width:auto; max-width:14em; }
+.tm-stage { position:relative; height:min(64vh, 720px); min-height:360px; border:1px solid var(--line); border-radius:18px; overflow:hidden; background:var(--solid); }
+.tm-stage canvas { display:block; width:100%; height:100%; touch-action:none; cursor:grab; } .tm-stage canvas:focus-visible { outline:3px solid var(--main); outline-offset:-3px; } .tm-stage canvas.on { cursor:pointer; }
+.tm-zoom { position:absolute; right:10px; bottom:10px; display:flex; gap:6px; } .tm-zoom button { min-height:38px; min-width:38px; padding:4px 10px; }
+.tm-tip { position:absolute; pointer-events:none; max-width:280px; padding:7px 11px; border-radius:11px; background:var(--solid); border:1px solid var(--line); box-shadow:var(--shadow); font-size:.9rem; text-align:left; } .tm-tip small { display:block; color:var(--soft); }
+.tm-legend { display:flex; flex-wrap:wrap; gap:6px 16px; margin:10px 0 0; font-size:.9rem; text-align:left; } .tm-legend span { display:inline-flex; align-items:center; gap:6px; } .tm-legend canvas { flex:none; }
+.tm-info { margin-top:12px; text-align:left; } .tm-info h3 { margin:0; } .tm-info ul { margin:6px 0; padding-left:20px; }
+
 /* Settings: one part at a time, with less air */
 #settings h3 { margin:18px 0 4px; } #settings h3:first-child { margin-top:0; } #settings .hint { margin:4px 0; }
 #settings .panel { margin:0 0 14px; padding:16px 20px; } #settings label { margin-top:8px; }

@@ -610,8 +610,9 @@ function drawLibrary() {
     $("lib-tags").append(more);
   }
   $("tag-list").replaceChildren(...[...all.keys()].map((t) => { const o = el("option"); o.value = t; return o; }));
-  const fits = (name, tags) => (!libTag || tags.includes(libTag)) && (!q || name.toLowerCase().includes(q) || tags.some((t) => t.includes(q)));
-  const docs = libDocs.filter((x) => fits(x.name, x.tags)), zims = libZims.filter((x) => fits(x.label + " " + x.file, x.tags));
+  const from = $("lib-origin").value;
+  const fits = (name, tags, origin = "obtained") => (!from || origin === from) && (!libTag || tags.includes(libTag)) && (!q || name.toLowerCase().includes(q) || tags.some((t) => t.includes(q)));
+  const docs = libDocs.filter((x) => fits(x.name, x.tags, x.origin)), zims = libZims.filter((x) => fits(x.label + " " + x.file, x.tags));
   $("lib-docs").replaceChildren(...docs.map(docRow));
   if (!docs.length) $("lib-docs").append(el("li", libDocs.length ? "No document fits." : "Nothing yet. Click Add files, or drop files on this page.", "hint"));
   $("lib-zims").replaceChildren(...zims.map(zimRow));
@@ -649,16 +650,47 @@ function docRow(x) {
     });
     const dot = x.name.lastIndexOf(".");
     i.setSelectionRange(x.name.lastIndexOf("/") + 1, dot > 0 ? dot : x.name.length);
-  }), button("Delete", async () => {
+  }), ...topicsButton("library:doc/" + x.name, x.name), button("Delete", async () => {
     if (!confirm(`Delete ${x.name} from the library? This cannot be undone.`)) return;
     try { await api("/api/library/documents/remove", { name: x.name }); libNote("Deleted."); loadLibrary(); } catch (e) { libNote(e.message, true); }
   }, "danger-text"));
   const info = el("div", undefined, "file-info");
+  tools.append(originPick(x));
   info.append(head, tagLine("doc:" + x.name, x.tags), tools);
   li.className = "doc";
   li.append(docPicture(x), info);
   return li;
 }
+// where a document came from
+function originPick(x) {
+  const l = el("label", "Origin ", "lib-from"), s = el("select");
+  for (const [v, t] of [["obtained", "Obtained"], ["me", "Created by me"], ["ai", "Created by AI"]]) { const o = el("option", t); o.value = v; s.append(o); }
+  s.value = x.origin || "obtained"; l.append(s);
+  s.onchange = async () => {
+    try { await api("/api/library/documents/origin", { name: x.name, value: s.value }); x.origin = s.value; libNote("Origin saved."); drawLibrary(); }
+    catch (e) { s.value = x.origin || "obtained"; libNote(e.message, true); }
+  };
+  return l;
+}
+// the topics of a book are My Space's: they show in My Space's own frame, and this page never learns their names
+let topicsOf = "";
+function topicsButton(ref, name) {
+  if (!LOCAL) return [];
+  return [button("Topics", () => {
+    const f = el("iframe", undefined, "space");
+    f.title = "Topics from My Space"; f.src = `http://${location.hostname}:8081/tag`;
+    topicsOf = ref; $("lib-topics-title").textContent = name; $("lib-topics-frame").replaceChildren(f); $("lib-topics").showModal();
+  })];
+}
+$("lib-topics-close").onclick = () => $("lib-topics").close();
+$("lib-topics").onclose = () => $("lib-topics-frame").replaceChildren();
+window.addEventListener("message", (ev) => {
+  const f = $("lib-topics-frame").querySelector("iframe"), origin = `http://${location.hostname}:8081`;
+  if (!f || ev.source !== f.contentWindow || ev.origin !== origin || typeof ev.data?.tag !== "object") return;
+  if (ev.data.tag.ready) f.contentWindow.postMessage({ item: topicsOf, open: true }, origin);
+  const h = Number(ev.data.tag.h);
+  if (h > 0) f.style.height = Math.min(h, 700) + "px";
+});
 // the document's own picture (a book cover, an office file's preview, a PDF's first picture), or a plain page
 const PICTURED = ["pdf", "epub", "docx", "odt"];
 function docPicture(x) {
@@ -673,9 +705,9 @@ function docPicture(x) {
 }
 function zimRow(x) {
   const li = el("li"), head = el("div", undefined, "file-head");
-  head.append(el("strong", x.label), el("small", `${x.file}, ${size(x.size)}` + (x.docs ? `, ${x.docs} documents inside` : "")));
+  head.append(el("strong", x.label), el("small", `${x.file}, ${size(x.size)}` + (x.docs ? `, ${x.docs} documents inside` : "") + ". Obtained."));
   const tools = el("div", undefined, "file-tools");
-  tools.append(button("Remove", async () => {
+  tools.append(...topicsButton("library:zim/" + x.base, x.label), button("Remove", async () => {
     if (!confirm(`Remove ${x.label}? You can download it again later.`)) return;
     try { await api("/api/library/remove", { name: x.file }); libNote("Removed."); loadLibrary(); } catch (e) { libNote(e.message, true); }
   }, "danger-text"));
@@ -717,7 +749,7 @@ async function addFiles(list) {
 }
 $("lib-add-go").onclick = () => $("lib-add").click();
 $("lib-add").onchange = () => { const list = [...$("lib-add").files]; $("lib-add").value = ""; if (list.length) addFiles(list); };
-$("lib-q").oninput = drawLibrary;
+$("lib-q").oninput = $("lib-origin").onchange = drawLibrary;
 $("library-page").addEventListener("dragover", (ev) => { if (ev.dataTransfer?.types.includes("Files")) ev.preventDefault(); });
 $("library-page").addEventListener("drop", (ev) => { if (!ev.dataTransfer?.files.length) return; ev.preventDefault(); addFiles([...ev.dataTransfer.files]); });
 
@@ -1256,7 +1288,7 @@ $("interests").addEventListener("click", (ev) => { const b = ev.target.closest("
 $("interests").addEventListener("submit", (ev) => { ev.preventDefault(); autoSaveNews(); });
 $("login-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  try { await api("/api/login", { password: $("pw").value }); $("pw").value = ""; $("login-error").textContent = ""; show("chat"); }
+  try { await api("/api/login", { password: $("pw").value }); $("pw").value = ""; $("login-error").textContent = ""; show(location.hash === "#library" ? "library" : "chat"); }
   catch (e) { $("login-error").textContent = e.message; }
 });
 // ---------- drop-down menus: Tools, the cog, and the tools under the message box
@@ -1393,4 +1425,4 @@ $("to-space").onclick = () => { location.href = "http://localhost:8081/"; };
 $("to-options").onclick = () => { note(""); if (newsDirty) autoSaveNews(); else fillForms = true; show("options"); };
 $("logout").onclick = act(async () => { await api("/api/logout", {}); newChat(); $("chats").textContent = ""; show("login"); });
 
-addEventListener("DOMContentLoaded", () => api("/api/options").then(() => show("chat")).catch(() => show("login")));
+addEventListener("DOMContentLoaded", () => api("/api/options").then(() => show(location.hash === "#library" ? "library" : "chat")).catch(() => show("login")));

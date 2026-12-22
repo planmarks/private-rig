@@ -26,7 +26,7 @@ def house(c):  # noqa: F811
         for p in (ROOT / n).iterdir():
             if p.name not in names:
                 shutil.rmtree(p) if p.is_dir() else p.unlink()
-                store.forget(f"{n}/{p.name}", (*store.INDEX, "versions"))
+                store.forget(f"{n}/{p.name}", (*store.INDEX, *store.KEPT))
 
 
 def text(path):
@@ -147,7 +147,7 @@ def test_missing_files_and_whats_around_a_file(c, house):  # noqa: F811
     q = "documents/Roofer quote.txt"
     t = new(c, add=[q])
     around = c.get("/api/links", params={"path": q}).json()
-    assert around == {"topics": [{"path": t["path"], "name": "House renovation"}], "from": [{"path": house, "name": "Call with Toomas"}]}
+    assert around == {"topics": [{"path": t["path"], "name": "House renovation"}], "from": [{"path": house, "name": "Call with Toomas"}], "linked": []}
     i = c.post("/api/trash", json={"path": q}).json()["id"]
     one = c.get("/api/topics/one", params={"path": t["path"]}).json()["files"][0]
     assert one["path"] is None and one["trash"] is True and one["name"] == "Roofer quote.txt"

@@ -7,6 +7,7 @@ const PERSON = [["first", "First name"], ["last", "Last name"], ["relationship",
   ["business_emails", "Business email", { rows: 2, hint: "One per line", max: 2000 }],
   ["phones", "Phone number", { rows: 2, hint: "One per line", max: 2000 }],
   ["address", "Address", { wide: true }],
+  ["origin", "Origin of this card", { options: Object.entries(ORIGINS), value: "me" }],
   ["social", "Social profiles", { rows: 3, wide: true, hint: "Links or usernames, one per line", max: 4000 }]];
 const MANY = ["companies", "personal_emails", "business_emails", "phones", "social"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -29,7 +30,11 @@ function nextBday(b) {
 
 async function editPerson(c) {
   const shown = c ? { ...c, ...Object.fromEntries(MANY.map((k) => [k, c[k].join("\n")])) } : {};
-  return openForm(c ? personName(c) : "Add a contact", "Save", (box, dirty) => fields(box, PERSON, shown, dirty),
+  return openForm(c ? personName(c) : "Add a contact", "Save", (box, dirty) => {
+    const read = fields(box, PERSON, shown, dirty);
+    if (c) box.append(linksBox("contact:" + c.id, personName(c)));
+    return read;
+  },
     (read) => {
       const d = read();
       for (const k of MANY) d[k] = d[k].split("\n").map((x) => x.trim()).filter(Boolean);
@@ -38,6 +43,7 @@ async function editPerson(c) {
 }
 
 async function showContacts(note = "") {
+  const by = await topicsBy();
   ({ contacts: people } = await get("/api/contacts"));
   const box = $("contacts");
   box.textContent = "";
@@ -68,12 +74,12 @@ async function showContacts(note = "") {
   };
   tools.append(btn("Add a contact", async () => { if (await editPerson()) showContacts("Saved."); }, "main"),
     btn("Import", () => pick.click()), pick);
-  find.type = "search"; find.placeholder = "Find a contact"; find.setAttribute("aria-label", "Find a contact");
+  find.type = "search"; find.placeholder = "Find a contact, or a topic"; find.setAttribute("aria-label", "Find a contact");
   find.oninput = () => draw();
   const draw = () => {
     list.textContent = "";
     const q = find.value.trim().toLowerCase();
-    for (const c of people.filter((x) => JSON.stringify(x).toLowerCase().includes(q))) {
+    for (const c of people.filter((x) => (JSON.stringify(x) + (by.get("contact:" + x.id) || []).join(" ")).toLowerCase().includes(q))) {
       const d = el("div", undefined, "item person"), t = el("span"), a = el("div", undefined, "acts");
       const open = btn("", async () => { if (await editPerson(c)) showContacts("Saved."); }, "open");
       const face = el("span", ((c.first[0] || "") + (c.last[0] || "")).toUpperCase() || "?", "face");
@@ -81,7 +87,7 @@ async function showContacts(note = "") {
       t.append(personName(c), el("small", [c.relationship, c.companies[0], c.phones[0], c.personal_emails[0] || c.business_emails[0],
         c.birthday && "🎂 " + bday(c.birthday, false)].filter(Boolean).join(" · ")));
       open.append(face, t);
-      a.append(btn("Remove", async () => {
+      a.append(topicBit("contact:" + c.id, by, personName(c)), btn("Remove", async () => {
         if (!(await question({ title: "Remove this contact?", text: `${personName(c)} leaves your contacts. An earlier version of Contacts.md stays in About me.`, ok: "Remove", danger: true }))) return;
         await post("/api/contact/remove", { id: c.id }); showContacts("Removed.");
       }));

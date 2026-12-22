@@ -346,11 +346,22 @@ Obsidian (`[[Name]]`) work too.
 
 ## Topics
 
-My Space → Tools → **Topics**. A topic gathers files, notes and documents about one thing, such as House renovation or
-Taxes 2026. The files stay in their folders and are never changed, and one file can be in many topics.
+My Space → Tools → **Topics**. A topic gathers files, notes, people, places, books and projects about one thing, such as
+House renovation or Taxes 2026. They stay where they are and are never changed, and one thing can be in many topics.
 
-- **New topic** gives a name and a few words about it. **Add files** finds files by name or folder. **Why** adds a few words
-  under a file, such as "the quote we chose". **Remove** takes a file out of the topic, not off the computer.
+- **New topic** gives a name and a few words about it. **Add files and more** finds files, people, places, Library books
+  and Incognito findings by name. **Why** adds a few words under a file, such as "the quote we chose". **Remove** takes it
+  out of the topic, not off the computer.
+- **Sub-topics:** open a topic and click **New sub-topic**, or choose "Sub-topic of" when you make or edit one. A
+  sub-topic can have its own sub-topics. Asking about a topic also reads its sub-topics.
+- **Map:** switch from **List** to **Map** at the top. Big circles are topics, thick lines lead to their sub-topics, small
+  shapes are what is in them (the shape is the kind of thing), and each main topic has its own colour. Dashed lines are
+  files you linked, dotted ones are links in a text. Drag, zoom, search, show one topic only, click something to see what
+  it is connected to, and double-click to open it.
+- **Where to choose topics besides files:** next to each person in Contacts, in a place's window and in the ⋯ menu of a
+  map in My Maps, next to each finding in Incognito (never for passwords), with **Topics** next to a book in Chat's
+  Library, and at the top of an Engineering project. In the Library and Engineering that part is My Space's own window, so
+  it must be unlocked there once, and those programs never learn the names of your topics.
 - From a file: click **Topics** next to it in the file list, or **Add to a topic** when it is open. You can make a new
   topic there too. An open file or note also shows what links to it.
 - **Moving or renaming** a file or folder in My Space puts the links to it right, in topics and in every Markdown file. The
@@ -362,7 +373,31 @@ Taxes 2026. The files stay in their folders and are never changed, and one file 
   list, without the model.
 
 Each topic is a Markdown page in the **Topics** folder, with its files as links under `## Files`, so Obsidian shows the
-same. You add files yourself: the AI does not sort anything into topics.
+same. You add files yourself: the AI does not sort anything into topics. A sub-topic has a `parent:` line at its top.
+Ask reads the text of Library documents that are in a topic, but not `.zim` files, nor the files of Engineering projects:
+of a project it knows only the name.
+
+## Linked files and quotes
+
+Any two things can be linked: an invoice to its price offer, one book to another, a contract to a person.
+
+- Open a file and click **Link to a file**. You can say why they belong together, and keep a passage from either of them:
+  mark the words with the mouse. The link shows on both. Click the passage to see it in its place.
+- **Suggest links** asks the AI which of your files belong with this one. It only suggests: you choose which to keep, and
+  those are marked "Suggested by the AI". Its model is **Suggesting which files belong together** in Settings.
+- **Quote** in the note editor puts a passage from a file or a Library document into the note, with a link to where it is from.
+
+The links are kept in a readable note, `About me/Connections.md`. Moving or renaming a file in My Space keeps them right.
+
+## Origin: obtained, created by you, or created by AI
+
+Files, contacts, map items, Library documents and Engineering files have an **Origin**: **Obtained**, **Created by me** or
+**Created by AI**. My Space fills it in where it can tell (an upload is obtained, a note you write is yours, a note
+written by Ask is AI's) and writes "(assumed)" until you choose. The box **Any origin** above the file list, and in the
+Library, shows only one kind. Offline libraries (`.zim`) and Incognito findings are always obtained.
+
+To-dos, reminders, calendar, markets, fitness and chats have no origin of their own, only the files they are kept in.
+Contacts and places you had before this was added start as Created by me; change the ones that are not.
 
 ## Markets (your investments)
 
@@ -754,6 +789,8 @@ LibreOffice files show their own preview picture if they have one.
 - **Tags**: give files tags such as *recipe*, *manual* or *guide*. When a question names a tag ("a recipe with eggs"),
   files with that tag are searched first and come first. **Search in** can also be set to one tag.
 
+- **Topics** ties a book to your own files, people and projects (see Topics). **Origin** says whether you got it, wrote it
+  or had AI make it.
 - Ask with the **Library** tool, or let Auto choose it. Answers name the page or chapter. *Summarise (name)* reads a whole document.
 - **Search in** (shown with the Library tool) limits the search, for example to everything except Wikipedia.
 - PDF and e-book files packed inside a `.zim` file are read too, up to 3,000 per file.
@@ -829,16 +866,17 @@ The switch at the top of the home screen changes between the **Dashboard** (cloc
   to be heard, green is loud enough. When you pause for about 1.5 seconds, Whisper writes down what you said and it goes
   through the same chat as the message box, so tools, Auto and commands work the same. Typing below works too.
 - The answer is spoken with the chosen Kokoro voice, and the face moves with the voice. Your words and the answers show
-  as speech bubbles. **Stop talking** cuts the voice short.
+  as speech bubbles. Older ones fade out at the top: scroll up over them to read them again. **Stop talking** cuts the
+  voice short.
 - **Options → Avatar and voice**, with a live preview that can show each feeling and speak a sample:
   - Look: one of 7 figures, or your own head (8 kinds) and body (7 kinds); spikes; colours turned round the colour wheel
     and leaning towards one colour; head and shoulders or the face only.
   - Behaviour: the mood when nothing happens, the feeling it shows when it hears you, when it answers and when something
     goes wrong; nodding at answers; gathering into a ball while it works; eyes following the mouse.
   - Listening: how long a pause ends what you say, how quiet speech it hears, and whether it starts listening by itself.
-  - A glow behind the face (can be turned off): soft teal while the microphone waits, green and moving with your voice
-    while it records you, an amber-violet swirl while it works on the answer, a blue-white flash when the answer comes,
-    and pink-violet moving with its voice while it speaks.
+  - Waves that spread from the face over the whole background (can be turned off): soft teal while the microphone waits,
+    green and carrying your voice outward while it records you, violet and drawing inward while it works on the answer,
+    one bright blue ring when the answer comes, and pink-violet carrying its voice while it speaks.
   - Hearing: the Whisper model that writes down your speech. A small one is quick, a big one makes fewer mistakes.
   - Voice: the Kokoro model, voice and speed (the same voice reads answers when the speaker button is on).
   - The settings are kept on the computer, so every device shows the same avatar.

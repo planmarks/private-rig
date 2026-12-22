@@ -10,7 +10,7 @@ import secrets
 from datetime import date
 
 from . import business as biz
-from . import files
+from . import files, origins
 
 FILE, NOTE = ".contacts.json", "Contacts.md"
 TEXT = {"first": 80, "last": 80, "relationship": 80, "address": 300}
@@ -28,7 +28,7 @@ def _folder():
 
 def _all():
     d = biz._load(_folder() / FILE, [])
-    return [c for c in d if isinstance(c, dict) and c.get("id")]
+    return [{**c, "origin": c["origin"] if c.get("origin") in origins.NAMES else "me"} for c in d if isinstance(c, dict) and c.get("id")]
 
 
 def name(c):
@@ -98,6 +98,8 @@ def clean(d, old=None):
     for x in out["phones"]:
         if not re.fullmatch(r"[+(]?[\d\s()./-]{3,30}(\s*(ext|x)\.?\s*\d{1,6})?", x, re.I):
             raise files.Bad(f"{x} does not look like a phone number.")
+    who = d.get("origin") or old.get("origin")
+    out["origin"] = who if who in origins.NAMES else "me"  # who made this card, see origins.py
     if not out["first"] and not out["last"]:
         raise files.Bad("Write a first or last name.")
     return out
@@ -134,7 +136,7 @@ def add_many(found):
         rows, n = _all(), 0
         for d in found:
             try:
-                c = clean(d)
+                c = clean({"origin": "obtained", **{k: v for k, v in d.items() if k != "origin" or v}})
             except files.Bad:
                 continue
             same = [x for x in rows if name(x).lower() == name(c).lower()]

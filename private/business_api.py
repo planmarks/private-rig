@@ -325,6 +325,7 @@ def portfolio(b: Entry):
 
 class Contact(BaseModel):
     id: str = Field("", max_length=40)
+    origin: str = Field("", pattern="^(obtained|me|ai|)$")
     first: str = S
     last: str = S
     relationship: str = S

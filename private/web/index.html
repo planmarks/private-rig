@@ -88,6 +88,7 @@
         <button id="dir" type="button">New folder</button>
         <button id="pf-add" type="button" hidden>Add to Portfolio</button>
         <input id="pick" type="file" multiple hidden>
+        <select id="origin-only" aria-label="Show only files with this origin"></select>
       </div>
       <p id="msg" role="status"></p>
       <div id="list"></div>
@@ -120,9 +121,17 @@
 <dialog id="choose" aria-labelledby="choose-title">
   <div class="newshead"><h2 id="choose-title"></h2><button id="choose-close" type="button">Close</button></div>
   <p id="choose-text" class="hint"></p>
-  <input id="choose-q" type="search" autocomplete="off">
+  <div class="row"><input id="choose-q" type="search" autocomplete="off"><select id="choose-kind" aria-label="What to look for" hidden></select></div>
   <div id="choose-list"></div>
   <div class="tools"><button class="main" id="choose-ok" type="button"></button></div>
+</dialog>
+<dialog id="quote" aria-labelledby="quote-title">
+  <div class="newshead"><h2 id="quote-title"></h2><button id="quote-close" type="button">Close</button></div>
+  <p class="hint">Mark the words you want with the mouse, then click Use the marked words.</p>
+  <input id="quote-q" type="search" autocomplete="off" placeholder="Find words in the text" aria-label="Find words in the text">
+  <div id="quote-text" tabindex="0"></div>
+  <p id="quote-msg" role="status"></p>
+  <div class="tools"><button class="main" id="quote-ok" type="button">Use the marked words</button></div>
 </dialog>
 <dialog id="form" aria-labelledby="form-title">
   <div class="newshead"><h2 id="form-title"></h2><button id="form-close" type="button">Close</button></div>
@@ -144,6 +153,8 @@
 <script src="/home.js"></script>
 <script src="/notes.js"></script>
 <script src="/topics.js"></script>
+<script src="/links.js"></script>
+<script src="/topicmap.js"></script>
 <script src="/maps.js"></script>
 <script src="/bell.js"></script>
 <script src="/incognito.js"></script>

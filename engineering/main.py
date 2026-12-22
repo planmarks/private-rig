@@ -69,7 +69,7 @@ async def guard(req: Request, call_next):
     if "Content-Security-Policy" not in r.headers:  # a file may bring a stricter one (art: sandbox)
         frame = CHAT_FRAME if path == "/embed" else "'none'"
         r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                                                f"img-src blob: data:; frame-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors {frame}")
+                                                f"img-src blob: data:; frame-src blob: http://localhost:8081 http://127.0.0.1:8081; base-uri 'none'; form-action 'none'; frame-ancestors {frame}")
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
     r.headers["Cache-Control"] = "no-store"
@@ -177,7 +177,7 @@ def project(name: str):
     c = pj.card(name)
     docs = brain.doc_list(name)
     sheets = [{k: x[k] for k in ("path", "why", "shelf") if k in x} | {"rel": x.get("rel", "")} for x in ds.used(name)]
-    return {"card": {k: v for k, v in c.items() if k not in ("written", "plan", "plan_key", "sheets")}, "files": pj.tree(name),
+    return {"card": {k: v for k, v in c.items() if k not in ("written", "origins", "plan", "plan_key", "sheets")}, "files": pj.tree(name),
             "docs": docs, "sheets": sheets,
             "plan": brain.plan(name), "jobs": jobs.running(name), "unread": pj.unread_sources(name), "path": str(pj.root() / name),
             "hand": [n for n in docs if brain._changed_by_hand(name, n)]}
@@ -247,7 +247,19 @@ class NewFile(BaseModel):
 def file_new(b: NewFile):
     if pj.locate(b.project, b.path).exists():
         raise pj.Bad("That file exists already.")
-    return {"hash": pj.save(b.project, b.path, "")}
+    h = pj.save(b.project, b.path, "")
+    pj.set_origin(b.project, b.path, "me")
+    return {"hash": h}
+
+
+class FileOrigin(NewFile):
+    value: str = Field(max_length=20)
+
+
+@app.post("/api/file/origin")
+def file_origin(b: FileOrigin):
+    pj.set_origin(b.project, b.path, b.value)
+    return {"ok": True}
 
 
 @app.post("/api/file/remove")

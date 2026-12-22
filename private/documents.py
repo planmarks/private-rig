@@ -20,7 +20,7 @@ from app import config
 
 from . import business as biz
 from . import contacts as people
-from . import files, store, word
+from . import files, origins, store, word
 
 REVIEWABLE = {"docx", "dotx", "pdf", "odt", "txt", "md"}
 TEMPLATES = {"docx", "dotx"}
@@ -140,6 +140,7 @@ def _next_to(path, name, write):
         made = files.put(tmp, folder, name)
     finally:
         tmp.unlink(missing_ok=True)
+    origins.mark(made, "ai", sure=False)
     store.wake()
     return made
 

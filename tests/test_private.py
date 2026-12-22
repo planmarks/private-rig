@@ -325,8 +325,8 @@ def test_each_part_of_my_space_has_its_own_model(c, monkeypatch):
     monkeypatch.setitem(fake_ollama.MODELS, "eyes:4b", 3_300_000_000)
     assert c.post("/api/model", json={"name": "big:8b"}).status_code == 200  # Ask, as before
     d = c.get("/api/models").json()
-    assert set(d["tools"]) == {"ask", "actions", "food", "labs", "docs", "home"}
-    assert d["per"] == {"ask": "big:8b", "actions": "", "food": "", "labs": "", "docs": "", "home": ""}  # the others follow Ask
+    assert set(d["tools"]) == {"ask", "actions", "food", "labs", "docs", "links", "home"}
+    assert d["per"] == {"ask": "big:8b", "actions": "", "food": "", "labs": "", "docs": "", "links": "", "home": ""}  # the others follow Ask
     assert c.post("/api/model", json={"tool": "food", "name": "eyes:4b"}).status_code == 200
     names = [*fake_ollama.MODELS]
     assert ask.choose(names, "food") == "eyes:4b" and ask.choose(names, "labs") == ask.choose(names) == "big:8b"

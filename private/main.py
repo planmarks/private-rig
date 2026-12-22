@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import auth, config
 
-from . import ask, files, links, store
+from . import ask, files, links, origins, store
 from .business_api import api
 from .documents_api import api as documents_api
 from .incognito_api import api as incognito_api
@@ -29,7 +29,7 @@ from .topics_api import api as topics_api
 auth.AGE = 12 * 3600
 HERE = Path(__file__).resolve().parent
 PAGES = {"": HERE / "web/index.html", "space.js": HERE / "web/space.js", "space.css": HERE / "web/space.css",
-         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "health.js": HERE / "web/health.js", "maps.js": HERE / "web/maps.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "models": HERE / "web/models.html", "models.js": HERE / "web/models.js", "incognito.js": HERE / "web/incognito.js", "documents.js": HERE / "web/documents.js", "home.js": HERE / "web/home.js", "notes.js": HERE / "web/notes.js", "topics.js": HERE / "web/topics.js", "embed": HERE / "web/index.html",
+         "business.js": HERE / "web/business.js", "contacts.js": HERE / "web/contacts.js", "calendar.js": HERE / "web/calendar.js", "todo.js": HERE / "web/todo.js", "reminders.js": HERE / "web/reminders.js", "market.js": HERE / "web/market.js", "health.js": HERE / "web/health.js", "maps.js": HERE / "web/maps.js", "bell.js": HERE / "web/bell.js", "bell": HERE / "web/bell.html", "today": HERE / "web/today.html", "today.js": HERE / "web/today.js", "models": HERE / "web/models.html", "models.js": HERE / "web/models.js", "incognito.js": HERE / "web/incognito.js", "documents.js": HERE / "web/documents.js", "home.js": HERE / "web/home.js", "notes.js": HERE / "web/notes.js", "topics.js": HERE / "web/topics.js", "topicmap.js": HERE / "web/topicmap.js", "links.js": HERE / "web/links.js", "tag": HERE / "web/tag.html", "tag.js": HERE / "web/tag.js", "embed": HERE / "web/index.html",
          "style.css": HERE.parent / "web/style.css"}
 HOSTS = {"localhost", "127.0.0.1"}
 # files that arrive as they are; the rest must be JSON
@@ -79,6 +79,8 @@ async def guard(req: Request, call_next):
     r = await call_next(req)
     # the chat page may show the Ask window in a frame. The browser keeps the chat page from reading inside it.
     frame = "http://localhost:8080 http://127.0.0.1:8080" if path in ("/embed", "/bell", "/today", "/models") else "'none'"
+    if path == "/tag":  # the topics of a Library book or an Engineering project, chosen on those pages
+        frame = " ".join(f"http://{h}:{p}" for h in ("localhost", "127.0.0.1") for p in (8080, 8083))
     r.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; "
                                             f"img-src blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors {frame}")
     r.headers["X-Content-Type-Options"] = "nosniff"
@@ -163,9 +165,17 @@ def list_(path: str = "", space: str = ""):
     if space in files.SPACES and not path:
         tops = files.SPACES[space]
         if len(tops) == 1:
-            return files.listing(tops[0])
+            return _with_origin(files.listing(tops[0]))
         return [x for x in files.listing("") if x["name"] in tops]
-    return files.listing(path)
+    return _with_origin(files.listing(path))
+
+
+def _with_origin(rows):
+    known = store.origins()
+    for x in rows:
+        if not x["folder"]:
+            x["origin"] = origins.of(x["path"], known)["value"]
+    return rows
 
 
 @app.get("/api/stats")
@@ -178,15 +188,32 @@ def folders():
     return files.folders()
 
 
+@app.get("/api/origin/files")
+def by_origin(value: str, path: str = "", space: str = ""):
+    """Every file with this origin in a folder or a part of My Space, newest first."""
+    if value not in origins.NAMES:
+        raise files.Bad("Choose Obtained, Created by me or Created by AI.")
+    tops = [path] if path else files.SPACES.get(space, [""])
+    known, out = store.origins(), []
+    for top in tops:
+        if files.locate(top, exists=False).is_dir():
+            out += [(p, st) for p, st in files.walk(top) if origins.of(p, known)["value"] == value]
+    out.sort(key=lambda x: -x[1].st_mtime)
+    return [{"path": p, "name": p.rsplit("/", 1)[-1], "folder": False, "size": st.st_size, "time": st.st_mtime, "origin": value} for p, st in out[:500]]
+
+
 @app.get("/api/search")
-def search(q: str, space: str = ""):
-    out = []
-    for r in store.search(q[:200], files.SPACES.get(space)):
+def search(q: str, space: str = "", origin: str = ""):
+    out, known = [], store.origins()
+    for r in store.search(q[:200], files.SPACES.get(space), 400 if origin else 40):
         try:
             st = files.locate(r["path"]).stat()
         except (files.Bad, OSError):
             continue  # removed a moment ago
-        out.append({**r, "name": r["path"].rsplit("/", 1)[-1], "folder": False, "size": st.st_size, "time": st.st_mtime})
+        if origin and origins.of(r["path"], known)["value"] != origin:
+            continue
+        out.append({**r, "name": r["path"].rsplit("/", 1)[-1], "folder": False, "size": st.st_size, "time": st.st_mtime,
+                    "origin": origins.of(r["path"], known)["value"]})
     return out
 
 
@@ -213,6 +240,7 @@ async def upload(req: Request, dir: str, name: str):
         path = await run_in_threadpool(files.put, tmp, folder, name)
     finally:
         tmp.unlink(missing_ok=True)
+    origins.mark(path, "obtained", sure=False)  # until you say it is yours
     store.wake()
     return {"path": path}
 
@@ -230,7 +258,7 @@ def file(path: str):
     p = _file(path)
     st, ext = p.stat(), store.kind(p.name)
     out = {"path": path, "name": p.name, "size": st.st_size, "time": st.st_mtime, "kind": ext, "edit": False, "text": "",
-           "state": store.state(path)}
+           "origin": origins.of(path), "state": store.state(path)}
     if ext in store.PLAIN and st.st_size <= store.SMALL:
         raw = p.read_bytes()
         out["state"] = "ok"
@@ -304,6 +332,7 @@ def folder(b: New):
 @app.post("/api/note")
 def note(b: New):
     path = files.new_note(b.dir, b.name.strip(), b.text.replace("\r\n", "\n"))
+    store.forget(path, ("origins",))
     store.wake()
     return {"path": path}
 
@@ -331,7 +360,7 @@ def trash(b: Path_):
         i = files.to_trash(b.path)
         store.trash_add(i, b.path)
         store.forget(b.path, store.INDEX)
-        store.moved(b.path, "trash:" + i, ("versions",))
+        store.moved(b.path, "trash:" + i, store.KEPT)
     return {"id": i}
 
 
@@ -352,7 +381,7 @@ def restore(b: Item):
     with store._scan:
         new = files.restore(b.id, old)
         store.trash_remove(b.id)
-        store.moved("trash:" + b.id, new, ("versions",))
+        store.moved("trash:" + b.id, new, store.KEPT)
     store.wake()
     return {"path": new}
 
@@ -363,7 +392,7 @@ def purge(b: Item):
         raise files.Bad("That item is gone.")
     with store._scan:
         files.purge(b.id)
-        store.forget("trash:" + b.id, ("versions",))
+        store.forget("trash:" + b.id, store.KEPT)
         store.trash_remove(b.id)
     return {"ok": True}
 
@@ -403,6 +432,7 @@ class Source(BaseModel):
     old: bool
     used: bool
     text: str = Field(max_length=1000)
+    name: str = Field("", max_length=600)
 
 
 class Kept(BaseModel):
