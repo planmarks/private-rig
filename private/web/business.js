@@ -111,7 +111,7 @@ function personal(m) {
   p.dataset.part = "about cv ai";
   p.append(about, cv, ai);
   const dirty = () => { setDirty = true; msg.textContent = "Not saved yet."; msg.className = ""; };
-  const read = fields(about, [["name", "Name"], ["email", "Email", { type: "email" }], ["phone", "Phone number", { type: "tel" }], ["address", "Address"],
+  const read = fields(about, [["name", "Full name", { hint: "First and last name" }], ["email", "Email", { type: "email" }], ["phone", "Phone number", { type: "tel" }], ["address", "Address"],
     ["headline", "Profession", { max: 150, hint: "For example: Electrician and web designer" }], ["links", "Links", { max: 400, hint: "Website, LinkedIn, GitHub" }],
     ["about", "About me", { rows: 4, wide: true, max: 3000, hint: "A few sentences for the top of your CV" }]], m, dirty);
   // more of your details, for Incognito. They are not used in the CV.

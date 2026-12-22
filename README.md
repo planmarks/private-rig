@@ -938,11 +938,12 @@ narrow searches, opens each page found (up to 150 in one check) and looks for th
 |---|---|
 | Words about you | Employer, school, town, a show or project. The biggest help: they find more pages and tell you from others with your name. The first 6 are searched for. |
 | Sites to look in | Each is searched on its own for your name. At first Postimees, Delfi, ERR and Õhtuleht. |
-| Other names | A former name, a nickname, another spelling, your name in Cyrillic. |
+| Other names | First and last name together: a former name, another spelling, your name in Cyrillic. |
 | Country for the search | Which country's results come first. |
 | Search with your own key too | Optional: Serper (Google's results) or Brave. The key stays in My Space and goes only to that service. |
 | Podcasts | Episodes that name you, from Apple's free directory. |
 
+- It needs your **full name**: from Settings, or from your own card in Contacts (the one with your email or phone number). With only a first name it asks for the rest and does not search for the name, because that finds strangers.
 - **About me** also adds that site to the next searches. **Not me** hides a page of somebody with your name and stops counting it.
 - **Add a page**: paste the address of a page that is missing. It is read and kept with the others.
 - A name counts in small or big letters, without accents, with a middle name, as "Last, First" and with common endings ("Tamme", "Tammega").

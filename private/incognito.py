@@ -94,18 +94,48 @@ def handle(url):
     return h if re.fullmatch(r"[A-Za-z0-9._-]{2,60}", h) else ""
 
 
+def whole(name):
+    """A first and a last name. One word alone finds strangers, so it is never searched as a name."""
+    return len([w for w in re.split(r"[\s,]+", name) if len(re.sub(r"\W", "", w)) >= 2]) >= 2
+
+
+def full_name(name, emails, phones):
+    """(your name, where it is from). When Settings has only a first name, your own card in Contacts may have the rest:
+    the one with your email or phone number."""
+    if whole(name):
+        return name, "settings"
+    from app.pages import fold
+
+    from . import contacts
+    try:
+        cards = contacts.contacts()
+    except files.Bad:
+        cards = []
+
+    def digits(p):
+        return re.sub(r"\D", "", p)[-7:]  # with or without the country code
+    mine = {digits(p) for p in phones}
+    for c in cards:
+        n = contacts.name(c)
+        same = {e.lower() for e in c["personal_emails"] + c["business_emails"]} & set(emails) or {digits(p) for p in c["phones"]} & mine
+        if same and whole(n) and (not name or fold(name) in re.split(r"\s+", fold(n))):
+            return n, "contacts"
+    return name, ""
+
+
 def targets():
     m = biz.me()
     emails = list(dict.fromkeys(e.strip().lower() for e in [m["email"], *m["other_emails"]] if "@" in e))
     phones = list(dict.fromkeys(p.strip() for p in [m["phone"], *m["other_phones"]] if len(re.sub(r"\D", "", p)) >= 5))
     users = [u.strip().lstrip("@") for u in m["usernames"]] + [handle(v) for v in m["social"].values() if v]
     users = list(dict.fromkeys(u for u in users if re.fullmatch(r"[A-Za-z0-9._-]{2,60}", u)))
-    return {"name": m["name"].strip(), "emails": emails, "phones": phones, "usernames": users,
+    name, source = full_name(m["name"].strip(), emails, phones)
+    return {"name": name, "name_from": source, "emails": emails, "phones": phones, "usernames": users,
             "social": {k: v for k, v in m["social"].items() if v}, "address": m["address"]}
 
 
 def names(t, s):
-    return list(dict.fromkeys(n for n in [t["name"], *s["names"]] if len(n) >= 2))[:6]
+    return list(dict.fromkeys(n for n in [t["name"], *s["names"]] if whole(n)))[:6]
 
 
 def owned(name):
@@ -126,14 +156,14 @@ def searches(t, s, d=None):
         out += [(f'"{n}" site:{x}', home) for x in list(dict.fromkeys([*s["sites"], *filter(None, mine)]))[:12 if i == 0 else 4]]
         if home == "ee-et" and owned(n):
             out.append((f'"{owned(n)}"', home))
-    out += [(q, "wt-wt") for q in queries(t)[1 if t["name"] else 0:]]
+    out += [(q, "wt-wt") for q in queries(t) if q.strip('"') not in who]
     return list(dict.fromkeys(out))[:60]
 
 
 def queries(t):
     """The plain searches: each detail in quotes, so the words must come together."""
     out = []
-    if t["name"]:
+    if whole(t["name"]):
         out.append(f'"{t["name"]}"')
     out += [f'"{e}"' for e in t["emails"]]
     for p in t["phones"]:
@@ -466,6 +496,14 @@ def _mentions(jobs):
     left = [tuple(x) for x in (d["results"].get("mentions") or {}).get("left", [])]
     jobs = sorted(jobs, key=lambda j: j not in left)  # what the last check did not get to comes first
     left = []
+    if not who:
+        _say("Your full name is not saved, so only your emails, phone numbers and usernames are searched")
+    from app.pages import named
+    terms = [*t["emails"], *t["phones"], *t["usernames"]]
+    # found when Incognito had another name for you, such as only a first name: keep what still names you
+    last = d["results"].get("mentions") or {}
+    earlier = [r for r in _rows(last) if last.get("who") == who or d["marks"].get(r["url"]) == "me"
+               or named("\n".join(r.get(k) or "" for k in ("title", "page_title", "text", "quote")), who, terms)]
 
     def add(label, rows, error=""):
         x = items.setdefault(label, {"query": label, "results": []})
@@ -520,16 +558,14 @@ def _mentions(jobs):
     now = {r["url"] for x in items.values() for r in x["results"]}
     keep = ("url", "title", "text", "on", "where", "quote", "also", "date")
     add("Added by you", [{k: a[k] for k in keep if k in a} for a in d["added"]])
-    add("Found earlier", [{k: r[k] for k in keep if k in r} for r in _rows(d["results"].get("mentions"))
+    add("Found earlier", [{k: r[k] for k in keep if k in r} for r in earlier
                           if r["url"] not in now and r["url"] not in {a["url"] for a in d["added"]}
                           and (r.get("on") == "yes" or d["marks"].get(r["url"]) == "me")])
     items = {k: x for k, x in items.items() if x["results"] or k not in ("Added by you", "Found earlier", "Podcasts")}
     rows = [r for x in items.values() for r in x["results"]]
     urls = list(dict.fromkeys(r["url"] for r in rows if r.get("where") != "podcast" and d["marks"].get(r["url"]) != "not"))
-    from app.pages import named
-    terms = [*t["emails"], *t["phones"], *t["usernames"]]
     known = _known(d)
-    before = {r["url"]: dict(r) for r in _rows(d["results"].get("mentions")) if r.get("on") == "yes"}
+    before = {r["url"]: dict(r) for r in earlier if r.get("on") == "yes"}
     read = _look(urls[:MOST], who, t, s, known, had=before)
     told = {u for u, r in read.items() if r["on"] == "yes" and known.get(u, {}).get("read") != r.get("read")}  # shown while reading
     for r in rows:
@@ -548,7 +584,7 @@ def _mentions(jobs):
         with _lock:
             _run["live"].setdefault("pages", set()).update(old)
         _say(f"{len(old)} {'page that names you was' if len(old) == 1 else 'pages that name you were'} known from an earlier check")
-    return {"items": list(items.values()), "late": late, "left": left}
+    return {"items": list(items.values()), "late": late, "left": left, "who": who}
 
 
 def _address(url):

@@ -52,14 +52,28 @@ function incTop(d) {
   head.append(title, bar);
   // what it looks for, in one line
   const what = el("p", undefined, "hint inc-what"), n = (c, one, many) => `${c} ${c === 1 ? one : many}`;
-  what.append(`Looking for ${t.name ? "your name" : "no name"}, ${n(t.emails.length, "email", "emails")}, ${n(t.phones.length, "phone number", "phone numbers")} and ${n(t.usernames.length, "username", "usernames")}. `);
+  what.append(`Looking for ${t.name_from ? `“${t.name}”${t.name_from === "contacts" ? " (from your card in Contacts)" : ""}` : "no name"}, ${n(t.emails.length, "email", "emails")}, ${n(t.phones.length, "phone number", "phone numbers")} and ${n(t.usernames.length, "username", "usernames")}. `);
   what.append(Object.assign(btn("Change in Settings", () => { $("q").value = ""; go("settings"); }, "link")));
   p.append(head, what);
+  if (!t.name_from) p.append(incFullName(t.name));
   if (!t.name && !t.emails.length && !t.usernames.length) p.append(el("p", "Add your name, emails and usernames in Settings first.", "error"));
   if (!d.vault.open) p.append(el("p", "The password check needs the password vault open (Settings → Password vault).", "hint"));
   p.append(state, set);
   incShowProgress(d.progress, state);
   return p;
+}
+
+function incFullName(first) {  // only a first name finds strangers, so ask for the rest here
+  const f = el("form", undefined, "inc-bar inc-add"), i = el("input"), b = el("button", "Save", "small main"), msg = el("span", undefined, "hint"), box = el("div");
+  i.required = true; i.maxLength = 100; i.value = first ? first + " " : ""; i.placeholder = "First and last name"; i.autocomplete = "name"; i.setAttribute("aria-label", "Your first and last name"); msg.setAttribute("role", "status");
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (i.value.trim().split(/\s+/).length < 2) { msg.className = "error"; msg.textContent = "Write both your first and last name."; return; }
+    try { await post("/api/me", { name: i.value.trim() }); await showIncognito(); } catch (e) { msg.className = "error"; msg.textContent = e.message; }
+  };
+  f.append(i, b, msg);
+  box.append(el("p", `${first ? `Settings has only “${first}”` : "Settings has no name"}, so pages about you are not searched by name: one name alone finds strangers. Write your full name:`, "error"), f);
+  return box;
 }
 
 function incShowProgress(g, state = $("inc-state")) {  // the live view shows how far it is; here only what went wrong
@@ -582,7 +596,7 @@ function incSettings(d) {
   f.inputs.hibp_key.autocomplete = "off";
   const pg = d.settings.pages, rows = (v) => v.split(/[\n,;]/).map((x) => x.trim()).filter(Boolean);
   p.append(el("h3", "Finding pages about you"));
-  const g = fields(p, [["names", "Other names", { rows: 3, max: 400, note: "Other spellings, a former name, a nickname, or your name in Cyrillic. One per line." }],
+  const g = fields(p, [["names", "Other names", { rows: 3, max: 400, note: "First and last name together: another spelling, a former name, or your name in Cyrillic. One per line. Nicknames of one word go under Usernames in My Space's Settings." }],
     ["words", "Words about you", { rows: 3, max: 1500, note: "Employer, school, town, hobby, a show or project you were in. They find more pages, and tell you from others with your name. The first 6 are searched for." }],
     ["sites", "Sites to look in", { rows: 3, max: 1000, note: "News sites often name people only in the text, so each is searched on its own. Up to 12." }],
     ["region", "Country for the search", { options: [["ee-et", "Estonia"], ["lv-lv", "Latvia"], ["lt-lt", "Lithuania"], ["fi-fi", "Finland"], ["se-sv", "Sweden"], ["ru-ru", "Russia"], ["de-de", "Germany"], ["uk-en", "United Kingdom"], ["us-en", "United States"], ["wt-wt", "No country"]] }],

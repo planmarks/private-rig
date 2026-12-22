@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from test_private import c  # noqa: F401
 
 from app import check, pages
-from private import files
+from private import contacts, files
 from private import incognito as inc
 from private import vault
 
@@ -472,3 +472,50 @@ def test_live_view(c, clean, monkeypatch):  # noqa: F811
     c.post("/api/incognito/run", json={"parts": ["passwords"]})
     g = c.get("/api/incognito/progress").json()
     assert g["parts"][0]["state"] == "skipped" and g["events"][-1]["kind"] == "skipped" and not g["running"]
+
+
+def test_full_name(c, clean, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(inc, "installed", lambda: None)
+    monkeypatch.setattr(contacts, "contacts", lambda: cards)
+    cards, s = [], dict(inc.PAGES)
+    me(c, name="Kim")
+    asked = []
+
+    def call(path, body, seconds=180):
+        asked.append(body)
+        if path == "/podcasts":
+            return {"results": [{"url": "https://pod/kim", "title": "Kim Kask · Show", "text": "talk"}]}
+        if path == "/page":
+            return {"on": "yes" if body["names"] else "no", "title": "P", "quote": "", "where": "text", "also": [], "date": "", "gone": False, "why": ""}
+        return {"results": []}
+    monkeypatch.setattr(inc, "call", call)
+    # only a first name: never searched as a name, the rest is
+    t = inc.targets()
+    assert t["name_from"] == "" and inc.names(t, s) == []
+    q = [x for x, _ in inc.searches(t, s)]
+    assert '"Kim"' not in q and not any("site:" in x for x in q) and '"kim@x.ee"' in q
+    inc._all(["mentions"])
+    assert not any("name" in b for b in asked) and "full name is not saved" in str(inc.progress()["events"])
+    assert inc.names(t, {**s, "names": ["Kim Õun", "Kimmu"]}) == ["Kim Õun"]
+    # what an older check found for "Kim" alone does not stay
+    with files._lock:
+        d = inc.load()
+        d["results"]["mentions"] = {"time": 1, "items": [{"query": "Podcasts", "results": [
+            {"url": "https://pod/kim", "title": "Kim Kask · Show", "text": "talk", "on": "yes", "where": "podcast"},
+            {"url": "https://pod/me", "title": "Kim Õun · Show", "text": "talk", "on": "yes", "where": "podcast"}]}]}
+        inc._save(d)
+    # the full name from your own card in Contacts, not from another Kim's
+    card = {"first": "Kim", "last": "Kask", "personal_emails": ["other@x.ee"], "business_emails": [], "phones": []}
+    cards[:] = [card]
+    assert inc.targets()["name_from"] == ""
+    cards.append({**card, "last": "Õun", "personal_emails": [], "phones": ["5123 4567"]})
+    t = inc.targets()
+    assert (t["name"], t["name_from"]) == ("Kim Õun", "contacts")
+    monkeypatch.setattr(inc, "call", lambda path, body, seconds=180: {"results": []} if path == "/podcasts" else call(path, body))
+    inc._all(["mentions"])
+    urls = [x["url"] for x in inc._rows(inc.load()["results"]["mentions"])]
+    assert "https://pod/me" in urls and "https://pod/kim" not in urls
+    # and from Settings, written on the Incognito page; the rest of Settings stays
+    assert c.post("/api/me", json={"name": "Kim Tamm"}).status_code == 200
+    t = c.get("/api/incognito").json()["targets"]
+    assert (t["name"], t["name_from"]) == ("Kim Tamm", "settings") and "kim@x.ee" in t["emails"]
