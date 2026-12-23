@@ -964,6 +964,10 @@ The deadline is counted under **Letters to other websites**. Leaks that are list
 - **New details to look at** lists emails and usernames that are tied to your accounts but are not in the settings, such as an old address. They come from
   the mails under **Forgotten accounts** (whom a mail was sent to, or what it says) and from public profiles that Maigret read. Each says where it was found and with which
   of your details. **Correct** draws it on the map with its accounts and puts it in the report, **False** leaves it out. Both can be changed later under **Details you looked at**.
+- **Dossier > Platforms** sorts the websites with your accounts by type, such as games, shops or social media. Open a type to see each website, which username or email
+  led to it, and its **Correct**, **False** and **Removed** buttons. False and removed accounts are left out, and **Only correct** hides those not looked at yet. The same numbers are
+  in the chart **Where your accounts are** among the statistics, and the report's PDF lists the confirmed ones. About 300 known websites are sorted by a built-in list, others by the
+  labels Maigret gives them (from the next check of usernames on); the rest are under **Other**. A leak alone does not count as an account.
 - **Dossier > Report** uses only what you marked correct. It lists what to do, the most urgent first, with a box to tick, and what others
   can find out. **Save as PDF (A4)** or **Open to print** gives the whole report on paper, with boxes to tick by hand.
 - Each person has their own. It is all worked out on this computer; nothing goes online.

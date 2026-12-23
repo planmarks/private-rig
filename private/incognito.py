@@ -697,6 +697,8 @@ def _usernames(users):
                 if s["found"] is True:
                     x["found"] = True
                 x["info"].update(s.get("info") or {})
+                if s.get("tags"):
+                    x["tags"] = s["tags"]
         add(got["sites"], "Built-in check")
         if use.get("sherlock") and have.get("sherlock"):
             _step(f"Looking for the username {u} with Sherlock (about 400 sites)")

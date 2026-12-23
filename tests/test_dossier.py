@@ -235,3 +235,33 @@ def test_removed_page_is_read_again(full, monkeypatch):
     d["results"]["mentions"]["items"][0]["results"][0].update(read=time.time() - 100, sig=sig)
     inc._check(rows, [page], d, t, who, [])
     assert opened == [page]  # not taken from what was read before
+
+
+def test_platforms(full):
+    with files._lock:
+        d = inc.load()
+        d["results"]["usernames"]["items"][0]["sites"] += [
+            {"site": "Steam", "url": "https://steamcommunity.com/id/kimo", "found": True, "info": {}}, {"site": "Steam (shop)", "url": "https://store.steampowered.com/kimo", "found": True},
+            {"site": "Tiny board", "url": "https://kimo.tiny.example", "found": True, "tags": ["forum", "gaming"]}]
+        inc._save(d)
+    def types():
+        r = full.get("/api/incognito").json()["platforms"]
+        return r["count"], {k["name"]: [x["name"] for x in k["platforms"]] for k in r["types"]}
+    n, was = types()
+    assert n == 6 and was == {"Games": ["Steam", "Tiny board"], "Code and tech": ["GitHub"], "Email and cloud": ["Google"], "Social media and chat": ["Gravatar"], "Other": ["Shop"]}
+    steam = full.get("/api/incognito").json()["platforms"]["types"][0]["platforms"][0]["finds"]
+    assert [f["with"] for f in steam] == [["kimo"], ["kimo"]] and steam[0]["key"] == "account/https://steamcommunity.com/id/kimo"  # two addresses, one platform
+    say(full, ["account/https://github.com/kimo"], "not")
+    say(full, ["google/kim@x.ee"], "gone")
+    assert types()[0] == 4 and "Code and tech" not in types()[1]
+    say(full, ["account/https://steamcommunity.com/id/kimo"])
+    assert dossier.make(inc.load())[:4] == b"%PDF"
+    assert dossier.on_platforms([]) == {"count": 0, "types": []}
+
+
+def test_platform_list_is_sound():
+    from private import platforms as p
+    hosts = [h for text in p.KNOWN.values() for x in text.split(";") for h in x.split("=")[1].split()]
+    assert len(hosts) == len(set(hosts)) and all(dossier._site(h) == h for h in hosts)  # none twice, and each can be matched
+    assert {k for k, _ in p.TAGS} <= set(p.KNOWN)
+    assert p.which("x.com", "Twitter") == ("X (Twitter)", "Social media and chat") and p.which("a.example", "A", ["ru"]) == ("A", "Other")

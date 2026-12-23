@@ -404,6 +404,11 @@ function incCharts(d) {
   if (top.length) list.push(incChart("What leaked", "Kinds of data in those breaches", incBars(top, (n) => `in ${n} ${n === 1 ? "leak" : "leaks"}`)));
   const users = (r.usernames?.items || []).map((x) => [x.username, x.sites.filter((s) => s.found === true).length]);
   if (users.some(([, n]) => n)) list.push(incChart("Accounts per username", "Sites where each username was found", incBars(users, (n) => `${n} sites`)));
+  if (d.platforms.count) {
+    const names = Object.fromEntries(d.platforms.types.map((x) => [x.name, x.platforms.map((y) => y.name)])), body = el("div");
+    body.append(incBars(d.platforms.types.map((x) => [x.name, x.platforms.length]), (n, k) => `${n} ${n === 1 ? "platform" : "platforms"} (${names[k].slice(0, 8).join(", ")}${n > 8 ? ` and ${n - 8} more` : ""})`), incSmall("See the platforms", dosPlatforms));
+    list.push(incChart(incYou("Where your accounts are"), `${incNum(d.platforms.count)} ${d.platforms.count === 1 ? "platform" : "platforms"}, by type`, body));
+  }
   const pages = (r.mentions?.items || []).map((x) => [x.query.replace(/^"([^"]*)"$/, "$1"), x.results.filter((y) => y.on !== "no" && !y.gone && !/^(not|gone)$/.test(d.marks[y.url])).length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 8);
   if (pages.length) list.push(incChart("Pages per search", incYou("Search results for each of your details"), incBars(pages, (n) => `${n} pages`)));
   if (d.brokers.some((b) => b.status)) list.push(incChart("Data brokers", "Where you are with each company", incStack(d)));
@@ -445,7 +450,7 @@ function incTipShow(node) {
 function incBars(rows, unit) {  // horizontal bars, value at the tip
   const max = Math.max(1, ...rows.map(([, n]) => n)), box = el("div", undefined, "inc-bars");
   for (const [name, n] of rows) {
-    const row = incTip(el("div", undefined, "inc-brow"), `${name}: ${unit(n)}`);
+    const row = incTip(el("div", undefined, "inc-brow"), `${name}: ${unit(n, name)}`);
     const track = el("span", undefined, "track"), fill = el("span", undefined, "fill");
     fill.style.width = (n / max) * 100 + "%";
     track.append(fill);

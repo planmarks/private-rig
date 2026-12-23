@@ -1,7 +1,7 @@
 "use strict";
 // Incognito's dossier: a map of how a person's details, accounts, leaks and pages hang together, the report of what to do,
 // and the buttons that say if a finding is correct. Loaded after incognito.js and uses its helpers. Names start with dos.
-const dos = { view: "map", sure: false, off: new Set(), pick: "", at: new Map(), who: null, d: null, box: null };
+const dos = { view: "map", sure: false, off: new Set(), pick: "", at: new Map(), who: null, d: null, box: null, types: new Set() };
 const DOS_KINDS = { name: "Names", email: "Emails", user: "Usernames", phone: "Phones", domain: "Domains", plate: "Number plates", stealer: "Infected computers", google: "Google", leak: "Leaks", username: "Usernames found", address: "Emails found", account: "Accounts", page: "Pages" };
 const DOS_ICON = { me: "M12 8m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21c0-4 4-6.500 8-6.500s8 2.500 8 6.500", name: "M4 5h16v14H4zM8 10h8M8 14h5", email: "M3 6h18v12H3zM3 7l9 6 9-6", phone: "M7 3h10v18H7zM11 18h2",
   domain: "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18", plate: "M2 7h20v10H2zM6 10v4M10 10v4M14 10v4M18 10v4", leak: "M12 4 21 20H3zM12 10v4M12 17v.1", google: "M19 8a8 8 0 1 0 1 4h-7", page: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
@@ -78,13 +78,13 @@ function dosDraw() {
   title.append(el("h2", "Dossier"));
   const n = d.dossier.nodes.filter((x) => x.id !== "me" && !(x.kind in { name: 1, email: 1, user: 1, phone: 1, domain: 1, plate: 1 })), sure = d.report.findings.length;
   title.append(el("p", n.length || sure ? `${sure} correct, ${d.report.unmarked} not looked at, ${d.report.false} false${d.report.removed.length ? `, ${d.report.removed.length} removed` : ""}` : "Run a check first. What it finds is drawn here.", "hint"));
-  for (const [k, name] of [["map", "Map"], ["report", "Report"]]) {
+  for (const [k, name] of [["map", "Map"], ["platforms", "Platforms"], ["report", "Report"]]) {
     const b = btn(name, () => { dos.view = k; dosDraw(); }, "chip"); b.setAttribute("aria-pressed", String(dos.view === k)); tabs.append(b);
   }
   head.append(title, tabs);
   box.replaceChildren(head);
   dosNew(box, d.new);
-  if (n.length || sure || d.report.tasks.length) { if (dos.view === "map") dosMap(box, d.dossier); else dosReport(box, d.report); }
+  if (n.length || sure || d.report.tasks.length) { if (dos.view === "map") dosMap(box, d.dossier); else if (dos.view === "platforms") dosWhere(box, d.platforms); else dosReport(box, d.report); }
 }
 
 // ---------- usernames and emails that turned up at your accounts and are not in the settings: which are yours?
@@ -258,6 +258,38 @@ function dosSide(side, x, near, names, pick, g) {
 }
 const dosName = (x) => x.title + ({ leak: " (leak)", account: " (account)", google: " (Google)", stealer: " (infected computer)" }[x.kind] || "");
 const INC_FOUND = { username: 1, address: 1, stealer: 1, google: 1, leak: 1, account: 1, page: 1 };  // the kinds that are findings, not your own details
+
+// ---------- the platforms: where the accounts are, by type
+function dosPlatforms() {  // from the statistics
+  dos.view = "platforms"; dosDraw();
+  dos.box.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function dosWhere(box, w) {
+  const bar = el("div", undefined, "chips dos-chips"), only = btn("Only correct", () => { dos.sure = !dos.sure; dosDraw(); }, "chip");
+  only.setAttribute("aria-pressed", String(dos.sure)); bar.append(only);
+  const types = w.types.map((k) => ({ name: k.name, rows: k.platforms.map((x) => ({ name: x.name, finds: x.finds.filter((f) => !dos.sure || f.mark === "me") })).filter((x) => x.finds.length) })).filter((k) => k.rows.length);
+  const n = types.reduce((s, k) => s + k.rows.length, 0), max = Math.max(1, ...types.map((k) => k.rows.length));
+  if (w.count) box.append(bar);
+  if (!n) { box.append(el("p", w.count ? "No account is marked correct yet." : "No accounts were found yet. Run the checks of usernames and emails, or read a mailbox under Forgotten accounts.")); return; }
+  box.append(el("p", `Accounts on ${incNum(n)} ${n === 1 ? "platform" : "platforms"}. False and removed ones are left out.`, "hint inc-src"));
+  for (const k of types) {
+    const x = el("details", undefined, "dos-type"), s = el("summary"), track = el("span", undefined, "track"), fill = el("span", undefined, "fill"), names = k.rows.map((y) => y.name);
+    fill.style.width = (k.rows.length / max) * 100 + "%"; track.append(fill);
+    s.append(el("span", k.name, "name"), track, el("span", incNum(k.rows.length), "num"), el("small", names.slice(0, 8).join(", ") + (names.length > 8 ? ` and ${names.length - 8} more` : "")));
+    x.append(s);
+    let drawn = false;
+    const draw = () => { if (drawn) return; drawn = true; for (const y of k.rows) for (const f of y.finds) x.append(dosFind(y, f)); };
+    x.open = dos.types.has(k.name); if (x.open) draw();
+    x.ontoggle = () => { if (x.open) { dos.types.add(k.name); draw(); } else dos.types.delete(k.name); };
+    box.append(x);
+  }
+}
+function dosFind(x, f) {
+  const row = el("div", undefined, "item inc-row"), t = el("span", x.name);
+  t.append(el("small", [f.with.length ? "found with " + f.with.join(", ") : "", f.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 80)].filter(Boolean).join(" · ")));
+  row.append(t, dosButtons(f.key)); if (f.url) row.append(incLink("Open", f.url));
+  return dosRow(row, f.key);
+}
 
 // ---------- the report: only what is marked correct
 const DOS_LEVELS = { 1: "Do now", 2: "Do soon", 3: "Look through" };

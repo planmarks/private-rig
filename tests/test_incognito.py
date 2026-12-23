@@ -249,7 +249,7 @@ def test_tool_programs(monkeypatch, tmp_path):
         if cmd[0].name == "maigret":
             (d / "out").mkdir()
             (d / "out/report_kim_simple.json").write_text(js.dumps({
-                "GitHub": {"url_user": "https://github.com/kim", "status": {"status": "Claimed", "url": "https://github.com/kim", "ids": {"fullname": "Kim", "_extractor": "x"}}},
+                "GitHub": {"url_user": "https://github.com/kim", "status": {"status": "Claimed", "url": "https://github.com/kim", "ids": {"fullname": "Kim", "_extractor": "x"}, "tags": ["coding", 5]}},
                 "Nope": {"status": {"status": "Available"}}, "Bad": "x"}), encoding="utf-8")
         if cmd[0].name == "ghunt":
             if "nobody" in cmd[-1]:
@@ -262,7 +262,7 @@ def test_tool_programs(monkeypatch, tmp_path):
     assert r == {"checked": 3, "sites": [{"site": "GitHub", "url": "https://github.com/kim", "found": True}, {"site": "Odd", "url": "https://odd.io/kim", "found": None}]}
     assert ran[-1][-2:] == ["--", "kim"] and "--cloudflare-bypass" not in ran[-1]
     r = t.post("/maigret", json={"username": "kim", "all": True}, headers=h).json()
-    assert r == {"sites": [{"site": "GitHub", "url": "https://github.com/kim", "found": True, "info": {"fullname": "Kim"}}]}
+    assert r == {"sites": [{"site": "GitHub", "url": "https://github.com/kim", "found": True, "info": {"fullname": "Kim"}, "tags": ["coding"]}]}
     assert "-a" in ran[-1] and ran[-1][-2:] == ["--", "kim"] and "--cloudflare-bypass" not in ran[-1] and "--use-disabled-sites" not in ran[-1]
     assert t.post("/ghunt", json={"email": "kim@x.ee"}, headers=h).status_code == 409  # not signed in
     (tmp_path / ".malfrats/ghunt").mkdir(parents=True)

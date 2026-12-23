@@ -448,7 +448,8 @@ def maigret(b: Tool):
             continue
         ids = st.get("ids") or {}
         info = {k: _short(v) for k, v in list(ids.items())[:12] if not k.startswith("_") and v not in (None, "")} if isinstance(ids, dict) else {}
-        sites.append({"site": _short(name)[:100], "url": str(st.get("url") or r.get("url_user") or "")[:500], "found": True, "info": info})
+        tags = [t[:30] for t in st.get("tags") or [] if isinstance(t, str)][:10] if isinstance(st.get("tags"), list) else []  # what type of site it is
+        sites.append({"site": _short(name)[:100], "url": str(st.get("url") or r.get("url_user") or "")[:500], "found": True, "info": info, **({"tags": tags} if tags else {})})
     return {"sites": [s for s in sites if s["url"].startswith("http")]}
 
 

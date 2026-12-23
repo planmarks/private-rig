@@ -10,7 +10,7 @@ from datetime import date, datetime
 from urllib.parse import urlsplit
 
 from . import business as biz
-from . import company, files, household, letters, pdf
+from . import company, files, household, letters, pdf, platforms
 from . import incognito as inc
 
 
@@ -181,7 +181,7 @@ def findings(d, t):
     for x in items("usernames"):
         for s in x.get("sites", []):
             if s.get("found") is True:
-                add("account", s["url"], ["user:" + x["username"]], title=s["site"], url=s["url"], host=_host(s["url"]), info=s.get("info") or {},
+                add("account", s["url"], ["user:" + x["username"]], title=s["site"], url=s["url"], host=_host(s["url"]), info=s.get("info") or {}, tags=s.get("tags") or [],
                     sub="; ".join(f"{k}: {v}" for k, v in (s.get("info") or {}).items()))
     from .mailbox import same_email
     users, emails, told = {u.lower(): u for u in t["usernames"]}, {same_email(e): e for e in t["emails"]}, {}
@@ -211,6 +211,11 @@ def findings(d, t):
             add("page", y["url"], by, title=y.get("page_title") or y.get("title") or y["url"], sub=y.get("quote") or "", url=y["url"],
                 host=_host(y["url"]), date=y.get("date") or "", shows=y.get("shows") or [])
     return list(out.values())
+
+
+def on_platforms(fs):
+    """The platforms your accounts are on, by type. False and removed ones do not count."""
+    return platforms.breakdown([f for f in fs if f["kind"] in ("account", "google") and f["mark"] not in ("not", "gone")], _site)
 
 
 def _ids(t):
@@ -580,6 +585,13 @@ def make(d):
         for what, where in r["exposed"][:30]:
             text(what, "B", 10)
             text(", ".join(where[:12]) + (f" and {len(where) - 12} more" if len(where) > 12 else ""), "", 9.5, gap=1.5)
+
+    on = on_platforms(r["findings"])
+    if on["count"]:
+        head(f"Where the accounts are ({on['count']} {'platform' if on['count'] == 1 else 'platforms'})")
+        for k in on["types"]:
+            text(f"{k['name']} ({len(k['platforms'])})", "B", 10)
+            text(", ".join(x["name"] for x in k["platforms"][:60]) + (f" and {len(k['platforms']) - 60} more" if len(k["platforms"]) > 60 else ""), "", 9.5, gap=1.5)
 
     home = household.load() if not inc._person.get() else {"scan": None, "devices": []}
     if home["scan"] or home["devices"]:
