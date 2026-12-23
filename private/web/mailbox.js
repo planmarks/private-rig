@@ -23,8 +23,13 @@ function mbxWords(t) {  // =?utf-8?B?...?= -> text
 }
 const MBX_KEEP = 4, MBX_ROOM = 400000;  // mails for each website, and how much of one is read
 const mbxGet = (head, k) => new RegExp(`^${k}:[ \\t]*(.*)$`, "im").exec(head.replace(/\r?\n[ \t]+/g, " "))?.[1]?.trim() || "";
+function mbxDoc(html) {  // a mail as a page that is never shown. Its styles go first: the browser would report each one, and thousands of reports stop the page
+  const [top, ...rest] = html.split(/<style\b/i);
+  const plain = [top, ...rest.map((x) => { const end = x.search(/<\/style/i); return end < 0 ? "" : "<" + x.slice(end + 1); })].join("");
+  return new DOMParser().parseFromString(plain.replace(/([\s"'])style\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"']+)/gi, "$1"), "text/html");
+}
 function mbxHtml(html) {  // the words of a web page mail. Nothing in it is loaded or run: the page made here is never shown
-  const page = new DOMParser().parseFromString(html, "text/html");
+  const page = mbxDoc(html);
   page.querySelectorAll("script,style,head,title,template").forEach((x) => x.remove());
   for (const a of page.querySelectorAll("a[href]")) { const u = a.getAttribute("href").trim(); if (/^https?:/i.test(u) && !a.textContent.includes(u)) a.append(` ${u} `); }
   const out = [], walk = (n) => {
@@ -60,10 +65,12 @@ function mbxBody(head, body, deep = 0) {  // -> [plain, html]; body holds one le
   const text = set.decode(Uint8Array.from(raw, (c) => c.charCodeAt(0)));
   return /^text\/html/i.test(type) ? ["", text] : [text, ""];
 }
-function mbxText(head, bytes) {  // what a mail says, as plain text
+function mbxParts(head, bytes) {  // -> [plain, html]
   let body = "";
   for (let i = 0; i < bytes.length; i += 8192) body += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  const [plain, html] = mbxBody(head, body);
+  return mbxBody(head, body);
+}
+function mbxText(plain, html) {  // what a mail says, as plain text
   let text = plain;
   if (html && plain.trim().length <= 80) { const page = mbxHtml(html); if (page.trim().length > plain.trim().length) text = page; }  // some plain parts only say "this mail needs a newer program"
   if (/<(html|body|table|div)\b/i.test(text)) text = mbxHtml(text);
@@ -74,7 +81,7 @@ function mbxPlace(x, kind, date) {  // the mails to keep of one sender: the welc
   x.mails.push(m); x.mails.sort((a, b) => (rank(a) < rank(b) ? -1 : 1));
   return x.mails.splice(MBX_KEEP).includes(m) ? null : m;
 }
-function mbxMail(head, mine, found) {  // one mail's header lines
+function mbxMail(head, mine, found, subs) {  // one mail's header lines -> {m: the mail to keep, sub: the newsletter whose link is looked for in the text}
   const text = head.replace(/\r?\n[ \t]+/g, " "), get1 = (k) => mbxWords(new RegExp(`^${k}:[ \\t]*(.*)$`, "im").exec(text)?.[1]?.trim() || "");
   if (MBX_SKIP.test(get1("X-Gmail-Labels"))) return;
   const from = get1("From"), at = /([^\s<>"',;]+)@([a-z0-9.-]+\.[a-z0-9-]+)>?[^@]*$/i.exec(from);
@@ -95,17 +102,21 @@ function mbxMail(head, mine, found) {  // one mail's header lines
     const each = ["Delivered-To", "To"].map((k) => [...new Set(get1(k).toLowerCase().match(/[\w.+-]{1,64}@[a-z0-9.-]{3,120}/g) || [])]);
     Object.assign(m, { sender: from.slice(0, 400), subject: subject.slice(0, 1000), to: [...new Set(each.filter((l) => l.length === 1).flat())] });
   }
-  return m;
+  const sub = nwsHead(get1, text, { sender: (at[1] + "@" + at[2]).toLowerCase(), name: from.split("<")[0].replace(/["']/g, "").trim(), subject, day }, subs);
+  return m || sub ? { m, sub, day } : null;
 }
 async function mbxRead(file, emails, say) {  // a mailbox of any size, a few megabytes at a time
-  const mine = new Set(emails), found = new Map(), one = new TextDecoder("latin1"), utf = new TextDecoder("utf-8"), STEP = 4 << 20, start = /\nFrom \S.*\d\d:\d\d/g, blank = /\r?\n\r?\n/g;
+  const mine = new Set(emails), found = new Map(), subs = new Map(), one = new TextDecoder("latin1"), utf = new TextDecoder("utf-8"), STEP = 4 << 20, start = /\nFrom \S.*\d\d:\d\d/g, blank = /\r?\n\r?\n/g;
   let rest = new Uint8Array(0), head = false, mails = 0, want = null;  // want: the mail whose text is being read
   const take = (bytes) => { if (want && want.size < MBX_ROOM) { const b = bytes.slice(0, MBX_ROOM - want.size); want.parts.push(b); want.size += b.length; } };
   const close = () => {
     if (!want) return;
     const all = new Uint8Array(want.size); let n = 0;
     for (const b of want.parts) { all.set(b, n); n += b.length; }
-    try { want.m.text = mbxText(want.head, all); } catch { want.m.text = ""; }
+    let parts = ["", ""];
+    try { parts = mbxParts(want.head, all); } catch { /* a broken mail */ }
+    if (want.m) try { want.m.text = mbxText(...parts); } catch { want.m.text = ""; }
+    if (want.sub) try { nwsBody(want.sub, want.day, ...parts); } catch { /* no link then */ }
     want = null;
   };
   if (!/^\uFEFF?\s*From \S/.test(await file.slice(0, 2000).text())) throw new Error("That is not a mailbox file. It should end with .mbox. If you have a .zip file, unpack it first.");
@@ -126,8 +137,8 @@ async function mbxRead(file, emails, say) {  // a mailbox of any size, a few meg
       blank.lastIndex = i;
       const m = blank.exec(s);
       if (!m && !end && s.length - i < (2 << 20)) break;  // the header goes on in the next piece
-      const top = utf.decode(buf.subarray(i, m ? m.index : s.length)), keep = mbxMail(top, mine, found);
-      mails++; if (keep) want = { m: keep, head: top, parts: [], size: 0 };
+      const top = utf.decode(buf.subarray(i, m ? m.index : s.length)), keep = mbxMail(top, mine, found, subs);
+      mails++; if (keep) want = { ...keep, head: top, parts: [], size: 0 };
       i = m ? m.index : s.length; head = false;
       if (!m) break;
     }
@@ -136,7 +147,7 @@ async function mbxRead(file, emails, say) {  // a mailbox of any size, a few meg
     await new Promise((r) => setTimeout(r));
   }
   close();
-  return { mails, kept: [...found.values()].flatMap((x) => x.mails.map((m) => ({ host: x.host.slice(0, 200), ...m }))), items: [...found.values()].sort((a, b) => b.why.size - a.why.size || b.n - a.n).slice(0, 20000).map(({ mails: _, ...x }) => ({ ...x, name: x.name.slice(0, 200), host: x.host.slice(0, 200), why: [...x.why], to: [...x.to].slice(0, 50) })) };
+  return { mails, subs: nwsList(subs), kept: [...found.values()].flatMap((x) => x.mails.map((m) => ({ host: x.host.slice(0, 200), ...m }))), items: [...found.values()].sort((a, b) => b.why.size - a.why.size || b.n - a.n).slice(0, 20000).map(({ mails: _, ...x }) => ({ ...x, name: x.name.slice(0, 200), host: x.host.slice(0, 200), why: [...x.why], to: [...x.to].slice(0, 50) })) };
 }
 
 async function mbxSend(got, who) {  // the list of senders, then the mails in pieces that are not too large for one request
@@ -147,7 +158,7 @@ async function mbxSend(got, who) {  // the list of senders, then the mails in pi
     while (i < got.kept.length && size < 700000 && some.length < 4000) { size += got.kept[i].text.length + 1500; some.push(got.kept[i++]); }
     more = await post(incUrl("/mailbox/keep", who), { items: some });
   }
-  return { ...s, ...more };
+  return { ...s, ...more, subs: await nwsSend(got.subs, who) };
 }
 function mbxLetters(x, row) {  // "Read mails": they open below the row
   const name = `Read ${hhMany(x.kept, "mail")}`, b = incSmall(name, async () => {
@@ -199,12 +210,12 @@ function mbxPanel(d) {
     mbx.busy = true; mbx.stop = mbx.bad = false; pick.disabled = true; prog.hidden = stop.hidden = state.hidden = false; state.className = "hint"; state.textContent = "Reading…";
     try {
       const got = await mbxRead(f, d.targets.emails, (part, n) => { prog.value = part; state.textContent = `Reading, ${Math.round(part * 100)}%. ${incNum(n)} mails so far. Keep this page open.`; });
-      if (got) { const s = await mbxSend(got, who); mbx.note = `Finished. ${incNum(got.mails)} mails read, ${hhMany(s.sure, "website")} with an account.${s.users || s.emails ? ` In the mails: ${[s.users && hhMany(s.users, "new username"), s.emails && hhMany(s.emails, "email address", "email addresses") + " that " + (s.emails === 1 ? "is" : "are") + " not in the settings"].filter(Boolean).join(" and ")}. Look at them in the Dossier.` : ""} You can delete the mailbox file now: it holds all your mail.`; } else mbx.note = "Stopped. Nothing was saved.";
+      if (got) { const s = await mbxSend(got, who); mbx.note = `Finished. ${incNum(got.mails)} mails read, ${hhMany(s.sure, "website")} with an account, ${hhMany(got.subs.length, "subscription")} you can leave.${s.users || s.emails ? ` In the mails: ${[s.users && hhMany(s.users, "new username"), s.emails && hhMany(s.emails, "email address", "email addresses") + " that " + (s.emails === 1 ? "is" : "are") + " not in the settings"].filter(Boolean).join(" and ")}. Look at them in the Dossier.` : ""} You can delete the mailbox file now: it holds all your mail.`; } else mbx.note = "Stopped. Nothing was saved.";
     } catch (e) { mbx.note = e.message; mbx.bad = true; }
     mbx.busy = false;
-    if (who === incPerson && tab === "incognito") { await dosFresh(); $("inc-mailbox")?.replaceWith(mbxPanel(dos.d)); }
+    if (who === incPerson && tab === "incognito") { await dosFresh(); $("inc-mailbox")?.replaceWith(mbxPanel(dos.d)); nwsLoad(); }
   };
-  bar.append(pick, stop, file);
+  pick.id = "mbx-pick"; bar.append(pick, stop, file);
   if (r) bar.append(incSmall("Clear this list", async () => {
     if (!await question({ title: "Clear the list?", text: "The list of senders and the saved mails are deleted, and usernames found in them leave the dossier. Your marks stay, and you can read the mailbox again.", ok: "Clear", danger: true })) return;
     try { await post(incUrl("/mailbox/clear"), {}); mbx.note = ""; await dosFresh(); $("inc-mailbox")?.replaceWith(mbxPanel(dos.d)); } catch (e) { await question({ title: "Not cleared", text: e.message, ok: "OK" }); }

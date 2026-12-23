@@ -33,7 +33,7 @@ async function showIncognito() {
   box.append(incTop(d), incLive.box, incTiles(d), dossier);
   incLiveTiles(d.progress);
   if (charts) box.append(charts);
-  box.append(mbxPanel(d), incBrokers(d), ltrPanel(d), dlsPanel(d));
+  box.append(mbxPanel(d), nwsPanel(), incBrokers(d), ltrPanel(d), dlsPanel(d));
   if (!incPerson) box.append(cmpPanel(), hhPanel());  // your companies, and the home, which is everyone's and shown once
   // every finding, folded away: one line per check until it is opened
   all.id = "inc-details"; all.open = incShown.has("all") || !!incWaiting;
@@ -717,7 +717,7 @@ function incOwnBrowser(d) {
   t.onpaste = (ev) => {
     ev.preventDefault();
     const html = ev.clipboardData.getData("text/html"), text = ev.clipboardData.getData("text/plain");
-    let rows = html ? incReadLinks(new DOMParser().parseFromString(html, "text/html")) : [];  // a page read this way runs nothing and loads nothing
+    let rows = html ? incReadLinks(mbxDoc(html)) : [];  // a page read this way runs nothing and loads nothing
     if (!rows.length) rows = [...new Set(text.match(/https?:\/\/[^\s<>"›]+/g) || [])].slice(0, 60).map((url) => ({ url, title: "", text: "" }));
     incBring("Your browser", rows, msg);
   };

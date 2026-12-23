@@ -453,6 +453,23 @@ def maigret(b: Tool):
     return {"sites": [s for s in sites if s["url"].startswith("http")]}
 
 
+# ---------- newsletters
+
+class Leave(BaseModel):
+    url: str = Field(min_length=12, max_length=4000, pattern=r"^https://")
+
+
+@app.post("/unsubscribe")
+def unsubscribe(b: Leave):
+    """The one-click request of RFC 8058, as mail programs send it: a fixed text, no cookies, no redirects. why: "" if the sender took it."""
+    try:
+        fetch(b.url, headers={"Content-Type": "application/x-www-form-urlencoded"}, body=b"List-Unsubscribe=One-Click", kinds=("",), seconds=30)
+    except FetchError as e:
+        if e.status not in (201, 202, 204):
+            return {"why": str(e)[:200]}
+    return {"why": ""}
+
+
 class GEmail(BaseModel):
     email: str = Field(min_length=3, max_length=200, pattern=r"^[A-Za-z0-9._%+][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 

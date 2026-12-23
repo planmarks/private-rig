@@ -74,6 +74,7 @@ body.embed #qa > .hint { display:none; }
 .dos-type { border-top:1px solid var(--line); } .dos-type > summary { display:grid; grid-template-columns:minmax(120px,210px) 1fr auto; gap:2px 12px; align-items:center; min-height:46px; padding:8px 0; margin:0; color:var(--ink); }
 .dos-type .name { font-weight:550; } .dos-type .track { height:12px; } .dos-type .fill { display:block; height:100%; min-width:2px; background:var(--main); border-radius:0 4px 4px 0; } .dos-type .num { font-weight:600; font-variant-numeric:tabular-nums; min-width:2ch; text-align:right; }
 .dos-type > summary small { grid-column:1 / -1; color:var(--soft); font-weight:400; overflow-wrap:anywhere; } .dos-type .inc-row { flex-wrap:wrap; } .dos-type .inc-row > span:first-child { flex:1 1 260px; overflow-wrap:anywhere; } .dos-type .inc-row small { display:block; }
+.nws-find { max-width:280px; min-height:36px; margin:0; } .nws-tools { align-items:center; margin:10px 0; } .nws .inc-row[data-tag=done] > span:first-child { opacity:.65; } .nws progress[hidden] { display:none; }
 .mbx-mails { flex:1 1 100%; min-width:0; padding:4px 0 4px 14px; border-left:3px solid var(--line); } .mbx-mails article { margin:0 0 14px; overflow-wrap:anywhere; }
 .mbx-text { white-space:pre-wrap; max-height:320px; overflow:auto; margin-top:6px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font-size:.92rem; line-height:1.5; }
 .dos-n.open circle { fill:var(--solid); stroke:var(--k); stroke-dasharray:4 3; } .dos-n.open path { stroke:var(--k); }

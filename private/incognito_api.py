@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
-from . import company, delist, dossier, household, letters, mailbox, vault
+from . import company, delist, dossier, household, letters, mailbox, newsletters, vault
 from . import incognito as inc
 
 async def whose(person: str = ""):
@@ -394,6 +394,77 @@ def incognito_mailbox_read(b: Host):
 @api.post("/incognito/mailbox/clear")
 def incognito_mailbox_clear(_: Nothing):
     mailbox.clear()
+    return {"ok": True}
+
+
+# ---------- newsletters: which senders offer a way to unsubscribe, and leaving those you do not want
+
+class Subscription(BaseModel):
+    sender: str = Field(max_length=320)
+    to: str = Field("", max_length=320)
+    name: str = Field("", max_length=300)
+    subject: str = Field("", max_length=1000)
+    n: int = Field(ge=1, le=10_000_000)
+    first: str = DAY
+    last: str = DAY
+    at: str = DAY  # the day of the mail the link is from
+    forged: bool = False  # the mail server could not prove who sent it
+    post: str = Field("", max_length=4000)
+    link: str = Field("", max_length=4000)
+    mail: str = Field("", max_length=4000)
+
+
+class Subscriptions(BaseModel):
+    items: list[Subscription] = Field(max_length=5_000)
+
+
+SubIds = Annotated[list[Annotated[str, Field(max_length=16)]], Field(min_length=1, max_length=10_000)]
+
+
+class SubTag(BaseModel):
+    ids: SubIds
+    tag: Literal["", "keep", "unwanted"]
+
+
+class SubDone(BaseModel):
+    ids: SubIds
+    done: bool
+
+
+class SubLeave(BaseModel):
+    ids: Annotated[list[Annotated[str, Field(max_length=16)]], Field(min_length=1, max_length=10)]
+
+
+@api.get("/incognito/subs")
+def subs_state():
+    return newsletters.state()
+
+
+@api.post("/incognito/subs")
+def subs_add(b: Subscriptions):
+    return newsletters.add([x.model_dump() for x in b.items])
+
+
+@api.post("/incognito/subs/tag")
+def subs_tag(b: SubTag):
+    newsletters.tag(b.ids, b.tag)
+    return {"ok": True}
+
+
+@api.post("/incognito/subs/done")
+def subs_done(b: SubDone):
+    newsletters.done(b.ids, b.done)
+    return {"ok": True}
+
+
+@api.post("/incognito/subs/leave")
+def subs_leave(b: SubLeave):
+    return {"said": newsletters.leave(b.ids)}
+
+
+@api.post("/incognito/subs/clear")
+def subs_clear(_: Nothing):
+    newsletters.clear()
     return {"ok": True}
 
 

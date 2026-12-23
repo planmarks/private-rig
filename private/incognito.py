@@ -218,8 +218,9 @@ def remove_member(pid):
             _given[:] = [g for g in _given if g[0] != pid]
             biz._write(_family_file(), json.dumps([m for m in family() if m["id"] != pid], ensure_ascii=False, indent=1))
             _file().unlink(missing_ok=True)
-            from . import mailbox
+            from . import mailbox, newsletters
             mailbox._file().unlink(missing_ok=True)
+            newsletters._file().unlink(missing_ok=True)
 
 
 def parts():

@@ -923,6 +923,7 @@ After 5 wrong tries it waits a minute. If you forget the vault password, nobody 
 | Google accounts behind your emails | Each email, to Google, through GHunt. Only after you sign GHunt in (below). Shows what others can see: name, picture, Maps reviews, public calendar. |
 | Pages that mention you | Your name (also with your words, and held to the sites you list), other names, emails, phone numbers and usernames, to DuckDuckGo; your names and emails also to Bing News. Your name and other names to Apple's podcast directory. With your own key, the searches with your name also go to Serper or Brave. Each page found is then opened like in a browser; the page is not told what is looked for. |
 | Old copies of removed pages | The address of each page you marked **Removed**, to the Internet Archive, to see if it still shows an old copy. |
+| Newsletters | Only when you press Unsubscribe: the unsubscribe request, to the address the sender gave in its mail. |
 | Data brokers | Nothing is sent. A list of about 30 companies with search and removal links, where you note what you found, and ready letters that you send yourself. |
 
 My Space has no internet, so the online part runs in a small helper, `local-ai-check` (port 8082, this computer only).
@@ -1055,6 +1056,28 @@ wrote about a password or a sign-in. The longest silent ones come first.
 - A list made by an older version has no mails or no email addresses in it. Read the mailbox again to get them; your marks stay.
 - Spam and your own sent mail are skipped in a Gmail export. A false mail can still look real, so open the website yourself, not from the mail.
 - Words are recognised in English, Estonian, Russian and Finnish, with a few in German, Swedish and French. Other senders are listed separately.
+
+### Newsletters
+When the mailbox file is read under **Forgotten accounts**, Incognito also lists every sender that lets you unsubscribe, below it under **Newsletters**. A list read before this
+was added has none, so read the mailbox once more.
+
+1. Tag each sender **Keep** or **Unwanted**. With the search box you can tag all senders that fit at once.
+2. Press **Unsubscribe from all unwanted**, or the button next to one sender.
+3. Go through what is left under **Unwanted**: open the page or send the mail, then press **I did it**.
+
+| Way | What happens |
+|---|---|
+| Automatic | The sender takes the standard one-click request (RFC 8058), as the button in Gmail does. My Space asks the online helper to send it, only when you press the button |
+| On their page | The sender only has a link. You open it and confirm there |
+| By mail | The sender wants a mail. It opens ready in your mail program, and you send it, from the address that gets the newsletter |
+
+- "Accepted" means the sender's server took the request, not that the mails have stopped. They get 10 days. If you later read a newer mailbox file and they still wrote after that,
+  they are back under **Unwanted**.
+- Do not unsubscribe from senders you never dealt with: it tells them that somebody reads your address. Mark them as spam. Mails in Gmail's Spam and Trash are skipped, and nothing is sent
+  automatically if your mail server marked the newest mail as not proven to be from its sender (DKIM).
+- One sender address counts as one subscription, for each of your addresses. If a company sends several newsletters from one address, the link of the newest mail is used.
+- Links in the text are recognised by words in English, Estonian, Russian, Finnish, German, Swedish and French. Up to 8 mails of a sender without a standard link are looked through.
+- The links hold a code that belongs to you. They are in a hidden file in **About me**, not encrypted, and are only sent to the sender's own address. **Clear this list** deletes them.
 
 ### My companies online
 Takes the domains from the companies in **Settings** (website or email; Gmail and the like are left out) and shows what strangers can find: forgotten or internal
