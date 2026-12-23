@@ -6,7 +6,7 @@ const incWhen = (t) => (t ? new Date(t * 1000).toLocaleString("en-GB", { dateSty
 const incLink = (text, url) => { const a = el("a", text, "inc-pill"); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; };
 const incSmall = (text, fn, cls = "") => btn(text, fn, ("small " + cls).trim());
 const incNum = (n) => Number(n || 0).toLocaleString();
-const INC_ORDER = ["passwords", "breaches", "google", "usernames", "accounts", "mentions"];  // results first, by how much they matter
+const INC_ORDER = ["passwords", "stealers", "breaches", "google", "usernames", "accounts", "mentions", "copies"];  // results first, by how much they matter
 
 // Whose results are shown: "" is you, otherwise a family member. Every request says whose it is.
 let incPerson = "", incFamily = [], incSetTab = "";  // incSetTab: the open tab of the settings
@@ -33,8 +33,8 @@ async function showIncognito() {
   box.append(incTop(d), incLive.box, incTiles(d), dossier);
   incLiveTiles(d.progress);
   if (charts) box.append(charts);
-  box.append(incBrokers(d));
-  if (!incPerson) box.append(hhPanel());  // the home is everyone's, and shown once
+  box.append(mbxPanel(d), incBrokers(d), ltrPanel(d));
+  if (!incPerson) box.append(cmpPanel(), hhPanel());  // your companies, and the home, which is everyone's and shown once
   // every finding, folded away: one line per check until it is opened
   all.id = "inc-details"; all.open = incShown.has("all") || !!incWaiting;
   if (incWaiting) incShown.add("mentions");
@@ -190,11 +190,14 @@ function incPoll(running) {  // often while checks run; now and then otherwise, 
 const INC_LIVE = {  // short name and icon (24 x 24, lines) of each check, in the order they run
   passwords: ["Passwords", "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"],
   breaches: ["Leaks", "M12 4 21 20H3zM12 10v4M12 17v.1"],
+  stealers: ["Computers", "M4 5h16v11H4zM2 20h20M9 8l6 5M15 8l-6 5"],
   accounts: ["Email traces", "M3 6h18v12H3zM3 7l9 6 9-6"],
   usernames: ["Usernames", "M12 12m-3.5 0a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M15.5 8.5V13a2.5 2.5 0 0 0 5 0v-1a8.5 8.5 0 1 0-3.5 6.9"],
   google: ["Google", "M19 8a8 8 0 1 0 1 4h-7"],
   mentions: ["Pages", "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"],
+  copies: ["Old copies", "M4 7h16v13H4zM3 4h18v3H3zM9 12h6"],
 };
+const INC_SLICE = 360 / Object.keys(INC_LIVE).length;  // each check's part of the radar
 const INC_ICONS = { look: "M10.5 10.5m-6.5 0a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M15.5 15.5 21 21", done: "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M8 12l3 3 5-6",
   radar: "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 12V3" };
 const incSvg = (tag, at, ...kids) => { const x = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in at) x.setAttribute(k, at[k]); x.append(...kids); return x; };
@@ -215,7 +218,7 @@ const incLive = (() => {
   L.icons = {}; L.bars = {};
   const bars = el("div", undefined, "inc-live-bars");
   Object.entries(INC_LIVE).forEach(([k, [name, path]], i) => {
-    const [x, y] = incTurn(i * 60 + 30, 95), ic = incSvg("svg", { x: x - 9, y: y - 9, width: 18, height: 18, viewBox: "0 0 24 24", class: "inc-ico" }, incSvg("path", { d: path }));
+    const [x, y] = incTurn((i + 0.5) * INC_SLICE, 95), ic = incSvg("svg", { x: x - 9, y: y - 9, width: 18, height: 18, viewBox: "0 0 24 24", class: "inc-ico" }, incSvg("path", { d: path }));
     svg.append(ic); L.icons[k] = ic;
     const b = el("div"), track = el("span", undefined, "track"), fill = el("span", undefined, "fill"); track.append(fill); b.append(track, el("span", name)); bars.append(b); L.bars[k] = [b, fill];
   });
@@ -240,7 +243,7 @@ function incLiveCard(icon, tone, what, title, text, url, pop) {
 }
 
 function incLiveDot(e, ping) {
-  const i = Object.keys(INC_LIVE).indexOf(e.part), n = incLive.dots.childNodes.length, [cx, cy] = incTurn(i * 60 + 30 + (n * 37) % 46 - 23, 22 + (n * 23) % 52);
+  const i = Object.keys(INC_LIVE).indexOf(e.part), n = incLive.dots.childNodes.length, [cx, cy] = incTurn((i + 0.5) * INC_SLICE + (n * 37) % 34 - 17, 22 + (n * 23) % 52);
   if (i < 0) return;
   const g = incSvg("g", { class: e.bad ? "bad" : "" }, incSvg("circle", { cx, cy, r: 4.5 }));
   if (ping) g.prepend(incSvg("circle", { cx, cy, r: 4.5, class: "ping" }));
@@ -283,8 +286,8 @@ function incLiveHead() {
   }
   if (busy) return;
   const t = L.tally, bit = (n, one, many) => (n ? [`${n} ${n === 1 ? one : many}`] : []), skipped = (g.parts || []).filter((p) => p.state === "skipped").length;
-  const text = [...bit(t.passwords, "password to change", "passwords to change"), ...bit(t.breaches, "leak", "leaks"), ...bit((t.accounts || 0) + (t.usernames || 0) + (t.google || 0), "account", "accounts"),
-    ...bit(t.mentions, "page or podcast", "pages and podcasts"), ...bit(skipped, "check skipped", "checks skipped")].join(" · ");
+  const text = [...bit(t.passwords, "password to change", "passwords to change"), ...bit(t.stealers, "infected computer", "infected computers"), ...bit(t.breaches, "leak", "leaks"), ...bit((t.accounts || 0) + (t.usernames || 0) + (t.google || 0), "account", "accounts"),
+    ...bit(t.mentions, "page or podcast", "pages and podcasts"), ...bit(t.copies, "old copy", "old copies"), ...bit(skipped, "check skipped", "checks skipped")].join(" · ");
   incLiveCard(INC_ICONS.done, "done", "Done", all ? things(all) : "Nothing new found", text || "Details are below");
 }
 
@@ -325,6 +328,7 @@ function incTiles(d) {
   const count = (st) => b.filter((x) => x.status === st).length;
   const tiles = [
     ["passwords", "Leaked passwords", s.passwords, r.passwords && `of ${incNum(s.passwords_total)} in the vault`, true],
+    ["stealers", "Infected computers", s.stealers, r.stealers && "whose passwords a virus copied", true],
     ["breaches", "Leaks with your emails", s.breaches, r.breaches && "known data breaches", true],
     ["google", "Public Google accounts", s.google, r.google && "behind your emails", null],
     ["usernames", "Accounts found", s.accounts, (r.usernames || r.accounts) && "with your usernames or emails", null],
@@ -332,7 +336,7 @@ function incTiles(d) {
   ];
   const box = el("div", undefined, "inc-tiles");
   for (const [k, label, v, sub, upBad] of tiles) {
-    if (k === "passwords" && !d.parts.passwords) continue;
+    if (/^(passwords|stealers)$/.test(k) && !d.parts[k]) continue;
     const done = !!r[k === "usernames" ? (r.usernames ? "usernames" : "accounts") : k];
     const t = el("button", undefined, "inc-tile");
     t.type = "button"; t.dataset.k = k;
@@ -481,6 +485,7 @@ function incStack(d) {  // one bar, a segment per status, with a legend: never c
 
 // ---------- the findings, one panel per check
 
+const incComputer = (email, c) => "stealer/" + [email, c.date, c.computer, c.virus].join("|");
 function incPartNote(k, d) {
   const r = d.results[k], left = r ? dosLeft(k, d) : 0;
   return !r ? "Not checked yet" : (left ? `${left} to look at · ` : "") + incWhen(r.time);
@@ -518,6 +523,23 @@ function incPart(k, name, r, d) {
     p.append(el("p", bad.length ? `${bad.length} of ${items.length} passwords are in known leaks. Change them, and do not use them anywhere.` : `None of your ${items.length} passwords is in the known leaks.`, bad.length ? "error" : ""));
     some(p, bad.map((x) => dosRow(row(x.where, `Seen ${incNum(x.count)} times in leaks`, dosButtons("password/" + x.where)), "password/" + x.where)));
   }
+  if (k === "stealers") {
+    p.append(el("p", "From Hudson Rock, which collects what password-stealing viruses copied. Only your emails are sent to it.", "hint inc-src"));
+    for (const x of items) {
+      if (!x.computers.length) p.append(row(x.email, "Not among the computers it knows."));
+      for (const c of x.computers) p.append(dosRow(row(c.computer || "Unknown computer", [x.email, incDate(c.date) && "infected " + incDate(c.date), c.system, c.virus && "virus " + c.virus, c.sites + c.work > 0 && `passwords of about ${incNum(c.sites + c.work)} sites`].filter(Boolean).join(" · "), dosButtons(incComputer(x.email, c))), incComputer(x.email, c)));
+    }
+    p.append(incLink("Hudson Rock", "https://www.hudsonrock.com/free-tools"));
+  }
+  if (k === "copies") {
+    p.append(el("p", "When a page is marked Removed, this looks whether the Internet Archive (web.archive.org) still shows an old copy of it.", "hint inc-src"));
+    if (!items.length) p.append(el("p", "No page is marked Removed yet."));
+    for (const x of [...items].sort((a, b) => !!b.found - !!a.found)) {
+      const now = d.copies.includes(x.url), wait = d.asks.some((b) => b.copy === x.url && b.status === "asked");
+      p.append(row(x.title, x.found ? `Copies from ${incDate(x.first)} to ${incDate(x.last)}${wait ? " · letter sent" : ""}` : x.found === false ? "No copy" : "The Archive did not answer. Check again later.",
+        ...(x.found ? [...(now && !wait ? [incSmall("Letter to the Archive", () => ltrWrite("erase", null, { copy: x.url }), "main")] : []), incLink("Open the copy", x.link)] : [])));
+    }
+  }
   if (k === "breaches") for (const x of items) {
     p.append(el("h3", `${x.email}: ${x.breaches.length ? x.breaches.length + " leaks" : "no known leaks"}`), el("p", "Source: " + x.source, "hint inc-src"));
     some(p, [...x.breaches].sort((a, b) => String(b.date).localeCompare(String(a.date)))
@@ -525,6 +547,8 @@ function incPart(k, name, r, d) {
   }
   if (k === "accounts") for (const x of items) {
     p.append(el("h3", x.email));
+    if (x.checked) p.append(el("p", x.checked + ". Site checks that would message you, or that pose as a browser to get past a site's protection, are left out.", "hint inc-src"));
+    if (x.error) p.append(el("p", x.error, "error"));
     for (const a of x.accounts) p.append((a.found === true ? dosRow : (z) => z)(row(a.site, (a.found === true ? "Found" : a.found === false ? "Not found" : "Not sure") + (a.count ? ` (${a.count})` : ""), ...(a.found === true ? [dosButtons("account/" + a.url), incTopic("account/" + a.url, a.site)] : []), incLink("Open", a.url)), "account/" + a.url));
   }
   if (k === "usernames") for (const x of items) {
@@ -747,7 +771,6 @@ function incBrokers(d) {
   title.append(el("h2", "Data brokers"), el("p", incPerson ? `Search, and if ${incFirst()} is there, send the letter. It is written in ${incFirst()}'s name. The time they have to answer is counted here.` : "Search, and if you are there, send the letter. The time they have to answer is counted here.", "hint"));
   const acts = el("div", undefined, "inc-bar"), mine = d.brokers.filter((b) => b.status === "found"), late = d.brokers.filter((b) => b.late);
   if (mine.length > 1) acts.append(incSmall(`Write to all ${mine.length}`, () => ltrAll(mine), "main"));
-  acts.append(incSmall("Letter to another website", () => ltrWrite("erase")));
   head.append(title, acts);
   p.append(head);
   if (late.length) p.append(el("p", `${late.length === 1 ? "1 company has" : late.length + " companies have"} not answered in time.`, "error"));
@@ -801,7 +824,9 @@ function incSettingsTab(d) {
   const f = fields(p, [["auto", "Check again every week", { type: "checkbox", note: "Passwords only while the vault is open." }],
     ["sherlock", "Sherlock for usernames (about 400 sites)", { type: "checkbox" }],
     ["maigret", "Maigret for usernames (500 sites)", { type: "checkbox" }],
-    ["maigret_all", "Maigret: all of about 3,000 sites", { type: "checkbox", note: "Much slower, more wrong hits." }],
+    ["maigret_all", "Maigret: all of its over 10,000 sites", { type: "checkbox", note: "Much slower, more wrong hits." }],
+    ["userscanner", "user-scanner for emails (about 150 sites)", { type: "checkbox", note: "Asks each site if the email has an account there. The sites see your email." }],
+    ["hudson", "Hudson Rock: did a virus copy my passwords?", { type: "checkbox", note: "Your emails are sent to this security company, which may keep them." }],
     ["hibp_key", "Have I Been Pwned key (optional)", { type: "password", max: 100, note: d.settings.hibp ? "A key is saved. Leave empty to keep it." : "Without a key, the free XposedOrNot checks your emails." }]],
   { auto: d.settings.auto, ...tl });
   f.inputs.hibp_key.autocomplete = "off";
@@ -819,14 +844,15 @@ function incSettingsTab(d) {
   { ...pg, names: pg.names.join("\n"), words: pg.words.join("\n"), sites: pg.sites.join("\n") });
   g.inputs.search_key.autocomplete = "off";
   p.append(el("p", has === null ? "The online check helper is not running." :
-    ["Sherlock", "Maigret", "GHunt"].map((n) => `${n} ${has[n.toLowerCase()] ? "✓" : "not installed"}`).join(" · ") +
+    ["Sherlock", "Maigret", "GHunt", "user-scanner"].map((n) => `${n} ${has[n.toLowerCase().replace("-", "")] ? "✓" : "not installed"}`).join(" · ") +
     (has.ghunt ? (has.ghunt_signed_in ? " · GHunt signed in" : " · GHunt not signed in (see the README)") : ""), "hint"));
   const tools = el("div", undefined, "inc-bar");
   tools.append(incSmall("Save settings", async () => {
     const v = f(), w = g();
     try {
       await post(incUrl("/settings"), { search_key: w.search_key || null,
-        pages: { region: w.region, service: w.service, podcasts: w.podcasts, profile: w.profile ?? true, names: rows(w.names), words: rows(w.words || ""), sites: rows(w.sites) }, auto: v.auto, hibp_key: v.hibp_key || null, tools: { sherlock: v.sherlock, maigret: v.maigret, maigret_all: v.maigret_all } });
+        pages: { region: w.region, service: w.service, podcasts: w.podcasts, profile: w.profile ?? true, names: rows(w.names), words: rows(w.words || ""), sites: rows(w.sites) }, auto: v.auto, hibp_key: v.hibp_key || null, tools: { sherlock: v.sherlock, maigret: v.maigret, maigret_all: v.maigret_all, userscanner: v.userscanner, hudson: v.hudson } });
+      const now = await get(incUrl("")); document.querySelector(".inc-tiles")?.replaceWith(incTiles(now));  // a check switched off takes its number along
       msg.textContent = "Saved."; msg.className = ""; f.inputs.hibp_key.value = g.inputs.search_key.value = "";
     } catch (e) { msg.textContent = e.message; msg.className = "error"; }
   }, "main"));

@@ -733,7 +733,7 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | Password vault (encrypted), Incognito results | `knowledge/me/.password-vault`, `knowledge/me/.incognito.json`; family: `.incognito-family.json` and `.incognito-<id>.json` in the same folder |
 | Keys for the Incognito check helper and the home network check | `/etc/local-ai/check.key`, `/etc/local-ai/lan.key` (root only) |
 | Home network and smart home devices | `knowledge/me/.incognito-home.json` |
-| Sherlock, Maigret, GHunt | `/opt/local-ai/osint`; GHunt's sign-in and Maigret's site list in `/var/lib/local-ai-check` |
+| Sherlock, Maigret, GHunt, user-scanner, theHarvester, SpiderFoot | `/opt/local-ai/osint`; GHunt's sign-in and Maigret's site list in `/var/lib/local-ai-check` |
 
 The main program cannot see `knowledge` or `invoices`, because it reads web pages.
 
@@ -763,6 +763,8 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Speech models are downloaded once from Hugging Face, the first time you use each.
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Incognito (only when you run it): see below for what goes where. Passwords never leave the computer.
+- Incognito's company check (only when you run it): your company's domain goes to public lists of certificates, web archives, name servers, code sites and
+  key servers. A mailbox you choose for "Forgotten accounts" is read in the browser and goes nowhere.
 - Incognito's home part: a smart home device's maker and model go to the NVD (nvd.nist.gov). CISA's list of attacked flaws is downloaded whole, so
   CISA does not learn what you own. "Look from the internet" uses ipify.org and Shodan's InternetDB, which see your internet address. "Find my Wi-Fi on
   the public map" sends your Wi-Fi's BSSID and your WiGLE key to WiGLE. What is found on your
@@ -915,15 +917,17 @@ After 5 wrong tries it waits a minute. If you forget the vault password, nobody 
 |---|---|
 | Passwords in leaks | The first 5 letters of each password's SHA-1 fingerprint, to Have I Been Pwned. Never the password. Needs the vault open. |
 | Emails in leaks | Each email, to XposedOrNot (free), or to Have I Been Pwned if you add a paid key. |
-| Where your emails show | Gravatar (a fingerprint of the email) and GitHub's commit search. |
-| Accounts with your usernames | Each username, to about 35 sites, plus Sherlock (about 400 sites) and Maigret (500, or all of about 3,000). 12 big sites that block checks get links to check yourself. |
+| Infected computers | Each email, to Hudson Rock, a security company that collects what password-stealing viruses copied. Shows the computer, the date and the virus, never a password. It may keep the emails; switch it off in the settings if you do not want that. |
+| Where your emails show | Gravatar (a fingerprint of the email) and GitHub's commit search. With user-scanner also each email to about 150 sites, which are asked if it has an account. Checks that would message you, or that pose as a browser to get past a site's protection, are left out, and so are adult sites. |
+| Accounts with your usernames | Each username, to about 35 sites, plus Sherlock (about 400 sites) and Maigret (500, or all of its over 10,000). 12 big sites that block checks get links to check yourself. |
 | Google accounts behind your emails | Each email, to Google, through GHunt. Only after you sign GHunt in (below). Shows what others can see: name, picture, Maps reviews, public calendar. |
 | Pages that mention you | Your name (also with your words, and held to the sites you list), other names, emails, phone numbers and usernames, to DuckDuckGo; your names and emails also to Bing News. Your name and other names to Apple's podcast directory. With your own key, the searches with your name also go to Serper or Brave. Each page found is then opened like in a browser; the page is not told what is looked for. |
+| Old copies of removed pages | The address of each page you marked **Removed**, to the Internet Archive, to see if it still shows an old copy. |
 | Data brokers | Nothing is sent. A list of about 30 companies with search and removal links, where you note what you found, and ready letters that you send yourself. |
 
 My Space has no internet, so the online part runs in a small helper, `local-ai-check` (port 8082, this computer only).
-It has internet but cannot see any files, and only My Space has its key. Sherlock, Maigret and GHunt are free open-source
-programs; the installer puts each in its own folder under `/opt/local-ai/osint`, and they run inside the same helper.
+It has internet but cannot see any files, and only My Space has its key. Sherlock, Maigret, GHunt, user-scanner, theHarvester
+and SpiderFoot are free open-source programs; the installer puts each in its own folder under `/opt/local-ai/osint`, and they run inside the same helper.
 Choose which ones to use in Incognito's settings.
 
 ### Live view
@@ -948,8 +952,8 @@ To learn which of your passwords leaked, put them in the password vault and run 
 
 To learn exactly what a company lost about you, press **Ask what leaked** next to the leak, on the map or in the report. The letter names the breach, asks for
 a copy of your data (Article 15 of the GDPR) and asks which of it leaked and how passwords were protected. Only your name and the emails that were in that
-leak are ticked. Find the company's privacy address on its website, write it in, and send the letter from your own mail program. The deadline of these
-letters is not counted by Incognito. Leaks that are lists from many places have no button, because there is no company to ask.
+leak are ticked. Find the company's privacy address on its website, write it in, send the letter from your own mail program and press **I sent it**.
+The deadline is counted under **Letters to other websites**. Leaks that are lists from many places have no button, because there is no company to ask.
 
 - **Dossier > Map** draws the person, their details, and the accounts, leaks and pages each one led to. Filled circles are marked correct,
   dashed ones are not looked at yet. Blue dashed lines are connections Incognito worked out itself: the same company in a leak and an
@@ -995,8 +999,43 @@ mail program** fills in a new email there, and you press Send. Without a mail pr
   yourself and it is remembered.
 - American people-search sites may say that the GDPR does not bind them. Their own removal form (**Removal**) is usually quicker. Public registers and
   credit companies may keep what the law lets them keep, but must tell you why.
-- **Letter to another website** writes the same letter for any site, and the report's page tasks fill in the page's address.
 - Read the letters before you send them. They are not legal advice.
+
+### Letters to other websites
+**Write a letter** does the same for any website or company. Pages in the report, leaks, forgotten accounts and old copies have their own button, which fills in
+the address. Press **I sent it** after sending: the letter is listed here with its deadline, and the reminder and the complaint come as above. **They did it**
+closes it, and so does marking the page or account **Removed**.
+
+### Old copies of removed pages
+A page that was taken down may still be in the Internet Archive. The check looks for each page you marked **Removed**, and **Letter to the Archive** asks to
+exclude the copies. The Archive looks at each request and promises nothing beforehand, so no complaint is offered after the reminder.
+
+### Forgotten accounts
+Your old mail knows where you once signed up. Incognito reads a copy of your mailbox and lists the websites that welcomed you, asked you to confirm your email, or
+wrote about a password or a sign-in. The longest silent ones come first.
+
+1. Gmail: open [takeout.google.com](https://takeout.google.com/), press **Deselect all**, tick only **Mail**, and create the export. The link can take hours.
+   Other mail: add the account to Thunderbird, which keeps each folder as a mailbox file.
+2. Unpack the `.zip`. The file ends with `.mbox`.
+3. In Incognito press **Choose the mailbox file**. Large mailboxes are fine; keep the page open until it says **Finished**.
+4. Mark what is still yours as **Correct**, and use **Deletion letter**, or delete the account on the site itself.
+5. Delete the export. It holds all your mail.
+
+- The file is read in the browser. Only the senders' names, dates and numbers are saved, never a subject or a text.
+- Spam and your own sent mail are skipped in a Gmail export. A false mail can still look real, so open the website yourself, not from the mail.
+- Words are recognised in English, Estonian, Russian and Finnish, with a few in German, Swedish and French. Other senders are listed separately.
+
+### My companies online
+Takes the domains from the companies in **Settings** (website or email; Gmail and the like are left out) and shows what strangers can find: forgotten or internal
+addresses, public work emails, domains that look almost the same, and public code that names you. Your own website is not opened or tested. The first time you
+confirm that the domain is yours. It can take 20 minutes for each. Press **It is fine** for what is meant to be public; the next check marks what is new.
+
+It uses two programs that the installer adds, and works with either one:
+
+| Program | Note |
+|---|---|
+| theHarvester 4.11.1 | Needs Python 3.12 or newer, which the laptop has. Only its public lists are used |
+| SpiderFoot | Its last change was in November 2023. It needs old parts, so it gets a Python 3.11 of its own and runs only inside the helper, which sees no files |
 
 ### Home network and devices
 In Incognito, below Data brokers, when your own results are shown. It belongs to the whole home, and its tasks are in your own report.

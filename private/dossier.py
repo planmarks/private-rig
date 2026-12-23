@@ -10,7 +10,7 @@ from datetime import date, datetime
 from urllib.parse import urlsplit
 
 from . import business as biz
-from . import files, household, letters, pdf
+from . import company, files, household, letters, pdf
 from . import incognito as inc
 
 ERASE = "https://reportcontent.google.com/forms/rtbf"  # Google's form for the right to be forgotten in the EU
@@ -116,6 +116,10 @@ def findings(d, t):
         for b in x.get("breaches", []):
             add("leak", b["name"], ["email:" + x["email"]], title=b["name"], sub=", ".join(b.get("data") or []), date=str(b.get("date") or ""),
                 data=b.get("data") or [], host=str(b.get("domain") or "").lower())
+    for x in items("stealers"):
+        for c in x["computers"]:
+            add("stealer", "|".join((x["email"], *inc.stealer_key(c))), ["email:" + x["email"]], title=c["computer"] or "Unknown computer", date=c["date"], system=c["system"],
+                sub=", ".join(s for s in (f"virus {c['virus']}" if c["virus"] else "", c["system"], f"passwords of about {c['sites'] + c['work']} sites" if c["sites"] + c["work"] else "") if s))
     for x in items("google"):
         if x.get("found"):
             add("google", x["email"], ["email:" + x["email"]], title=x.get("name") or x["email"], sub="Public Google account", url=x.get("maps") or "",
@@ -129,6 +133,11 @@ def findings(d, t):
             if s.get("found") is True:
                 add("account", s["url"], ["user:" + x["username"]], title=s["site"], url=s["url"], host=_host(s["url"]), info=s.get("info") or {},
                     sub="; ".join(f"{k}: {v}" for k, v in (s.get("info") or {}).items()))
+    for x in items("mailbox"):
+        u = "https://" + x["host"]
+        if x["sure"] or marks.get("account/" + u):
+            f = add("account", u, ["email:" + e for e in x["emails"] or t["emails"][:1]], title=x["name"] or x["host"], url=u, host=x["host"], info={}, sub=f"Wrote to you from {x['first'][:4]} to {x['last'][:4]}")
+            f["last"] = x["last"]
     ids = _ids(t)
     for x in items("mentions"):
         q = x["query"].lower()
@@ -166,7 +175,7 @@ def mark(keys, value):
         d = inc.load()
         pages = {x["url"] for x in inc._rows(d["results"].get("mentions"))}
         what = {f["key"]: f for f in findings(d, inc.targets())}
-        known = set(what) | {_key("page", u) for u in pages} | {x["key"] for x in d["removed"].values()}
+        known = set(what) | {_key("page", u) for u in pages} | {x["key"] for x in d["removed"].values()} | {"account/https://" + x["host"] for x in (d["results"].get("mailbox") or {}).get("items", [])}
         if not keys or not set(keys) <= known:
             raise files.Bad("That finding is not in the list any more.")
         for key in keys:
@@ -174,6 +183,7 @@ def mark(keys, value):
             d["marks"].pop(k, None)
             d["back"].pop(k, None)
             was = d["removed"].pop(k, None)
+            letters.marked(d, key, (what.get(key) or was or {}).get("url") or (k if key != k else ""), value == "gone")
             if value:
                 d["marks"][k] = value
             if value == "gone":
@@ -203,7 +213,7 @@ def graph(d, t=None):
     """{nodes, edges, more}: the person, their details, the findings, and why two things are connected."""
     t = t or inc.targets()
     all_ = [f for f in findings(d, t) if f["mark"] not in ("not", "gone") and f["kind"] != "password"]
-    order = {"google": 0, "leak": 1, "account": 2, "page": 3}
+    order = {"stealer": 0, "google": 0, "leak": 1, "account": 2, "page": 3}
     all_.sort(key=lambda f: (f["mark"] != "me", order[f["kind"]]))
     rows, more = all_[:160], max(0, len(all_) - 160)
     ids = {i["id"]: i for i in _ids(t)}
@@ -305,6 +315,13 @@ def report(d, t=None):
             steps += ["Do not trust messages that say they come from this company.", "If you do not use the account, delete it."]
             task(f["key"], 1 if urgent else 3, f"{name}: act on the leak" + (f" of {f['date'][:4]}" if f["date"][:4].isdigit() else ""),
                  "Leaked: " + (f["sub"] or "not known") + ".", steps, site)
+        elif f["kind"] == "stealer":
+            when = f" on {'/'.join(reversed(f['date'].split('-')))}" if re.fullmatch(r"\d{4}-\d\d-\d\d", f["date"]) else ""
+            shown("saved passwords and sign-ins", f"computer {name}")
+            task(f["key"], 1, f"A virus copied the passwords of the computer {name}", f"It was infected{when} ({f['sub']}). {f['by'][0].split(':', 1)[1]} was among the sign-ins it took.",
+                 ["Find out which computer it was. Do all of this on another, clean device.", "Reinstall that computer if it is still in use. A virus scan alone can miss it.",
+                  "Change every password that was saved on it: email and bank first.", "Sign out everywhere in your email, Google and social accounts. A stolen sign-in works without the password.",
+                  "Turn on two-step sign-in."])
         elif f["kind"] == "google":
             if f["calendar"]:
                 task(f["key"] + "/calendar", 1, "Make the Google calendar private", "Anyone can see it.",
@@ -314,6 +331,10 @@ def report(d, t=None):
                      ["In Google Maps, open your contributions and delete what you do not want seen.", "Or restrict your profile in Maps' settings."], f["url"])
             task(f["key"], 3, "Check what the Google account shows", f"{f['by'][0].split(':', 1)[1]} leads to “{name}”.",
                  ["Choose what others see: name, picture, birthday."], "https://myaccount.google.com/profile")
+        elif f["kind"] == "account" and f.get("last"):
+            old = f["last"] < date.fromtimestamp(time.time() - 2 * 365 * 86400).isoformat()
+            task(f["key"], 2 if old else 3, f"{name}: delete the account if you do not use it", f"Its last mail to you is from {'/'.join(reversed(f['last'].split('-')))}." + (" You may have forgotten it." if old else ""),
+                 ["Sign in and delete the account in its settings. Use “forgot password” if you need to.", "If that is not possible, send the deletion letter in Incognito."], f["url"])
         elif f["kind"] == "account":
             task(f["key"], 3, f"{name}: keep it private or delete it", "The account can be found with " + _by(f) + ".",
                  ["If you use it, check what strangers can see.", "If you do not, delete the account."], f["url"])
@@ -324,8 +345,8 @@ def report(d, t=None):
                  f"“{name}”" + (f" shows your {', '.join(private)}." if private else " names you."),
                  ["Ask the site to remove it. The removal letter in Incognito can be used.",
                   f"If it does not help, ask Google to stop showing it for your name: {ERASE}"], f["url"])
-    for b in letters.brokers():
-        key, about = "broker/" + b["id"], f"{b['kind']}, {b['where']}."
+    for b in letters.firms():
+        key, about = ("ask/" if b.get("own") else "broker/") + b["id"], f"{b['kind']}, {b['where']}."
         if b["status"] == "found":
             task(key, 1, f"{b['name']}: ask them to delete your data", about + " Your data is there.",
                  ["Send the removal letter, or use their form.", "Say in Incognito that you sent it. The month they have is counted from then."], b["removal"] or b["site"])
@@ -337,7 +358,12 @@ def report(d, t=None):
                  ["Open the complaint in Incognito and copy it.", "Send it with the Data Protection Inspectorate's form, signed digitally, with your letters attached."], letters.COMPLAIN)
         elif b["status"] == "asked" and b["due"]:
             task(key + "/wait", 3, f"{b['name']}: wait for the answer", f"It is due on {_day(b['due'])}.", ["Incognito tells you when the time is over."], b["site"])
-    home = [] if inc._person.get() else household.tasks()  # the home belongs to everyone; its tasks are in your own report
+    waits = {b.get("copy") for b in letters.asks() if b["status"] == "asked"}
+    for x in inc.old_copies(d):
+        if x["url"] not in waits:
+            task("copy/" + x["url"], 2, f"{x['title']}: old copies are still in the Internet Archive", f"You marked the page as removed, but copies from {x['first'][:4]} to {x['last'][:4]} can be opened by anyone.",
+                 ["Look at the copy: does it show your details?", "Send the letter to the Internet Archive. It looks at every request and promises nothing beforehand."], x["link"])
+    home = [] if inc._person.get() else [*household.tasks(), *company.tasks()]  # the home belongs to everyone; its tasks are in your own report
     for a in home:
         task(a["key"], a["level"], a["title"], a["why"], a["steps"], a["url"])
     tasks.sort(key=lambda a: (bool(a["done"]), a["level"]))
@@ -354,8 +380,8 @@ def _by(f):
 
 
 LEVELS = {1: "Do now", 2: "Do soon", 3: "Look through"}
-KINDS = {"password": "Leaked passwords", "leak": "Leaks", "google": "Google accounts", "account": "Accounts", "page": "Pages"}
-ONE = {"password": "leaked password", "leak": "leak", "google": "Google account", "account": "account", "page": "page"}
+KINDS = {"stealer": "Infected computers", "password": "Leaked passwords", "leak": "Leaks", "google": "Google accounts", "account": "Accounts", "page": "Pages"}
+ONE = {"stealer": "infected computer", "password": "leaked password", "leak": "leak", "google": "Google account", "account": "account", "page": "page"}
 
 
 def _short(t, n):

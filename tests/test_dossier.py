@@ -43,7 +43,7 @@ def say(c, keys, value="me", **k):  # noqa: F811
 
 def test_marks(full):
     r = full.get("/api/incognito").json()
-    assert r["summary"] == {"passwords": 1, "passwords_total": 2, "breaches": 2, "accounts": 3, "google": 1, "pages": 2, "pages_new": 0}
+    assert r["summary"] == {"passwords": 1, "passwords_total": 2, "breaches": 2, "stealers": 0, "accounts": 3, "google": 1, "pages": 2, "pages_new": 0}
     assert r["report"]["unmarked"] == 8 and r["report"]["tasks"] == [] and r["report"]["findings"] == []
     assert say(full, ["leak/Old", "account/https://github.com/kimo", "google/kim@x.ee", "password/mail"], "not").status_code == 200
     r = full.get("/api/incognito").json()

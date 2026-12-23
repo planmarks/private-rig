@@ -2,11 +2,11 @@
 // Incognito's dossier: a map of how a person's details, accounts, leaks and pages hang together, the report of what to do,
 // and the buttons that say if a finding is correct. Loaded after incognito.js and uses its helpers. Names start with dos.
 const dos = { view: "map", sure: false, off: new Set(), pick: "", at: new Map(), who: null, d: null, box: null };
-const DOS_KINDS = { name: "Names", email: "Emails", user: "Usernames", phone: "Phones", domain: "Domains", plate: "Number plates", google: "Google", leak: "Leaks", account: "Accounts", page: "Pages" };
+const DOS_KINDS = { name: "Names", email: "Emails", user: "Usernames", phone: "Phones", domain: "Domains", plate: "Number plates", stealer: "Infected computers", google: "Google", leak: "Leaks", account: "Accounts", page: "Pages" };
 const DOS_ICON = { me: "M12 8m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21c0-4 4-6.500 8-6.500s8 2.500 8 6.500", name: "M4 5h16v14H4zM8 10h8M8 14h5", email: "M3 6h18v12H3zM3 7l9 6 9-6", phone: "M7 3h10v18H7zM11 18h2",
   domain: "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18", plate: "M2 7h20v10H2zM6 10v4M10 10v4M14 10v4M18 10v4", leak: "M12 4 21 20H3zM12 10v4M12 17v.1", google: "M19 8a8 8 0 1 0 1 4h-7", page: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
   account: "M4 4h16v16H4zM12 10m-2.500 0a2.500 2.500 0 1 0 5 0a2.500 2.500 0 1 0-5 0M7.500 17c.5-2.500 2.500-3.500 4.500-3.500s4 1 4.500 3.500" };
-DOS_ICON.user = INC_LIVE.usernames[1];
+DOS_ICON.user = INC_LIVE.usernames[1]; DOS_ICON.stealer = INC_LIVE.stealers[1];
 
 // ---------- correct, false or removed, next to each finding
 const dosWord = (v) => (v === "me" ? "Correct" : v === "not" ? "False" : v === "gone" ? "Removed" : "");
@@ -25,6 +25,7 @@ async function dosFresh() {  // the numbers, charts and the dossier follow; the 
   const old = $("inc-charts"), charts = incCharts(d);
   if (old && charts) old.replaceWith(charts); else if (old) old.remove(); else if (charts) dos.box.after(charts);
   dosDraw();
+  $("inc-letters")?.replaceWith(ltrPanel(d));  // a removed page closes its letter
   if (hh.d && hh.box?.isConnected) hhDraw();
   for (const k of INC_ORDER) { const s = document.querySelector(`#inc-${k} > summary .hint`); if (s) s.textContent = incPartNote(k, d); }
 }
@@ -233,8 +234,8 @@ function dosSide(side, x, near, names, pick, g) {
   for (const [k, why] of near) list.append(btn(dosName(names.get(k)) + (why ? ": " + why : ""), () => pick(k), "link"));
   side.append(list);
 }
-const dosName = (x) => x.title + ({ leak: " (leak)", account: " (account)", google: " (Google)" }[x.kind] || "");
-const INC_FOUND = { google: 1, leak: 1, account: 1, page: 1 };  // the kinds that are findings, not your own details
+const dosName = (x) => x.title + ({ leak: " (leak)", account: " (account)", google: " (Google)", stealer: " (infected computer)" }[x.kind] || "");
+const INC_FOUND = { stealer: 1, google: 1, leak: 1, account: 1, page: 1 };  // the kinds that are findings, not your own details
 
 // ---------- the report: only what is marked correct
 const DOS_LEVELS = { 1: "Do now", 2: "Do soon", 3: "Look through" };
@@ -299,10 +300,12 @@ function dosTask(a) {
   x.append(s, el("p", incYou(a.why), "hint"), ul);
   const acts = el("div", undefined, "inc-bar");
   if (a.url) acts.append(incLink("Open", a.url));
-  const firm = a.key.startsWith("broker/") && dos.d.brokers.find((b) => b.id === a.key.split("/")[1]);
+  const firm = /^(broker|ask)\//.test(a.key) && [...dos.d.brokers, ...dos.d.asks].find((b) => b.id === a.key.split("/")[1]);
   if (firm) acts.append(incSmall(a.key.endsWith("/complain") ? "Write the complaint" : a.key.endsWith("/late") ? "Write the reminder" : "Write the letter", () => ltrWrite(firm.status === "asked" ? firm.next || "remind" : "erase", firm)));
   if (a.key.startsWith("leak/")) acts.append(...ltrLeak(a.key.slice(5), dos.d.dossier.nodes.find((x) => x.id === a.key)?.host));
-  if (/^(back\/)?page\//.test(a.key)) acts.append(incSmall("Removal letter", () => ltrWrite("erase", null, a.url)));
+  if (/^(back\/)?page\//.test(a.key)) acts.append(incSmall("Removal letter", () => ltrWrite("erase", null, { found: a.url })));
+  if (/^(back\/)?account\//.test(a.key)) acts.append(incSmall("Deletion letter", () => ltrWrite("erase", null, { found: a.url })));
+  if (a.key.startsWith("copy/")) acts.append(incSmall("Letter to the Archive", () => ltrWrite("erase", null, { copy: a.key.slice(5) })));
   if (acts.childNodes.length) x.append(acts);
   return x;
 }
@@ -310,6 +313,8 @@ function dosLeft(k, d) {  // findings of one check that are not looked at
   const m = d.marks, items = d.results[k]?.items || [], n = (rows) => rows.filter((x) => !m[x]).length;
   if (k === "passwords") return n(items.filter((x) => x.count > 0).map((x) => "password/" + x.where));
   if (k === "breaches") return n([...new Set(items.flatMap((x) => x.breaches.map((b) => "leak/" + b.name)))]);
+  if (k === "stealers") return n(items.flatMap((x) => x.computers.map((c) => incComputer(x.email, c))));
+  if (k === "copies") return 0;
   if (k === "google") return n(items.filter((x) => x.found).map((x) => "google/" + x.email));
   if (k === "accounts") return n(items.flatMap((x) => x.accounts.filter((a) => a.found === true).map((a) => "account/" + a.url)));
   if (k === "usernames") return n([...new Set(items.flatMap((x) => x.sites.filter((s) => s.found === true).map((s) => "account/" + s.url)))]);

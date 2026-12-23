@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
-from . import dossier, household, letters, vault
+from . import company, dossier, household, letters, mailbox, vault
 from . import incognito as inc
 
 async def whose(person: str = ""):
@@ -88,10 +88,10 @@ def incognito():
     return {"targets": t, "queries": inc.queries(t), "parts": inc.parts(), "details": dossier.details(), "dossier": dossier.graph(d, t), "report": dossier.report(d, t), "person": inc._person.get(), "family": inc.family(), "social_names": biz.SOCIAL, "results": d["results"], "progress": inc.progress(),
             "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key")), "tools": d["settings"]["tools"],
                          "pages": d["settings"]["pages"], "search_key": bool(d["settings"].get("search_key"))},
-            "marks": d["marks"], "back": {k: x["time"] for k, x in d["back"].items()}, "plan": len(inc.searches(t, d["settings"]["pages"], d)),
+            "marks": d["marks"], "copies": [x["url"] for x in inc.old_copies(d)], "back": {k: x["time"] for k, x in d["back"].items()}, "plan": len(inc.searches(t, d["settings"]["pages"], d)),
             "browser": list(dict.fromkeys(q for q, _ in inc.searches(t, d["settings"]["pages"], d))),
             "installed": inc.installed(), "summary": inc.summary(d["results"], d["marks"]), "history": d["history"][-12:],
-            "brokers": letters.brokers(), "statuses": inc.STATUS, "vault": vault.state()}
+            "brokers": letters.brokers(), "asks": letters.asks(), "statuses": inc.STATUS, "vault": vault.state()}
 
 
 class Run(BaseModel):
@@ -265,22 +265,32 @@ class Letter(BaseModel):
     show: list[Annotated[str, Field(max_length=500)]] | None = Field(None, max_length=300)  # which of your details go in; None: the usual ones
     found: str = Field("", max_length=3000)
     leak: str = Field("", max_length=300)  # the name of a leak: ask its company what it lost about you
+    copy_of: str = Field("", max_length=500)  # a removed page: ask the Internet Archive to take down its old copies
+    name: str = Field("", max_length=300)  # the website or company, as you wrote it
 
 
 @api.post("/incognito/letter")
 def incognito_letter(b: Letter):
-    return letters.letter(b.kind, b.id, b.lang, b.show, b.found, b.leak)
+    return letters.letter(b.kind, b.id, b.lang, b.show, b.found, b.leak, b.copy_of, b.name)
 
 
-class Sent(BaseModel):
-    id: str = Field(max_length=40)
-    kind: Literal["erase", "access", "remind", "complain"]
+class Sent(Letter):
     to: str = Field("", max_length=200)
 
 
 @api.post("/incognito/letter/sent")
 def incognito_letter_sent(b: Sent):
-    letters.sent(b.id, b.kind, b.to)
+    return {"ok": True, "id": letters.sent(b.id, b.kind, b.to, None, b.name, b.found, b.leak, b.lang, b.show, b.copy_of)}
+
+
+class Settle(BaseModel):
+    id: str = Field(max_length=40)
+    what: Literal["done", "asked", "delete"]
+
+
+@api.post("/incognito/letter/settle")
+def incognito_letter_settle(b: Settle):
+    letters.settle(b.id, b.what)
     return {"ok": True}
 
 
@@ -298,6 +308,66 @@ def incognito_letter_undo(b: BrokerId):
 @api.post("/incognito/letter/more")
 def incognito_letter_more(b: BrokerId):
     letters.more_time(b.id, b.yes)
+    return {"ok": True}
+
+
+# ---------- forgotten accounts: only a list of senders comes here, the browser reads the mailbox file itself
+
+DAY = Field(pattern=r"^(19|20)\d\d-\d\d-\d\d$")
+
+
+class Sender(BaseModel):
+    host: str = Field(max_length=200)
+    name: str = Field("", max_length=200)
+    first: str = DAY
+    last: str = DAY
+    n: int = Field(ge=1, le=10_000_000)
+    why: list[Literal["welcome", "confirm", "reset", "login", "order"]] = Field([], max_length=10)
+    to: list[Annotated[str, Field(max_length=200)]] = Field([], max_length=50)
+
+
+class Senders(BaseModel):
+    items: list[Sender] = Field(max_length=20_000)
+    mails: int = Field(ge=0, le=1_000_000_000)
+
+
+@api.post("/incognito/mailbox")
+def incognito_mailbox(b: Senders):
+    return mailbox.add([x.model_dump() for x in b.items], b.mails)
+
+
+@api.post("/incognito/mailbox/clear")
+def incognito_mailbox_clear(_: Nothing):
+    mailbox.clear()
+    return {"ok": True}
+
+
+# ---------- your own companies, from public lists
+
+@api.get("/incognito/company")
+def company_state():
+    return company.state()
+
+
+class Domains(BaseModel):
+    domains: list[Annotated[str, Field(max_length=100)]] = Field(min_length=1, max_length=20)
+
+
+@api.post("/incognito/company/run")
+def company_run(b: Domains):
+    company.start(b.domains)
+    return company.progress()
+
+
+class Fine(BaseModel):
+    domain: str = Field(max_length=100)
+    items: list[Annotated[str, Field(max_length=500)]] = Field(min_length=1, max_length=2000)
+    yes: bool = True
+
+
+@api.post("/incognito/company/fine")
+def company_fine(b: Fine):
+    company.fine(b.domain, b.items, b.yes)
     return {"ok": True}
 
 

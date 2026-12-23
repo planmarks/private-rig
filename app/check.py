@@ -326,7 +326,7 @@ def page(b: Page):
         return {"on": "unknown", "gone": False, "why": f"The page could not be read ({type(e).__name__})."}
 
 
-# ---------- Sherlock, Maigret and GHunt: free OSINT programs, each in its own folder under /opt/local-ai/osint
+# ---------- Sherlock, Maigret, GHunt, user-scanner, theHarvester and SpiderFoot: free OSINT programs, each in its own folder
 # They run here, so they too have internet but no files. Only names and emails that passed the checks above are
 # given to them, after "--", so nothing can look like an option.
 
@@ -359,6 +359,32 @@ def _run(cmd, out_dir, seconds):
     return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")[-2000:]
 
 
+def _run_all(cmd, cwd, seconds, env):
+    """(all it printed, was it stopped). For a program that starts others: when the time is over, they are stopped too and what
+    was printed until then is kept."""
+    import signal
+    import subprocess
+    import tempfile
+    base = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1", "TERM": "dumb"}
+    with tempfile.TemporaryFile() as out:
+        p = subprocess.Popen([str(c) for c in cmd], cwd=cwd, env={**base, **env}, stdout=out, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
+        late = False
+        try:
+            p.wait(seconds)
+        except subprocess.TimeoutExpired:
+            late = True
+        if hasattr(os, "killpg"):
+            try:
+                os.killpg(p.pid, signal.SIGKILL)  # also what it left behind
+            except (ProcessLookupError, PermissionError):
+                pass
+        else:
+            p.kill()
+        p.wait()
+        out.seek(0)
+        return out.read(30_000_000).decode("utf-8", "replace"), late
+
+
 class Nothing(BaseModel):
     pass
 
@@ -366,6 +392,7 @@ class Nothing(BaseModel):
 @app.post("/tools")
 def tools(_: Nothing):
     return {"sherlock": bool(_bin("sherlock")), "maigret": bool(_bin("maigret")), "ghunt": bool(_bin("ghunt")),
+            "userscanner": bool(_bin("user-scanner")), "harvester": bool(_bin("theHarvester")), "spiderfoot": _spiderfoot() is not None,
             "ghunt_signed_in": bool(_bin("ghunt")) and _ghunt_signed_in()}
 
 
@@ -466,6 +493,141 @@ def ghunt(b: GEmail):
             "maps_reviews": len(maps.get("reviews") or []), "maps_photos": len(maps.get("photos") or []),
             "calendar": bool(p.get("calendar")), "games": bool(p.get("play_games")),
             "maps": f"https://www.google.com/maps/contrib/{quote(str(prof.get('personId', '')))}" if prof.get("personId") else ""}
+
+
+@app.post("/user-scanner")
+def user_scanner(b: GEmail):
+    """At which of about 150 sites an email has an account. See emailscan.py for what is left out."""
+    import tempfile
+    exe = _need("user-scanner")
+    with tempfile.TemporaryDirectory() as d:
+        _, log = _run([exe.with_name("python"), "-I", Path(__file__).with_name("emailscan.py"), b.email.lower(), Path(d) / "out.json"], d, 600)
+        f = Path(d) / "out.json"
+        if not f.is_file():
+            raise HTTPException(502, "user-scanner did not finish." + (" " + log.strip().splitlines()[-1][:200] if log.strip() else ""))
+        got = json.loads(f.read_text(encoding="utf-8"))
+    sites = [{"site": x["site"][:100], "url": x["url"][:500], "found": True} for x in got["sites"] if x["status"] == "Registered" and x["url"].startswith("http")]
+    return {"checked": sum(1 for x in got["sites"] if x["status"] in ("Registered", "Not Registered")), "unsure": sum(1 for x in got["sites"] if x["status"] not in ("Registered", "Not Registered")),
+            "left_out": got["left_out"], "sites": sites}
+
+
+# ---------- infected computers: was the password of this email copied from a computer by a virus?
+
+@app.post("/stealers")
+def stealers(b: GEmail):
+    """Hudson Rock keeps a list of computers that password-stealing viruses have emptied. Only the email is sent. Their answer also
+    has parts of passwords and logins and the computer's address; those stop here."""
+    s, d = _json(f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email?email={quote(b.email.lower(), safe='')}")
+    if s == 404:
+        d = {"stealers": []}
+    elif s == 429:
+        raise HTTPException(409, "Hudson Rock allows no more questions now. Try again later.")
+    if not isinstance(d, dict) or not isinstance(d.get("stealers"), list):
+        raise HTTPException(502, "Hudson Rock did not answer. Try again later.")
+
+    def n(x, k):
+        return x[k] if isinstance(x.get(k), int) else 0
+    return {"computers": [{"date": _short(x.get("date_compromised") or "")[:10], "virus": _short(x.get("stealer_family") or "")[:60],
+                           "computer": _short(x.get("computer_name") or "")[:80], "system": _short(x.get("operating_system") or "")[:80],
+                           "sites": n(x, "total_user_services"), "work": n(x, "total_corporate_services")}
+                          for x in d["stealers"][:20] if isinstance(x, dict)]}
+
+
+# ---------- old copies of a page in the Internet Archive
+
+class OldPage(BaseModel):
+    url: str = Field(min_length=8, max_length=500, pattern=r"^https?://\S+$")
+
+
+@app.post("/archive")
+def archive(b: OldPage):
+    """{found, first, last, link}: the oldest and the newest copy. found is None when the Archive did not say."""
+    def ask(when):
+        s, d = _json(f"https://archive.org/wayback/available?url={quote(b.url, safe='')}&timestamp={when}")
+        if s != 200 or not isinstance(d, dict) or not isinstance(d.get("archived_snapshots"), dict) or d.get("error"):
+            return None  # its own time limit also looks like an empty answer
+        x = d["archived_snapshots"].get("closest") or {}
+        return x if x.get("available") and re.fullmatch(r"\d{14}", str(x.get("timestamp"))) and str(x.get("url", "")).startswith(("http://web.archive.org/", "https://web.archive.org/")) else {}
+    new = ask(time.strftime("%Y%m%d"))
+    if new is None:
+        time.sleep(2)
+        new = ask(time.strftime("%Y%m%d"))
+    if new is None:
+        return {"found": None}
+    if not new:
+        return {"found": False}
+    old = ask("19960101") or new
+    day = lambda x: f"{x['timestamp'][:4]}-{x['timestamp'][4:6]}-{x['timestamp'][6:8]}"  # noqa: E731
+    return {"found": True, "first": day(old), "last": day(new), "link": new["url"].replace("http://", "https://", 1)[:700]}
+
+
+# ---------- your own company's domain, from public lists only: nothing here opens or tests the company's website
+
+class Domain(BaseModel):
+    domain: str = Field(min_length=4, max_length=100, pattern=r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+
+
+HARVEST = "crtsh,certspotter,commoncrawl,urlscan,waybackarchive"  # public lists that need no key and allow programs
+FEET = "sfp_dnsresolve,sfp_dnsraw,sfp_urlscan,sfp_threatminer,sfp_github,sfp_searchcode,sfp_pgp,sfp_whois,sfp_email,sfp_similar"
+
+
+def _under(host, domain):
+    return host == domain or host.endswith("." + domain)
+
+
+@app.post("/harvester")
+def harvester(b: Domain):
+    import tempfile
+    exe = _need("theHarvester")
+    with tempfile.TemporaryDirectory() as d:
+        _, log = _run([exe, "-d", b.domain, "-b", HARVEST, "-q", "-f", Path(d) / "out.json"], d, 900)
+        f = Path(d) / "out.json"
+        if not f.is_file():
+            raise HTTPException(502, "theHarvester did not finish." + (" " + log.strip().splitlines()[-1][:200] if log.strip() else ""))
+        got = json.loads(f.read_text(encoding="utf-8"))
+    hosts = {str(h).split(":")[0].lower().strip().removeprefix("*.").rstrip(".") for h in got.get("hosts") or []}
+    return {"hosts": sorted(h for h in hosts if _under(h, b.domain))[:1000], "emails": sorted({str(e).lower()[:200] for e in got.get("emails") or [] if "@" in str(e)})[:300],
+            "links": sorted({str(u)[:500] for u in got.get("interesting_urls") or [] if str(u).startswith("http")})[:300]}
+
+
+def _spiderfoot():
+    p, sf = OSINT / "spiderfoot/venv/bin/python", OSINT / "spiderfoot/app/sf.py"
+    return (p, sf) if p.is_file() and sf.is_file() else None
+
+
+def _objects(text):
+    """Every {...} in SpiderFoot's output, also when it was stopped in the middle."""
+    read, i, out = json.JSONDecoder(), 0, []
+    while (i := text.find("{", i)) >= 0:
+        try:
+            x, i = read.raw_decode(text, i)
+            out.append(x)
+        except ValueError:
+            i += 1
+    return out
+
+
+@app.post("/spiderfoot")
+def spiderfoot(b: Domain):
+    import tempfile
+    exe = _spiderfoot()
+    if not exe:
+        raise HTTPException(409, "SpiderFoot is not installed. Run the installer again.")
+    with tempfile.TemporaryDirectory() as d:
+        env = {"HOME": d, "SPIDERFOOT_DATA": d, "SPIDERFOOT_CACHE": d + "/cache", "SPIDERFOOT_LOGS": d + "/logs"}
+        text, late = _run_all([*exe, "-s", b.domain, "-m", FEET, "-o", "json", "-q"], exe[1].parent, 1200, env)
+    got = {}
+    for x in _objects(text):
+        v = str(x.get("data") or "").strip()
+        if v and v not in got.setdefault(str(x.get("type")), []):
+            got[x["type"]].append(v)
+    if not got:
+        raise HTTPException(502, "SpiderFoot " + ("took too long and was stopped." if late else "did not finish."))
+    names = [h.lower() for k in ("Internet Name", "Internet Name - Unresolved") for h in got.get(k, [])]
+    repos = [m.group(0) for v in got.get("Public Code Repository", []) if (m := re.search(r"https?://[^\s<>\"]+", v))]
+    return {"hosts": sorted({h for h in names if _under(h, b.domain)})[:1000],
+            "emails": sorted({e.lower()[:200] for k in ("Email Address", "Email Address - Generic") for e in got.get(k, []) if "@" in e})[:300],
+            "similar": sorted({x.lower()[:200] for x in got.get("Similar Domain", [])})[:200], "code": sorted({r[:300] for r in repos})[:100], "late": late}
 
 
 # ---------- prices for My Space's Markets tab: only symbols come here, never amounts

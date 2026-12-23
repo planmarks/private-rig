@@ -61,7 +61,7 @@ yes_to() { local a; read -r -p "$1 [Y/n] " a || a=n; case "$a" in [Nn]*) return 
 
 echo "1. Installing system packages"
 apt-get update -q
-apt-get install -y -q python3 python3-venv curl acl zstd fonts-crosextra-carlito
+apt-get install -y -q python3 python3-venv curl git acl zstd fonts-crosextra-carlito
 apt-get install -y -q ieee-data || echo "   Note: ieee-data did not install, so the home network check cannot name the makers of network cards."
 if [ "$KICAD" ] && ! { command -v kicad-cli >/dev/null && kicad-cli version 2>/dev/null | grep -qE '^(9|1[0-9])\.'; }; then
   # KiCad for Engineering, from the KiCad team's own package source; the 3D models (several GB) are left out
@@ -162,6 +162,25 @@ osint maigret maigret==0.6.7 || echo "   Note: Maigret could not be installed. I
 # GHunt without its own list of parts, then our list: the same, but with a newer Pillow that does not need building
 { osint ghunt --no-deps ghunt==2.3.4 && osint ghunt -r system/ghunt-requirements.txt; } ||
   echo "   Note: GHunt could not be installed. Incognito works without it; run this again later."
+osint user-scanner user-scanner==1.5.2.7 || echo "   Note: user-scanner could not be installed. Incognito works without it; run this again later."
+# exactly this version of theHarvester (4.11.1), from its own project page; it is not on PyPI. It needs Python 3.12 or newer
+osint theHarvester "https://github.com/laramies/theHarvester/archive/fd832dee7936458a4f6e2029bf37ba6797228676.tar.gz" ||
+  echo "   Note: theHarvester could not be installed. The company check works without it; run this again later."
+# SpiderFoot (its master branch of 05/11/2023) does not run on new Pythons, so it gets a Python 3.11 of its own
+spiderfoot() {
+  local V=0f815a203afebf05c98b605dba5cf0475a0ee5fd-1 F="$D/osint/spiderfoot" T UV
+  [ "$(cat "$F/version" 2>/dev/null)" != "$V" ] || return 0
+  T="$(mktemp -d)" && rm -rf "$F" && mkdir -p "$F/app" &&
+    git init -q "$T/sf" && git -C "$T/sf" fetch -q --depth 1 https://github.com/smicallef/spiderfoot "${V%-1}" && git -C "$T/sf" archive "${V%-1}" | tar -x -C "$F/app" &&
+    python3 -m venv "$T/uv" && "$T/uv/bin/pip" install -q --disable-pip-version-check --no-cache-dir uv==0.14.0 || { rm -rf "$T"; return 1; }
+  UV="$T/uv/bin/uv --no-config --no-cache --quiet"
+  UV_PYTHON_INSTALL_DIR="$F/python" $UV python install --no-bin 3.11 && UV_PYTHON_INSTALL_DIR="$F/python" $UV venv --managed-python --python 3.11 "$F/venv" &&
+    $UV pip install --python "$F/venv/bin/python" -r system/spiderfoot-requirements.txt &&
+    (cd "$F/app" && HOME="$T" SPIDERFOOT_DATA="$T" SPIDERFOOT_CACHE="$T/cache" SPIDERFOOT_LOGS="$T/logs" "$F/venv/bin/python" sf.py -V >/dev/null) || { rm -rf "$T"; return 1; }
+  rm -rf "$T"
+  echo "$V" > "$F/version"
+}
+spiderfoot || { rm -rf "$D/osint/spiderfoot"; echo "   Note: SpiderFoot could not be installed. The company check works without it; run this again later."; }
 python3 app/hardware.py --json > "$D/hardware.json"
 "$D/venv/bin/python" -m compileall -q "$D/app" "$D/private" "$D/engineering"
 chown -R root:root "$D"

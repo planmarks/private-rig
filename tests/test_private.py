@@ -377,8 +377,11 @@ def test_page_scripts_share_no_names():
     """space.js, business.js and incognito.js run on one page: a name made twice stops the later file from loading."""
     from pathlib import Path
     web = Path(__file__).resolve().parent.parent / "private" / "web"
-    s, b, i, d, h, l = (page_names(web / f) for f in ("space.js", "business.js", "incognito.js", "dossier.js", "household.js", "letters.js"))
-    assert not s & b and not s & i and not b & i and not d & (s | b | i) and not h & (s | b | i | d) and not l & (s | b | i | d | h)
+    seen = set()
+    for f in ("space.js", "business.js", "incognito.js", "dossier.js", "household.js", "letters.js", "mailbox.js", "company.js"):
+        names = page_names(web / f)
+        assert not names & seen, f
+        seen |= names
 
 
 def test_note_with_text(c):

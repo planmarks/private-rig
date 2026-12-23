@@ -1,10 +1,12 @@
-"""Letters to data brokers, and when they must have answered. Nothing is sent from here: a letter opens in your own mail
+"""Letters to data brokers and to any website, and when they must have answered. Nothing is sent from here: a letter opens in your own mail
 program, or you copy it. The GDPR gives a company one month, and up to two more if it tells you why (Article 12(3)).
 """
 import calendar
 import re
+import secrets
 import time
 from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 from . import files
 from . import incognito as inc
@@ -17,6 +19,7 @@ MAIL = {"inforegister": "andmekaitse@ir.ee", "ekrediidiinfo": "andmekaitse@credi
         "beenverified": "privacy@beenverified.com"}
 COMPLAIN = "https://www.aki.ee/meist/vota-uhendust/kaebus-isikuandmete-kaitse-asjas"  # Estonia's Data Protection Inspectorate
 KINDS = {"erase": "Removal letter", "access": "Ask what they have", "remind": "Reminder", "complain": "Complaint"}
+ARCHIVE = {"name": "Internet Archive", "site": "archive.org", "to": "info@archive.org"}  # from its help page, read on 23/12/2026
 PATIENCE = 14  # days after the reminder; our own choice, no law sets it
 DOMAIN = re.compile(r"([a-z0-9-]+\.)+[a-z][a-z0-9-]+", re.I)
 ADDRESS = re.compile(r"[^@\s<>,;?&]+@[^@\s<>,;?&]+\.[A-Za-z]{2,}")
@@ -44,6 +47,8 @@ def stage(b, now=None):
         return {"due": 0, "late": False, "next": ""}
     due, then = months(first["time"], 3 if b.get("more") else 1), "remind"
     reminded = next((x for x in reversed(later) if x["kind"] == "remind"), None)
+    if reminded and b.get("copy"):  # the Internet Archive decides by its own rules; there is nobody in Estonia to complain to
+        return {"due": 0, "late": False, "next": ""}
     if reminded:
         due, then = max(due, (datetime.fromtimestamp(reminded["time"]) + timedelta(days=PATIENCE)).timestamp()), "complain"
     return {"due": due, "late": (now or time.time()) > due, "next": then}
@@ -53,17 +58,60 @@ def brokers():
     return [{**b, "letters": b.get("letters", []), "more": bool(b.get("more")), "to": b.get("to") or MAIL.get(b["id"], ""), **stage(b)} for b in inc.brokers()]
 
 
-def sent(bid, kind, to="", now=None):
-    """You sent it: the clock starts."""
-    if bid not in {b[0] for b in inc.BROKERS} or kind not in KINDS:
+def asks():
+    """Letters to anyone who is not in the list of data brokers, in the same shape as a broker. status: "asked" or "done"."""
+    return [{"kind": "Website", "where": "", "removal": "", "search": "", "note": "", **b, "id": i, "own": True, "site": "https://" + b["host"] if b["host"] else "",
+             "more": bool(b.get("more")), "to": b.get("to", ""), **stage(b)} for i, b in inc.load()["asks"].items()]
+
+
+def firms():
+    return [*brokers(), *asks()]
+
+
+def _firm(d, bid):
+    """The saved entry of a company, to change it."""
+    if bid in d["asks"]:
+        return d["asks"][bid]
+    if bid not in {b[0] for b in inc.BROKERS}:
+        raise files.Bad("Unknown company or letter.")
+    return d["brokers"].setdefault(bid, {"status": "", "note": "", "time": 0})
+
+
+def whom(name):
+    """What you wrote as the website or company: (name, its domain or "")."""
+    name = " ".join(str(name or "").split())[:100]
+    try:
+        host = (urlsplit(name if "//" in name else "//" + name).hostname or "").removeprefix("www.")
+    except ValueError:
+        host = ""
+    host = host if DOMAIN.fullmatch(host) and " " not in name else ""
+    return host or name, host
+
+
+def sent(bid, kind, to="", now=None, name="", found="", leak="", lang="", show=None, copy=""):
+    """You sent it: the clock starts. Without a company's id it is a letter to a website, which gets its own place in the list."""
+    if kind not in KINDS or (not bid and kind not in ("erase", "access")):
         raise files.Bad("Unknown company or letter.")
     to = to.strip()[:200]
     if to and not ADDRESS.fullmatch(to):
         raise files.Bad("That is not an email address.")
     with files._lock:
         d = inc.load()
-        b = d["brokers"].setdefault(bid, {"status": "", "note": "", "time": 0})
         now = now or time.time()
+        if not bid:
+            title, host = (ARCHIVE["name"], ARCHIVE["site"]) if copy else (_leak(leak)["name"], _leak(leak)["domain"]) if leak else whom(name)
+            if len(title) < 2:
+                raise files.Bad("Write which website or company the letter went to. Its time to answer is counted under that name.")
+            about = copy or found.strip()[:3000]
+            # the same request once more is not a second one
+            bid = next((i for i, b in d["asks"].items() if b["status"] == "asked" and (b["name"], b["found"], b["leak"]) == (title, about, leak)), "")
+            if not bid:
+                if len(d["asks"]) >= 300:
+                    raise files.Bad("There are 300 letters in the list. Delete old ones first.")
+                bid = "w" + secrets.token_hex(5)
+                d["asks"][bid] = {"name": title, "host": host, "status": "", "time": now, "letters": [], "found": about, "leak": leak, "copy": copy,
+                                  "lang": lang if lang in LABELS else "", "show": show}
+        b = _firm(d, bid)
         if kind in ("remind", "complain") and b["status"] != "asked":
             raise files.Bad("Send the first letter before this one.")
         if b["status"] == "asked" and not b.get("letters"):  # marked by hand earlier: that day is the first letter's
@@ -76,26 +124,55 @@ def sent(bid, kind, to="", now=None):
         if to and to != MAIL.get(bid):
             b["to"] = to
         inc._save(d)
+        return bid
 
 
 def undo(bid):
     """The last letter was not sent after all."""
     with files._lock:
         d = inc.load()
-        b = d["brokers"].get(bid) or {}
+        b = _firm(d, bid)
         if not b.get("letters"):
             raise files.Bad("There is no letter to take back.")
         b["letters"].pop()
         if not b["letters"]:
-            b.update(status="found", time=time.time())
+            if bid in d["asks"]:
+                del d["asks"][bid]
+            else:
+                b.update(status="found", time=time.time())
         inc._save(d)
+
+
+def settle(bid, what):
+    """A letter to a website: "done", "asked" (still waiting) or "delete"."""
+    with files._lock:
+        d = inc.load()
+        if bid not in d["asks"] or what not in ("done", "asked", "delete"):
+            raise files.Bad("That letter is not in the list any more.")
+        if what == "delete":
+            del d["asks"][bid]
+        else:
+            d["asks"][bid].update(status=what, closed=time.time() if what == "done" else 0)
+            d["asks"][bid].pop("by_mark", None)
+        inc._save(d)
+
+
+def marked(d, key, url, gone):
+    """A finding was marked as removed: nobody needs to answer the letter about it any more. Taking the mark back opens it again."""
+    for b in d["asks"].values():
+        if url and b["found"].strip() == url and not b["copy"] and b["letters"] and b["letters"][-1]["kind"] != "access":
+            if gone and b["status"] == "asked":
+                b.update(status="done", closed=time.time(), by_mark=True)
+            elif not gone and b.get("by_mark"):
+                b.update(status="asked", closed=0)
+                del b["by_mark"]
 
 
 def more_time(bid, yes=True):
     """They wrote that they need up to two more months."""
     with files._lock:
         d = inc.load()
-        b = d["brokers"].get(bid) or {}
+        b = _firm(d, bid)
         if b.get("status") != "asked":
             raise files.Bad("No answer is waited for from this company.")
         b["more"] = bool(yes)
@@ -139,19 +216,33 @@ def _leak(name):
             "date": "/".join(reversed(day.split("-"))) if re.fullmatch(r"\d{4}-\d\d-\d\d", day) else day[:20]}
 
 
-def letter(kind, bid="", lang="", show=None, found="", leak=""):
+def _archive(url, found):
+    """To the Internet Archive, with what its help page asks for: the address, the time period and the reason."""
+    return ("Hello,\n\nPlease exclude the archived copies of this page from the Wayback Machine (web.archive.org):\n" + url + "\n\nTime period: all copies, from the first one until today."
+            "\n\nReason: the page shows personal data about me. The website itself has already removed it, but the archived copies still show it. I have not controlled the website. "
+            "I ask this also under Article 17 of the GDPR." + (f"\n\nMore about it:\n{found}" if found else ""))
+
+
+def letter(kind, bid="", lang="", show=None, found="", leak="", copy="", name=""):
     """{to, subject, body, lang, choices, company, form, kind}. show: the details to put in; None is the usual ones.
-    leak: ask the company of this leak what it lost about you."""
+    leak: ask the company of this leak what it lost about you. copy: ask the Internet Archive to take down its copies of this page.
+    name: the website, as you wrote it."""
     k = _leak(leak) if leak else None
-    if k and (bid or kind != "access"):
+    if (k and (bid or kind != "access")) or (copy and (bid or kind != "erase" or copy not in {x["url"] for x in inc.old_copies(inc.load())})):
         raise files.Bad("Unknown company or letter.")
-    b = next((x for x in brokers() if x["id"] == bid), None)
+    b = next((x for x in firms() if x["id"] == bid), None)
+    if b and b.get("own"):  # as you wrote it the first time
+        lang, show = lang or b["lang"], b["show"] if show is None else show
     if kind not in KINDS or (bid and not b) or (not b and kind in ("remind", "complain")):
         raise files.Bad("Unknown company or letter.")
     t = inc.targets()
+    to_, host = (k["name"], k["domain"]) if k else whom(name) if name else (b["name"], b.get("host", "")) if b else ("", "")
     name = t["name"]
-    lang = "et" if kind == "complain" else lang if lang in LABELS else "et" if (b and b["where"] == "Estonia") or (k and k["domain"].endswith(".ee")) else "en"
+    lang = "en" if copy or (b and b.get("copy") and kind != "complain") else "et" if kind == "complain" else lang if lang in LABELS else "et" if (b and b["where"] == "Estonia") or host.endswith(".ee") else "en"
     have = choices(t)
+    for e in show or []:  # an email that was in a leak but is not in Settings
+        if b and b.get("own") and ADDRESS.fullmatch(e) and e not in {c["value"] for c in have}:
+            have.append({"kind": "email", "value": e, "on": True})
     if k:  # only the emails that were in the leak: the company need not learn the others
         for e in sorted(k["emails"] - {c["value"] for c in have}):
             have.append({"kind": "email", "value": e, "on": True})
@@ -165,10 +256,14 @@ def letter(kind, bid="", lang="", show=None, found="", leak=""):
     first = _asked(b) if b else {"kind": "erase", "time": 0}
     et, day = lang == "et", (_dot if lang == "et" else _day)(first["time"])
     subject = SUBJECTS[lang][kind].format(day=day)
+    if copy:
+        subject = "Request to exclude archived copies of a page with my personal data"
     if k:
         subject = f"{k['name']} andmeleke: taotlus isikuandmetega tutvumiseks" if et else f"{k['name']} data breach: request for access to my personal data"
     if kind == "complain":
         body = _complaint(b, first, who, found, name)
+    elif copy:
+        body = _archive(copy, found) + (f"\n\nIt is about me:\n{who}" if who else "") + f"\n\nPlease tell me when it is done.\n\nKind regards,\n{name}"
     elif et:
         what = {"erase": "Palun kustutage isikuandmete kaitse üldmääruse (IKÜM) artikli 17 alusel minu kohta käivad isikuandmed ja kinnitage, kui see on tehtud.\n\n"
                          "Artikli 21 alusel esitan vastuväite minu andmete kasutamisele otseturunduseks ning nende müümisele ja jagamisele. "
@@ -203,9 +298,9 @@ def letter(kind, bid="", lang="", show=None, found="", leak=""):
                     "- If my password was in it, how was it protected (for example, with which hashing method)?\n- Did you report the breach to the supervisory authority, and what have you done since?")
         body = ("Hello,\n\n" + what + (f"\n\nMy request is above all about this:\n{found}" if found else "") + (f"\n\nTo find me in your records, please use these details:\n{who}" if who else "") +
                 "\n\nPlease use the details in this letter only to handle this request." + ("" if kind == "remind" else " Please answer within one month, as Article 12(3) requires.") + f"\n\nKind regards,\n{name}")
-    to = "" if kind == "complain" or not b else b["to"]
-    return {"kind": kind, "title": KINDS[kind], "company": b["name"] if b else k["name"] if k else "", "to": to, "subject": subject, "body": body, "lang": lang, "choices": have,
-            "form": COMPLAIN if kind == "complain" else (b["removal"] or b["site"]) if b else "https://" + k["domain"] if k else ""}
+    to = ARCHIVE["to"] if copy else "" if kind == "complain" or not b else b["to"]
+    return {"kind": kind, "title": KINDS[kind], "company": b["name"] if b else ARCHIVE["name"] if copy else to_, "host": host, "to": to, "subject": subject, "body": body, "lang": lang, "choices": have,
+            "form": COMPLAIN if kind == "complain" else (b["removal"] or b["site"]) if b else "https://" + host if host else ""}
 
 
 def _complaint(b, first, who, found, name):
@@ -213,7 +308,7 @@ def _complaint(b, first, who, found, name):
     said = {"erase": "taotlus isikuandmete kustutamiseks (IKÜM artikkel 17)", "access": "taotlus isikuandmetega tutvumiseks (IKÜM artikkel 15)", "remind": "meeldetuletus"}
     rows = [x for x in b["letters"] if x["time"] >= first["time"] and x["kind"] in said] or [first]
     wish = "andmaks mulle minu isikuandmete koopia ja nõutud teabe" if first["kind"] == "access" else "kustutaks minu isikuandmed"
-    return ("Andmekaitse Inspektsioonile\n\nKaebuse esitaja:\n" + (who or f"Nimi: {name}") + f"\n\nAndmetöötleja:\n{b['name']}, {b['site']}" + (f", {b['to']}" if b["to"] else "") +
+    return ("Andmekaitse Inspektsioonile\n\nKaebuse esitaja:\n" + (who or f"Nimi: {name}") + f"\n\nAndmetöötleja:\n" + ", ".join(x for x in (b['name'], b['site']) if x) + (f", {b['to']}" if b["to"] else "") +
             "\n\nMis juhtus:\n" + "\n".join(f"- {_dot(x['time'])}: {said[x['kind']]}" + (f", saadetud aadressile {x['to']}" if x["to"] else "") for x in rows) +
             ("\nEttevõte teatas, et vajab vastamiseks rohkem aega." if b["more"] else "") + "\nMa ei ole taotlusele sisulist vastust saanud." +
             (f"\n\nAndmed, mida kaebus puudutab:\n{found}" if found else "") +
@@ -226,7 +321,7 @@ def notices(now):
     out = []
     for pid, who in [("", ""), *((m["id"], m["name"]) for m in inc.family())]:
         with inc.person(pid):
-            for b in brokers():
+            for b in firms():
                 if b["late"] and now.timestamp() - b["due"] < 7 * 86400:
                     out.append({"key": f"letter:{pid}:{b['id']}:{b['due']:.0f}", "at": datetime.fromtimestamp(b["due"]), "title": f"✉️ {b['name']} has not answered" + (f" {who}" if who else ""),
                                 "text": "The time to answer is over. " + ("Send the reminder." if b["next"] == "remind" else "You can complain now.") + " It is ready in Incognito.",

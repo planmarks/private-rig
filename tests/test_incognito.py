@@ -107,7 +107,9 @@ def fake(calls, page="a", signed_in=True):
     def call(path, body, seconds=180):
         calls.append((path, body))
         u = body.get("username", "")
-        return {"/tools": lambda: {"sherlock": True, "maigret": True, "ghunt": True, "ghunt_signed_in": signed_in},
+        return {"/tools": lambda: {"sherlock": True, "maigret": True, "ghunt": True, "ghunt_signed_in": signed_in, "userscanner": True},
+                "/stealers": lambda: {"computers": []},
+                "/user-scanner": lambda: {"checked": 140, "unsure": 9, "left_out": 60, "sites": []},
                 "/sherlock": lambda: {"checked": 400, "sites": [{"site": "GitHub", "url": "https://www.github.com/" + u, "found": True},
                                                                  {"site": "Odd", "url": "https://odd.io/" + u, "found": None}]},
                 "/maigret": lambda: {"sites": [{"site": "Keybase", "url": "https://keybase.io/" + u, "found": True, "info": {"fullname": "Kim"}}]},
@@ -129,6 +131,7 @@ def test_checks(c, clean, monkeypatch):  # noqa: F811
     vault.save([{"where": "mail", "password": "Secret-Hunter-77"}, {"where": "bank", "password": "something else 9"}])
     calls = []
     monkeypatch.setattr(inc, "call", fake(calls))
+    monkeypatch.setattr(inc, "GAP", 0)
     inc._all(list(inc.PARTS))
     r = c.get("/api/incognito").json()
     assert not r["progress"]["running"] and not r["progress"]["errors"]
@@ -143,7 +146,7 @@ def test_checks(c, clean, monkeypatch):  # noqa: F811
     assert s["Keybase"]["info"] == {"fullname": "Kim"} and s["Odd"]["found"] is None
     assert names[0]["checked"] == {"Built-in check": "1 sites", "Sherlock": "400 sites", "Maigret": "500 sites"}
     assert [x["found"] for x in r["results"]["google"]["items"]] == [True, False]
-    assert r["summary"] == {"passwords": 1, "passwords_total": 2, "breaches": 1, "accounts": 6, "google": 1, "pages": 1, "pages_new": 0}
+    assert r["summary"] == {"passwords": 1, "passwords_total": 2, "breaches": 1, "stealers": 0, "accounts": 6, "google": 1, "pages": 1, "pages_new": 0}
     assert r["history"][-1]["accounts"] == 6
     assert all(not x["new"] for row in r["results"]["mentions"]["items"] for x in row["results"])  # the first check has nothing new
     monkeypatch.setattr(inc, "call", fake(calls, "b"))
@@ -225,7 +228,7 @@ def test_tool_programs(monkeypatch, tmp_path):
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
     monkeypatch.setattr(check, "OSINT", tmp_path / "osint")
     t, h = TestClient(check.app), {"x-check-key": KEY}
-    assert t.post("/tools", json={}, headers=h).json() == {"sherlock": False, "maigret": False, "ghunt": False, "ghunt_signed_in": False}
+    assert t.post("/tools", json={}, headers=h).json() == {"sherlock": False, "maigret": False, "ghunt": False, "userscanner": False, "harvester": False, "spiderfoot": False, "ghunt_signed_in": False}
     assert t.post("/sherlock", json={"username": "kim"}, headers=h).status_code == 409
     for n in ("sherlock", "maigret", "ghunt"):
         (tmp_path / "osint" / n / "bin").mkdir(parents=True)
@@ -452,7 +455,7 @@ def test_live_view(c, clean, monkeypatch):  # noqa: F811
     monkeypatch.setattr(inc, "threading", now)  # run it at once
     c.post("/api/incognito/run", json={"parts": []})
     mid = seen[0]
-    assert mid["running"] and [p["state"] for p in mid["parts"]] == ["done"] * 5 + ["now"]
+    assert mid["running"] and [p["state"] for p in mid["parts"]] == ["done"] * 6 + ["now", "waiting"]
     assert {e["part"] for e in mid["events"] if e["kind"] == "found"} == {"passwords", "breaches", "usernames", "google"}
     g = c.get("/api/incognito/progress").json()
     found = [e for e in g["events"] if e["kind"] == "found"]
@@ -460,7 +463,7 @@ def test_live_view(c, clean, monkeypatch):  # noqa: F811
     assert [(e["title"], e["bad"]) for e in pw] == [("mail", True)] and "Secret" not in str(g) and "42 times" in pw[0]["text"]
     assert [e["title"] for e in found if e["part"] == "mentions"] == ["A page"] and all(p["state"] == "done" for p in g["parts"])
     s = c.get("/api/incognito").json()["summary"]
-    assert g["live"] == {k: s[k] for k in ("passwords", "breaches", "accounts", "google", "pages")}  # counts along to the same numbers
+    assert g["live"] == {k: s[k] for k in ("passwords", "breaches", "stealers", "accounts", "google", "pages")} | {"copies": 0}  # counts along to the same numbers
     # only what is later than what the page has
     assert c.get(f"/api/incognito/progress?after={g['last'] - 1}").json()["events"] == g["events"][-1:]
     # the second time: the known page is counted, not shown again; one number shared by two checks starts from the other's

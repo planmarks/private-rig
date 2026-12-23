@@ -21,13 +21,14 @@ from . import business as biz
 from . import files, vault
 
 CHECK = os.environ.get("LOCALAI_CHECK", "http://127.0.0.1:8082")
-PARTS = {"passwords": "Passwords in leaks", "breaches": "Emails in leaks", "accounts": "Where your emails show",
+PARTS = {"passwords": "Passwords in leaks", "breaches": "Emails in leaks", "stealers": "Infected computers", "accounts": "Where your emails show",
          "usernames": "Accounts with your usernames", "google": "Google accounts behind your emails",
-         "mentions": "Pages that mention you"}
-TOOLS = {"sherlock": True, "maigret": True, "maigret_all": False}  # which extra username programs to use
+         "mentions": "Pages that mention you", "copies": "Old copies of removed pages"}
+TOOLS = {"sherlock": True, "maigret": True, "maigret_all": False, "userscanner": True, "hudson": True}  # which extra programs and services to use
 # how pages about you are looked for. names: other spellings; words: what tells you from others with your name
 PAGES = {"region": "ee-et", "names": [], "words": [], "sites": ["postimees.ee", "delfi.ee", "err.ee", "ohtuleht.ee"], "podcasts": True, "service": "", "profile": True}
 WEEK = 7 * 86400
+GAP = 1.5  # seconds between questions to a free service
 _run = {"running": False, "step": "", "done": 0, "total": 0, "errors": [], "started": 0.0,
         "person": "", "name": "", "parts": [], "live": {}, "events": [], "last": 0}  # events: what the live view shows, only kept in memory
 TILE = {"usernames": "accounts", "mentions": "pages"}  # which number on the page a check counts for
@@ -66,7 +67,7 @@ def load():
         own = (d.get("settings") or {}).get("pages") or {k: mine["pages"][k] for k in ("region", "sites", "service", "podcasts")}
         d["settings"] = {**mine, "pages": own}
     d.setdefault("settings", {"hibp_key": "", "auto": False})
-    d["settings"].setdefault("tools", dict(TOOLS))
+    d["settings"]["tools"] = {**TOOLS, **(d["settings"].get("tools") or {})}
     d["settings"]["pages"] = {**PAGES, **(d["settings"].get("pages") or {})}
     d.setdefault("marks", {})  # page: "me", "not" or "gone" (it was about you and was taken down), as you said
     d.setdefault("removed", {})  # {what is marked "gone": when, and what it was}
@@ -75,6 +76,7 @@ def load():
     d.setdefault("results", {})
     d.setdefault("seen", {})
     d.setdefault("brokers", {})
+    d.setdefault("asks", {})  # letters to other websites and companies, see letters.py
     d.setdefault("history", [])
     return d
 
@@ -220,7 +222,8 @@ def remove_member(pid):
 
 def parts():
     """The checks for this person. The password vault is yours, so passwords are only checked for you."""
-    return {k: v for k, v in PARTS.items() if k != "passwords" or not _person.get()}
+    hudson = load()["settings"]["tools"]["hudson"]
+    return {k: v for k, v in PARTS.items() if (k != "passwords" or not _person.get()) and (k != "stealers" or hudson)}
 
 
 def plate_forms(p):
@@ -449,7 +452,7 @@ def _all(parts, browser=False, pid=""):
     held = _person.set(pid)  # a thread starts without knowing whose check it is
     try:
         t = targets()
-        jobs = {"passwords": [None], "breaches": t["emails"], "accounts": t["emails"], "usernames": t["usernames"],
+        jobs = {"passwords": [None], "breaches": t["emails"], "stealers": t["emails"], "copies": _gone_pages(load()), "accounts": t["emails"], "usernames": t["usernames"],
                 "google": t["emails"], "mentions": [] if browser else searches(t, load()["settings"]["pages"], load())}
         with _lock:
             _run["total"] = sum(len(jobs[p]) for p in parts)
@@ -472,6 +475,9 @@ def _all(parts, browser=False, pid=""):
                 continue
             with files._lock:
                 d = load()
+                if p == "copies":  # the Archive does not always answer: what it said before still counts
+                    was = {x["url"]: x for x in (d["results"].get("copies") or {}).get("items", [])}
+                    got = {"items": [was.get(x["url"], x) if x["found"] is None else x for x in got["items"]]}
                 if p == "mentions":
                     now, before = time.time(), set(d["seen"])
                     for x in _rows(got):
@@ -539,9 +545,10 @@ def summary(res, marks=None):
         return marks.get(f"{kind}/{k}") not in ("not", "gone")
     leaks = {b["name"].lower() for x in items("breaches") for b in x.get("breaches", []) if real("leak", b["name"])}
     sites = {s["url"] for x in items("usernames") for s in x.get("sites", []) if s.get("found") is True and real("account", s["url"])}
+    sites |= {u for x in items("mailbox") for u in ["https://" + x["host"]] if (x["sure"] or marks.get("account/" + u) == "me") and real("account", u)}
     sites |= {a["url"] for x in items("accounts") for a in x.get("accounts", []) if a.get("found") is True and real("account", a["url"])}
     pages = {y["url"]: y.get("new") for x in items("mentions") for y in x.get("results", []) if counts(y, marks)}
-    return {"passwords": sum(1 for x in pw if x["count"] > 0 and real("password", x["where"])), "passwords_total": len(pw), "breaches": len(leaks),
+    return {"passwords": sum(1 for x in pw if x["count"] > 0 and real("password", x["where"])), "passwords_total": len(pw), "breaches": len(leaks), "stealers": len({(x["email"], *stealer_key(y)) for x in items("stealers") for y in x["computers"] if real("stealer", "|".join((x["email"], *stealer_key(y))))}),
             "accounts": len(sites), "google": sum(1 for x in items("google") if x.get("found") and real("google", x["email"])),
             "pages": len(pages), "pages_new": sum(1 for v in pages.values() if v)}
 
@@ -580,12 +587,75 @@ def _breaches(emails):
     return {"items": rows}
 
 
+def stealer_key(x):
+    """What makes one infected computer different from another."""
+    return x["date"], x["computer"], x["virus"]
+
+
+def _stealers(emails):
+    """Hudson Rock: was this email's password copied from a computer by a virus?"""
+    rows = []
+    for i, e in enumerate(emails):
+        _step(f"Asking Hudson Rock if a virus copied passwords of {e}")
+        if i:
+            time.sleep(GAP)
+        rows.append({"email": e, "computers": call("/stealers", {"email": e}, 40)["computers"]})
+        for x in rows[-1]["computers"]:
+            _found("|".join((e, *stealer_key(x))), "Infected computer", x["computer"] or "Unknown computer", " · ".join(y for y in (e, x["date"][:4], x["virus"]) if y), bad=True)
+        if not rows[-1]["computers"]:
+            _say(f"{e} is not among the infected computers that Hudson Rock knows")
+        _step("", 1)
+    return {"items": rows}
+
+
+def _gone_pages(d):
+    """[(address, title)] of what you marked as removed. An account needs a page of its own: a bare website is not about you."""
+    return [(x["url"], x["title"]) for x in d["removed"].values() if x["url"].startswith("http") and (x["kind"] == "page" or x["kind"] == "account" and len(urlsplit(x["url"]).path) > 1)][:100]
+
+
+def _copies(pages):
+    """Does the Internet Archive still show what was removed?"""
+    rows = []
+    for i, (u, title) in enumerate(pages):
+        _step("Looking for old copies in the Internet Archive")
+        if i:
+            time.sleep(GAP)
+        try:
+            r = call("/archive", {"url": u}, 100)
+        except files.Bad:
+            r = {"found": None}
+        rows.append({"url": u, "title": title, "found": r["found"], **{k: r.get(k, "") for k in ("first", "last", "link")}})
+        if r["found"]:
+            _found(u, "Old copy in the Internet Archive", title, f"copies from {r['first'][:4]} to {r['last'][:4]}", bad=True, url=r["link"])
+        _step("", 1)
+    if not pages:
+        _say("Nothing is marked as removed yet, so there are no old copies to look for")
+    return {"items": rows}
+
+
+def old_copies(d):
+    """The removed pages that the Archive still has."""
+    now = {u for u, _ in _gone_pages(d)}
+    return [x for x in (d["results"].get("copies") or {}).get("items", []) if x["found"] and x["url"] in now]
+
+
 def _accounts(emails):
+    more = load()["settings"]["tools"]["userscanner"] and (installed() or {}).get("userscanner")
     rows = []
     for e in emails:
         _step(f"Looking where {e} shows")
-        rows.append({"email": e, "accounts": call("/email-accounts", {"email": e})["accounts"]})
-        for a in rows[-1]["accounts"]:
+        row = {"email": e, "accounts": call("/email-accounts", {"email": e})["accounts"], "checked": "", "error": ""}
+        if more:
+            _step(f"Looking for accounts of {e} with user-scanner (about 150 sites, a few minutes)")
+            try:
+                r = call("/user-scanner", {"email": e}, 660)
+                have = {_site_key(a["url"]) for a in row["accounts"] if a.get("found") is True}
+                row["accounts"] += [{**a, "url": a["url"].rstrip("/"), "by": "user-scanner"} for a in r["sites"] if _site_key(a["url"]) not in have]
+                row["checked"] = f"user-scanner: {r['checked']} sites answered, {r['unsure']} did not"
+            except files.Bad as x:
+                row["error"] = f"user-scanner: {x}"
+        rows.append(row)
+        for a in row["accounts"]:
             if a.get("found") is True:
                 _found(a["url"], "Your email shows here", a["site"], e, url=a["url"])
         _step("", 1)
@@ -635,7 +705,7 @@ def _usernames(users):
             except files.Bad as e:
                 errors.append(f"Sherlock: {e}")
         if use.get("maigret") and have.get("maigret"):
-            n = "about 3,000" if use.get("maigret_all") else "500"
+            n = "over 10,000" if use.get("maigret_all") else "500"
             _step(f"Looking for the username {u} with Maigret ({n} sites, this can take a while)")
             try:
                 r = call("/maigret", {"username": u, "all": bool(use.get("maigret_all"))}, 1860)
@@ -941,7 +1011,7 @@ def weekly():
     old = []
     for pid in ["", *(m["id"] for m in family())]:
         with person(pid):
-            if time.time() - min((r.get("time", 0) for r in load()["results"].values()), default=0) > WEEK:
+            if time.time() - min((r.get("time", 0) for k, r in load()["results"].items() if k in PARTS), default=0) > WEEK:
                 old.append(pid)
     if old:
         start_all(old, [p for p in PARTS if p != "passwords" or vault.state()["open"]])

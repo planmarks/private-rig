@@ -19,7 +19,7 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 # the key that only My Space knows
 LoadCredential=check-key:/etc/local-ai/check.key
 
-# It reads the web, so it gets no files at all. Sherlock, Maigret and GHunt run inside these same walls.
+# It reads the web, so it gets no files at all. Sherlock, Maigret, GHunt, user-scanner, theHarvester and SpiderFoot run inside these same walls.
 ProtectSystem=strict
 InaccessiblePaths=-/srv/ai-workspace -/srv/ai-library -/var/lib/local-ai -/var/lib/local-private -/etc/local-ai
 ProtectHome=yes
