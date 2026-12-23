@@ -62,6 +62,7 @@ yes_to() { local a; read -r -p "$1 [Y/n] " a || a=n; case "$a" in [Nn]*) return 
 echo "1. Installing system packages"
 apt-get update -q
 apt-get install -y -q python3 python3-venv curl acl zstd fonts-crosextra-carlito
+apt-get install -y -q ieee-data || echo "   Note: ieee-data did not install, so the home network check cannot name the makers of network cards."
 if [ "$KICAD" ] && ! { command -v kicad-cli >/dev/null && kicad-cli version 2>/dev/null | grep -qE '^(9|1[0-9])\.'; }; then
   # KiCad for Engineering, from the KiCad team's own package source; the 3D models (several GB) are left out
   if grep -qiE '^ID(_LIKE)?=.*(ubuntu|linuxmint)' /etc/os-release; then
@@ -95,6 +96,8 @@ getent group aiprivate >/dev/null || groupadd --system aiprivate
 id aiprivate >/dev/null 2>&1 || useradd --system -g aiprivate --home-dir /nonexistent --shell /usr/sbin/nologin aiprivate
 # the Incognito check helper: internet, no files. Its own folder keeps GHunt's Google sign-in.
 id aicheck >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/local-ai-check --shell /usr/sbin/nologin aicheck
+# the home network check: the home network, no internet and no files
+id ailan >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin ailan
 # Engineering: its projects and the Library to read, no private files and no internet
 id aieng >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin aieng
 id aiimg >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/local-ai-images --shell /usr/sbin/nologin aiimg
@@ -357,6 +360,9 @@ install -d -o root -g root -m 0700 /etc/local-ai
 if [ ! -s /etc/local-ai/check.key ]; then (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " 
 " > /etc/local-ai/check.key); fi
 chmod 0600 /etc/local-ai/check.key
+# and one so that only My Space can use the home network check
+if [ ! -s /etc/local-ai/lan.key ]; then (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > /etc/local-ai/lan.key); fi
+chmod 0600 /etc/local-ai/lan.key
 # and one so that only Engineering can ask My Space for passages
 if [ ! -s /etc/local-ai/engineering.key ]; then (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > /etc/local-ai/engineering.key); fi
 chmod 0600 /etc/local-ai/engineering.key
@@ -372,7 +378,7 @@ for k in chat space; do
 done
 sed "s/@HOST@/$HOST/" system/local-ai.service > /etc/systemd/system/local-ai.service
 install -m 0755 system/local-ai-home /usr/local/sbin/local-ai-home  # lets My Space reach Home Assistant, see the README
-cp system/local-private.service system/local-engineering.service system/local-ai-check.service system/local-ai-gpu.service system/local-ai-stop.service system/local-ai-stop.path /etc/systemd/system/
+cp system/local-private.service system/local-engineering.service system/local-ai-check.service system/local-ai-lan.service system/local-ai-gpu.service system/local-ai-stop.service system/local-ai-stop.path /etc/systemd/system/
 # an empty file that Chat, My Space and Engineering lock in turn, so one AI task runs at a time. Root owns it and nobody
 # can write it, so nothing private can pass from one program to another through it.
 echo "f /run/local-ai.lock 0444 root root -" > /etc/tmpfiles.d/local-ai.conf
@@ -387,8 +393,8 @@ rm -f /var/lib/local-ai/stop-request
 systemctl daemon-reload
 if [ "${OLLAMA_NEW:-}" ] && [ "$(systemctl show -p OOMScoreAdjust --value ollama)" = 800 ] && systemctl is-active -q ollama \
    && [ "$(cat "/proc/$(systemctl show -p MainPID --value ollama)/oom_score_adj" 2>/dev/null)" != 800 ]; then systemctl restart ollama; fi
-systemctl enable -q local-ai local-private local-engineering local-ai-check local-ai-gpu local-ai-stop.path
-systemctl restart local-ai local-private local-engineering local-ai-check local-ai-gpu local-ai-stop.path
+systemctl enable -q local-ai local-private local-engineering local-ai-check local-ai-lan local-ai-gpu local-ai-stop.path
+systemctl restart local-ai local-private local-engineering local-ai-check local-ai-lan local-ai-gpu local-ai-stop.path
 if [ -x "$D/sd/sd-cli" ] || [ -d "$D/shapes/venv" ]; then  # the image helper, once installed with --images or --shapes
   cp system/local-ai-images.service /etc/systemd/system/
   systemctl daemon-reload
@@ -407,7 +413,7 @@ if [ "$HOST" = 0.0.0.0 ] && command -v ufw >/dev/null && ufw status | grep -q "S
   echo "  sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp"
 fi
 
-for s in local-ai:8080 local-private:8081 local-ai-check:8082 local-engineering:8083; do
+for s in local-ai:8080 local-private:8081 local-ai-check:8082 local-engineering:8083 local-ai-lan:8085; do
   OK=
   for _ in $(seq 20); do
     curl -s -o /dev/null "http://127.0.0.1:${s#*:}/" && OK=1 && break

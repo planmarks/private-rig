@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
-from . import dossier, vault
+from . import dossier, household, vault
 from . import incognito as inc
 
 async def whose(person: str = ""):
@@ -260,6 +260,77 @@ def incognito_broker(b: Broker):
 @api.get("/incognito/letter")
 def incognito_letter(kind: Literal["erase", "access"] = "erase"):
     return {"text": inc.letter(kind)}
+
+
+# ---------- the home: shared by the whole family
+
+@api.get("/incognito/home")
+def home_state():
+    return household.state()
+
+
+@api.get("/incognito/home/where")
+def home_where():
+    return household.where()
+
+
+class HomeRun(BaseModel):
+    what: Literal["scan", "flaws", "outside"]
+    ids: list[str] = Field([], max_length=200)
+    mac: str = Field("", max_length=17)
+    mine: bool = False  # "this is my home network"
+
+
+@api.post("/incognito/home/run")
+def home_run(b: HomeRun):
+    household.start(b.what, b.ids, b.mac, b.mine)
+    return household.progress()
+
+
+class HomeDevice(BaseModel):
+    id: str = Field("", max_length=20)
+    name: str = Field("", max_length=80)
+    maker: str = Field("", max_length=80)
+    model: str = Field("", max_length=80)
+    kind: str = Field("", max_length=30)
+    firmware: str = Field("", max_length=60)
+    mac: str = Field("", max_length=17)
+    bt_name: str = Field("", max_length=80)
+    bt_id: str = Field("", max_length=80)
+    note: str = Field("", max_length=300)
+
+
+@api.post("/incognito/home/device")
+def home_device(b: HomeDevice):
+    return household.save_device(b.model_dump())
+
+
+@api.post("/incognito/home/device/remove")
+def home_device_remove(b: MemberId):
+    household.remove_device(b.id)
+    return {"ok": True}
+
+
+class Known(BaseModel):
+    mac: str = Field(max_length=17)
+    name: str = Field("", max_length=80)
+    known: bool = True
+
+
+@api.post("/incognito/home/known")
+def home_known(b: Known):
+    household.know(b.mac, b.name, b.known)
+    return {"ok": True}
+
+
+class HomeAuto(BaseModel):
+    auto: bool
+
+
+@api.post("/incognito/home/auto")
+def home_auto(b: HomeAuto):
+    household.set_auto(b.auto)
+    return {"ok": True}
 
 
 __all__ = ["api", "biz"]

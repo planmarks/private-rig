@@ -34,6 +34,7 @@ async function showIncognito() {
   incLiveTiles(d.progress);
   if (charts) box.append(charts);
   box.append(incBrokers(d));
+  if (!incPerson) box.append(hhPanel());  // the home is everyone's, and shown once
   // every finding, folded away: one line per check until it is opened
   all.id = "inc-details"; all.open = incShown.has("all") || !!incWaiting;
   if (incWaiting) incShown.add("mentions");

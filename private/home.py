@@ -18,7 +18,7 @@ from app import config
 from . import files
 
 STATE = config.STATE / "home.json"
-OURS = {8080, 8081, 8082, 11434}  # Local AI's own programs and Ollama on this computer
+OURS = {8080, 8081, 8082, 8083, 8084, 8085, 11434}  # Local AI's own programs and Ollama on this computer
 MOST = 500  # automations and scripts
 LOG = 200
 BIG = 20_000_000  # the largest answer read from Home Assistant

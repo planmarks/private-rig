@@ -14,6 +14,8 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=LOCALAI_STATE=/var/lib/local-private
 # the key for the online check helper (Incognito)
 LoadCredential=check-key:/etc/local-ai/check.key
+# the key for the home network check (Incognito)
+LoadCredential=lan-key:/etc/local-ai/lan.key
 # the key Engineering shows when it asks for passages from the folders it may read
 LoadCredential=engineering-key:/etc/local-ai/engineering.key
 # the key the desktop notifier shows when it asks for reminders. Not the one for Chat, so Chat cannot ask for them

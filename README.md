@@ -731,7 +731,8 @@ the chat program cannot read them. After you delete a chat, My Space deletes its
 | Program | `/opt/local-ai` |
 | Settings, password, search key | `/var/lib/local-ai` |
 | Password vault (encrypted), Incognito results | `knowledge/me/.password-vault`, `knowledge/me/.incognito.json`; family: `.incognito-family.json` and `.incognito-<id>.json` in the same folder |
-| Key for the Incognito check helper | `/etc/local-ai/check.key` (root only) |
+| Keys for the Incognito check helper and the home network check | `/etc/local-ai/check.key`, `/etc/local-ai/lan.key` (root only) |
+| Home network and smart home devices | `knowledge/me/.incognito-home.json` |
 | Sherlock, Maigret, GHunt | `/opt/local-ai/osint`; GHunt's sign-in and Maigret's site list in `/var/lib/local-ai-check` |
 
 The main program cannot see `knowledge` or `invoices`, because it reads web pages.
@@ -762,6 +763,9 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Speech models are downloaded once from Hugging Face, the first time you use each.
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Incognito (only when you run it): see below for what goes where. Passwords never leave the computer.
+- Incognito's home part: a smart home device's maker and model go to the NVD (nvd.nist.gov). CISA's list of attacked flaws is downloaded whole, so
+  CISA does not learn what you own. "Look from the internet" uses ipify.org and Shodan's InternetDB, which see your internet address. What is found on your
+  home network stays on the computer.
 - Chosen models are downloaded from Ollama or Hugging Face.
 - Engineering: nothing by itself. It talks only to Ollama and My Space on the same computer. When you press "Get the
   datasheet", the datasheet's address (from KiCad's library) goes to the online check helper, which downloads that PDF;
@@ -953,6 +957,33 @@ Incognito's **Settings > My details** (or the name of the family member you have
 
 They are kept in the same private file as the results, which is not encrypted like the password vault. Leave out what you do not want there.
 Pages that were read before are read again once after you change these.
+
+### Home network and devices
+In Incognito, below Data brokers, when your own results are shown. It belongs to the whole home, and its tasks are in your own report.
+
+**Network > Check my home network** asks first if the network you are on is yours, and remembers the router. It takes about a minute and shows:
+
+| What | How |
+|---|---|
+| Devices, their makers and names | Asks each address on the network, and reads the names devices give out themselves |
+| Open doors (ports) | Tries about 50 common ones on each device. Risky ones, such as Telnet or an open database, become tasks |
+| Router | If it opens doors when programs ask (UPnP), and which ones are open that way |
+| Wi-Fi | Open, old (WEP, WPA1) or good protection, and another open Wi-Fi with your Wi-Fi's name |
+
+- It never signs in, never tries a password and changes nothing. On any other network than the one you confirmed, it does nothing.
+- Press **I know it** next to your own devices. A device that you do not know stays marked. Phones often hide their real address, so they may show up as new.
+- Devices that sleep can be missing, and so are devices on a guest Wi-Fi. Doors opened by hand in the router are not seen; look at them in the router.
+- **Look from the internet** asks ipify.org for your internet address and Shodan what it already knows about it. Only when you press it.
+
+**Smart home** is a list of your devices: maker, model, firmware version, MAC address, Bluetooth name and identifier. **Check all for known flaws** looks up
+each maker and model in the NVD, the public list of known flaws, and marks those that CISA lists as used in real attacks. Write the model as short as
+the label does (`Tapo C200`, not `Tapo C200 v3 EU`). "None listed" is no proof: a flaw that nobody has reported is in no list. The Bluetooth fields only
+help you recognise a device. The NVD answers slowly, so allow about 10 seconds per device.
+
+**Check every week and tell me** repeats both once a week while the computer is on, and puts new devices and new flaws in the bell. Away from home it leaves the network alone.
+
+The network check is a program of its own, `local-ai-lan` (port 8085, this computer only). It reaches the home network but not the internet, and has no
+access to your files. The flaw lists are read by the online helper, which gets only the maker and the model.
 
 ### Checking for your family
 Incognito's **Settings > Family** holds the details of people you check for, up to 12: full name, emails, phone numbers, usernames, words about them,

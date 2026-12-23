@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -602,3 +603,114 @@ def map_part(b: Piece):
     except FetchError as e:
         raise HTTPException(416 if e.status == 416 else 502, str(e))
     return Response(data, media_type="application/octet-stream", headers={"x-total": str(total)})
+
+
+# ---------- smart home: known flaws of a device, by its maker and model
+
+NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+KEV = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+_nvd = {"lock": threading.Lock(), "last": 0.0}
+_kev = {"lock": threading.Lock(), "time": 0.0, "rows": []}
+NVD_GAP = 6.2  # seconds between questions: the NVD allows 5 in 30 seconds
+
+
+def _big(url):
+    try:
+        return json.loads(fetch(url, headers={"Accept": "application/json"}, kinds=("json",), seconds=75, max_bytes=20_000_000)[0])
+    except (FetchError, ValueError):
+        return None
+
+
+def _ask_nvd(words, start=0):
+    with _nvd["lock"]:
+        time.sleep(max(0, _nvd["last"] + NVD_GAP - time.monotonic()))
+        d = _big(f"{NVD}?keywordSearch={quote(words)}&resultsPerPage=200&startIndex={start}&noRejected")
+        _nvd["last"] = time.monotonic()
+    if not isinstance(d, dict):
+        raise HTTPException(502, "The list of known flaws (NVD) did not answer. Try again later.")
+    return d
+
+
+def attacked():
+    """CISA's list of flaws that are used in real attacks. The whole list is downloaded, so CISA does not learn what you own."""
+    with _kev["lock"]:
+        if time.time() - _kev["time"] > 6 * 3600:
+            d = _big(KEV)
+            if isinstance(d, dict) and d.get("vulnerabilities"):
+                _kev.update(time=time.time(), rows=d["vulnerabilities"])
+        return _kev["rows"]
+
+
+def _words(t):
+    return re.findall(r"[a-z0-9]+(?:[-.][a-z0-9]+)*", t.lower())
+
+
+def _has(text, words):
+    return all(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text) for w in words)
+
+
+def _flaw(c, words):
+    text = next((x["value"] for x in c.get("descriptions", []) if x.get("lang") == "en"), "")
+    if not _has(text.lower(), words):  # the NVD also finds parts of words: C7 in C70
+        return None
+    best = {}
+    for k in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
+        if (c.get("metrics") or {}).get(k):
+            best = c["metrics"][k][0].get("cvssData") or {}
+            break
+    fixed = []
+    for m in (m for a in c.get("configurations", []) for n in a.get("nodes", []) for m in n.get("cpeMatch", [])):
+        part = m.get("criteria", "").split(":")
+        if len(part) > 4 and all(w in re.sub(r"[^a-z0-9]", "", part[4]) for w in (re.sub(r"[^a-z0-9]", "", w) for w in words)):
+            t = f"fixed in {m['versionEndExcluding']}" if m.get("versionEndExcluding") else f"up to {m['versionEndIncluding']}" if m.get("versionEndIncluding") else ""
+            if t and t not in fixed:
+                fixed.append(t[:80])
+    return {"id": c["id"], "text": " ".join(text.split())[:600], "score": best.get("baseScore"), "published": c.get("published", "")[:10],
+            "attacked": c.get("cisaExploitAdd", ""), "fixed": fixed[:3], "url": f"https://nvd.nist.gov/vuln/detail/{c['id']}"}
+
+
+class Device(BaseModel):
+    maker: str = Field("", max_length=80)
+    model: str = Field(min_length=2, max_length=80)
+
+
+@app.post("/flaws")
+def flaws(b: Device):
+    """Flaws the NVD lists for a device, newest first, and which are used in attacks. Only the maker and model are sent."""
+    maker, model = _words(b.maker), _words(b.model)
+    if not model:
+        raise HTTPException(400, "Write the model.")
+    model = [w for w in model if w not in maker] or model
+    words = " ".join([*maker, *model])
+    d, broad = _ask_nvd(words), False
+    if not d.get("totalResults") and maker and any(ch.isdigit() for ch in b.model) and len("".join(model)) > 3:
+        words, broad = " ".join(model), True  # the maker may be written another way there
+        d = _ask_nvd(words)
+    total = int(d.get("totalResults") or 0)
+    if total > 200:  # the oldest come first
+        d = _ask_nvd(words, total - 200)
+    rows = [f for v in d.get("vulnerabilities", []) if (f := _flaw(v.get("cve") or {}, model))]
+    name, others = "".join(maker), []
+    for x in attacked() if len(name) > 2 else []:
+        who = "".join(_words(str(x.get("vendorProject", ""))))
+        if who and (who == name or name.startswith(who) and len(who) > 3):
+            others.append({"id": x.get("cveID", ""), "product": str(x.get("product", ""))[:100], "added": x.get("dateAdded", "")})
+    others.sort(key=lambda x: x["added"], reverse=True)
+    rows.sort(key=lambda f: f["published"], reverse=True)
+    return {"items": rows[:80], "total": len(rows), "more": total > 200, "broad": broad and bool(rows), "maker": others[:15], "attack_list": bool(_kev["rows"])}
+
+
+@app.post("/outside")
+def outside(_: Nothing):
+    """How the home looks from the internet. Shodan keeps a list of open ports per address; it is asked about yours, not made to look."""
+    s, d = _json("https://api.ipify.org?format=json")
+    ip = str((d or {}).get("ip", ""))
+    if s != 200 or not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip):
+        raise HTTPException(502, "Your internet address could not be found out. Try again later.")
+    s, d = _json(f"https://internetdb.shodan.io/{ip}")
+    if s == 404:
+        return {"ip": ip, "known": False, "ports": [], "flaws": [], "names": []}
+    if s != 200 or not isinstance(d, dict):
+        raise HTTPException(502, "Shodan did not answer. Try again later.")
+    return {"ip": ip, "known": True, "ports": [p for p in d.get("ports", []) if isinstance(p, int)][:50],
+            "flaws": [str(x)[:30] for x in d.get("vulns", [])][:50], "names": [str(x)[:100] for x in d.get("hostnames", [])][:10]}

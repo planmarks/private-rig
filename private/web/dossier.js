@@ -25,6 +25,7 @@ async function dosFresh() {  // the numbers, charts and the dossier follow; the 
   const old = $("inc-charts"), charts = incCharts(d);
   if (old && charts) old.replaceWith(charts); else if (old) old.remove(); else if (charts) dos.box.after(charts);
   dosDraw();
+  if (hh.d && hh.box?.isConnected) hhDraw();
   for (const k of INC_ORDER) { const s = document.querySelector(`#inc-${k} > summary .hint`); if (s) s.textContent = incPartNote(k, d); }
 }
 function dosButtons(key) {
@@ -78,7 +79,7 @@ function dosDraw() {
   }
   head.append(title, tabs);
   box.replaceChildren(head);
-  if (n.length || sure) { if (dos.view === "map") dosMap(box, d.dossier); else dosReport(box, d.report); }
+  if (n.length || sure || d.report.tasks.length) { if (dos.view === "map") dosMap(box, d.dossier); else dosReport(box, d.report); }
 }
 
 // ---------- the map: things that are connected pull together, everything else pushes apart

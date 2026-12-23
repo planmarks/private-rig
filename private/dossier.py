@@ -10,7 +10,7 @@ from datetime import date
 from urllib.parse import urlsplit
 
 from . import business as biz
-from . import files, pdf
+from . import files, household, pdf
 from . import incognito as inc
 
 ERASE = "https://reportcontent.google.com/forms/rtbf"  # Google's form for the right to be forgotten in the EU
@@ -314,6 +314,9 @@ def report(d, t=None):
             task("broker/" + b["id"], 1 if late else 3, f"{b['name']}: " + ("no answer in a month" if late else "wait for the answer"),
                  f"Asked on {_day(b['time'])}. The GDPR gives them one month.",
                  [f"Remind them once, then complain to the data protection office: {AKI}"] if late else ["Check again a month after you asked."], b["site"])
+    home = [] if inc._person.get() else household.tasks()  # the home belongs to everyone; its tasks are in your own report
+    for a in home:
+        task(a["key"], a["level"], a["title"], a["why"], a["steps"], a["url"])
     tasks.sort(key=lambda a: (bool(a["done"]), a["level"]))
     more = details()
     return {"name": t["name"], "photo": more["photo"], "born": more["born"], "nationality": more["nationality"], "time": time.time(),
@@ -431,6 +434,24 @@ def make(d):
         for what, where in r["exposed"][:30]:
             text(what, "B", 10)
             text(", ".join(where[:12]) + (f" and {len(where) - 12} more" if len(where) > 12 else ""), "", 9.5, gap=1.5)
+
+    home = household.load() if not inc._person.get() else {"scan": None, "devices": []}
+    if home["scan"] or home["devices"]:
+        head("Home network and devices")
+    if home["scan"]:
+        near, w = household.rows(home), home["scan"].get("wifi") or {}
+        text(f"{len(near)} devices on the network on {_day(home['scan']['time'])}" + (f", Wi-Fi {w['name']} ({w['security'] or 'no password'})" if w.get("name") else ""), "B", 10, gap=0.5)
+        for x in near[:80]:
+            text(_short(x["label"], 70) + ("" if x["known"] or x["router"] else "  (not confirmed)"), "", 10, x=left + 4)
+            text(_short("  ".join(s for s in (x["ip"], x["mac"], "open: " + ", ".join(f"{o['name']} ({o['port']})" for o in x["doors"]) if x["doors"] else "") if s), 220), "", 8.5, x=left + 4, color=(110, 110, 110), gap=0.7)
+    if home["devices"]:
+        y += 1.5
+        text(f"Smart home devices ({len(home['devices'])})", "B", 10, gap=0.5)
+        for x in home["devices"]:
+            f = home["flaws"].get(x["id"])
+            hot = sum(1 for i in f["items"] if i["attacked"]) if f else 0
+            say = "not checked for flaws" if not f else f"no known flaws listed on {_day(f['time'])}" if not f["items"] else f"known flaws: {len(f['items'])}" + (f", used in attacks: {hot}" if hot else "")
+            text(_short(f"{x['name']}: {say}", 160), "", 10, x=left + 4)
 
     names = {n["id"]: _short(n["title"], 60) + {"leak": " (leak)", "account": " (account)"}.get(n["kind"], "") for n in g["nodes"]}
     good = {f["key"]: f for f in r["findings"]}
