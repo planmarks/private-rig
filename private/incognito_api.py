@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
-from . import dossier, household, vault
+from . import dossier, household, letters, vault
 from . import incognito as inc
 
 async def whose(person: str = ""):
@@ -91,7 +91,7 @@ def incognito():
             "marks": d["marks"], "plan": len(inc.searches(t, d["settings"]["pages"], d)),
             "browser": list(dict.fromkeys(q for q, _ in inc.searches(t, d["settings"]["pages"], d))),
             "installed": inc.installed(), "summary": inc.summary(d["results"], d["marks"]), "history": d["history"][-12:],
-            "brokers": inc.brokers(), "statuses": inc.STATUS, "vault": vault.state()}
+            "brokers": letters.brokers(), "statuses": inc.STATUS, "vault": vault.state()}
 
 
 class Run(BaseModel):
@@ -257,9 +257,46 @@ def incognito_broker(b: Broker):
     return {"ok": True}
 
 
-@api.get("/incognito/letter")
-def incognito_letter(kind: Literal["erase", "access"] = "erase"):
-    return {"text": inc.letter(kind)}
+class Letter(BaseModel):
+    kind: Literal["erase", "access", "remind", "complain"] = "erase"
+    id: str = Field("", max_length=40)  # the company; empty: a letter for any website
+    lang: Literal["", "en", "et"] = ""
+    show: list[Annotated[str, Field(max_length=500)]] | None = Field(None, max_length=300)  # which of your details go in; None: the usual ones
+    found: str = Field("", max_length=3000)
+
+
+@api.post("/incognito/letter")
+def incognito_letter(b: Letter):
+    return letters.letter(b.kind, b.id, b.lang, b.show, b.found)
+
+
+class Sent(BaseModel):
+    id: str = Field(max_length=40)
+    kind: Literal["erase", "access", "remind", "complain"]
+    to: str = Field("", max_length=200)
+
+
+@api.post("/incognito/letter/sent")
+def incognito_letter_sent(b: Sent):
+    letters.sent(b.id, b.kind, b.to)
+    return {"ok": True}
+
+
+class BrokerId(BaseModel):
+    id: str = Field(max_length=40)
+    yes: bool = True
+
+
+@api.post("/incognito/letter/undo")
+def incognito_letter_undo(b: BrokerId):
+    letters.undo(b.id)
+    return {"ok": True}
+
+
+@api.post("/incognito/letter/more")
+def incognito_letter_more(b: BrokerId):
+    letters.more_time(b.id, b.yes)
+    return {"ok": True}
 
 
 # ---------- the home: shared by the whole family

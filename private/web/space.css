@@ -89,6 +89,9 @@ body.embed #qa > .hint { display:none; }
 .hh .inc-row { font-size:.95rem; flex-wrap:wrap; } .hh .inc-row > span:first-child { flex:1 1 230px; } .hh .inc-row small { display:block; } .hh-bad { color:var(--bad) !important; font-weight:600; } .hh .hh-new { box-shadow:inset 3px 0 0 var(--main); padding-left:10px; }
 .hh-dev { border-top:1px solid var(--line); } .hh-dev > summary { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; min-height:46px; padding:6px 0; margin:0; color:var(--ink); font-weight:550; } .hh-dev > summary > span:first-child { flex:1; min-width:180px; overflow-wrap:anywhere; }
 .hh-dev > summary small { display:block; color:var(--soft); font-weight:400; } .hh-dev > summary .hint { font-size:.88rem; font-weight:400; margin:0; } .hh-dev[open] { padding-bottom:12px; } .hh { scroll-margin-top:96px; }
+.ltr-field { margin:10px 0; } .ltr-field label { display:block; margin-bottom:4px; font-weight:550; font-size:.92rem; } .ltr-field textarea { width:100%; } #form-body .inc-bar select { width:auto; min-height:36px; }
+.ltr-who { display:flex; flex-wrap:wrap; gap:2px 18px; } .ltr-who .check, .ltr-past .check { display:flex; gap:8px; align-items:center; min-height:36px; font-weight:500; overflow-wrap:anywhere; } .ltr-past { margin-top:16px; border-top:1px solid var(--line); } .ltr-past p { margin:2px 0; }
+a.ltr-mail { background:var(--main); color:var(--on); border-color:transparent; }
 .inc-own { margin:12px 0; } .inc-own textarea { width:100%; margin-top:12px; } .inc-own .inc-row > span:first-child { font-size:.95rem; }
 .inc-page { align-items:flex-start; flex-wrap:wrap; } .inc-page-text { flex:1 1 340px; min-width:0; overflow-wrap:anywhere; } .inc-page-text small { display:block; } .inc-acts { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .inc-quote { margin:4px 0; padding-left:10px; border-left:3px solid var(--main); color:var(--ink); } .inc-also { color:var(--good) !important; } .inc-by { opacity:.8; }

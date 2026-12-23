@@ -285,7 +285,9 @@ function dosTask(a) {
   x.append(s, el("p", incYou(a.why), "hint"), ul);
   const acts = el("div", undefined, "inc-bar");
   if (a.url) acts.append(incLink("Open", a.url));
-  if (/^(broker|page)\//.test(a.key)) acts.append(incSmall("Removal letter", () => incLetter("erase")));
+  const firm = a.key.startsWith("broker/") && dos.d.brokers.find((b) => b.id === a.key.split("/")[1]);
+  if (firm) acts.append(incSmall(a.key.endsWith("/complain") ? "Write the complaint" : a.key.endsWith("/late") ? "Write the reminder" : "Write the letter", () => ltrWrite(firm.status === "asked" ? firm.next || "remind" : "erase", firm)));
+  if (a.key.startsWith("page/")) acts.append(incSmall("Removal letter", () => ltrWrite("erase", null, a.url)));
   if (acts.childNodes.length) x.append(acts);
   return x;
 }

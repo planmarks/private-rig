@@ -77,12 +77,12 @@ def test_report(full):
     full.post("/api/incognito/broker", json={"id": "pipl", "status": "asked"})
     with files._lock:
         d = inc.load()
-        d["brokers"]["pipl"]["time"] = time.time() - 40 * 86400
+        d["brokers"]["pipl"]["letters"][0]["time"] = time.time() - 40 * 86400
         inc._save(d)
     r = full.get("/api/incognito").json()["report"]
     level = {a["key"]: a["level"] for a in r["tasks"]}
     assert level["password/mail"] == level["leak/Shop"] == level["google/kim@x.ee/calendar"] == level["page/https://news.ee/1"] == 1
-    assert level["leak/Old"] == 3 and level["broker/acxiom"] == 1 and level["broker/pipl"] == 1
+    assert level["leak/Old"] == 3 and level["broker/acxiom"] == 1 and level["broker/pipl/late"] == 1
     assert [a["level"] for a in r["tasks"]] == sorted(a["level"] for a in r["tasks"])
     assert dict(map(tuple, ((k, tuple(v)) for k, v in r["exposed"])))["Date of birth"] == ("news.ee",)
     # ticked off: it goes last and stays ticked

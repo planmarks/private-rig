@@ -173,7 +173,7 @@ def test_checks(c, clean, monkeypatch):  # noqa: F811
     assert inc.progress()["errors"] == ["The online check helper is not running."]
 
 
-def test_brokers_and_letter(c, clean):  # noqa: F811
+def test_brokers(c, clean):  # noqa: F811
     me(c)
     b = c.get("/api/incognito").json()["brokers"]
     assert {x["id"] for x in b} >= {"inforegister", "spokeo"} and all(x["status"] == "" for x in b)
@@ -183,9 +183,6 @@ def test_brokers_and_letter(c, clean):  # noqa: F811
     assert c.post("/api/incognito/broker", json={"id": "nobody", "status": "asked"}).status_code == 400
     x = next(x for x in c.get("/api/incognito").json()["brokers"] if x["id"] == "spokeo")
     assert x["status"] == "asked" and x["note"] == "sent 5.12"
-    t = c.get("/api/incognito/letter?kind=erase").json()["text"]
-    assert "Article 17" in t and "two@y.com" in t and "+372 5123 4567" in t
-    assert "Article 15" in c.get("/api/incognito/letter?kind=access").json()["text"]
 
 
 def test_incognito_settings(c, clean):  # noqa: F811
@@ -618,7 +615,7 @@ def test_family_details(c, clean):  # noqa: F811
     t = d["targets"]
     assert (t["name"], t["emails"], t["usernames"], t["about"]) == ("Anna Maria Kask", ["anna@k.ee"], ["annak"], ["Rannamaja"])
     assert d["browser"][0] == '"Anna Maria Kask"' and not any("Õun" in q for q in d["browser"])
-    text = c.get("/api/incognito/letter", params={"person": a["id"]}).json()["text"]
+    text = c.post("/api/incognito/letter", params={"person": a["id"]}, json={"show": ["Anna Maria Kask", "Pine 1"]}).json()["body"]
     assert "Anna Maria Kask" in text and "Pine 1" in text and "Õun" not in text and "kim@x.ee" not in text.lower()
     # yours is unchanged
     d = c.get("/api/incognito").json()

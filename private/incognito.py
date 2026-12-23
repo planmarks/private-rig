@@ -933,19 +933,19 @@ BROKERS = [
     ("ekrediidiinfo", "E-krediidiinfo", "Estonia", "Credit and company data", "https://www.e-krediidiinfo.ee", ""),
     ("creditinfo", "Creditinfo Eesti", "Estonia", "Credit data", "https://www.creditinfo.ee", ""),
     ("1182", "1182", "Estonia", "Phone directory", "https://www.1182.ee", ""),
-    ("zoominfo", "ZoomInfo", "Worldwide", "Work contact data", "https://www.zoominfo.com", "https://www.zoominfo.com/about-zoominfo/privacy-manage-profile"),
-    ("lusha", "Lusha", "Worldwide", "Work contact data", "https://www.lusha.com", "https://www.lusha.com/opt-out/"),
-    ("apollo", "Apollo.io", "Worldwide", "Work contact data", "https://www.apollo.io", ""),
+    ("zoominfo", "ZoomInfo", "Worldwide", "Work contact data", "https://www.zoominfo.com", "https://www.zoominfo.com/trust-center/your-privacy"),
+    ("lusha", "Lusha", "Worldwide", "Work contact data", "https://www.lusha.com", "https://www.lusha.com/privacy-center/request-removal/"),
+    ("apollo", "Apollo.io", "Worldwide", "Work contact data", "https://www.apollo.io", "https://www.apollo.io/privacy-policy/remove"),
     ("rocketreach", "RocketReach", "Worldwide", "Work contact data", "https://rocketreach.co", ""),
     ("cognism", "Cognism", "Europe", "Work contact data", "https://www.cognism.com", ""),
     ("hunter", "Hunter", "Worldwide", "Work email finder", "https://hunter.io", "https://hunter.io/claim"),
     ("kaspr", "Kaspr", "Europe", "Work contact data", "https://www.kaspr.io", ""),
-    ("acxiom", "Acxiom", "Worldwide", "Marketing data", "https://www.acxiom.com", "https://isapps.acxiom.com/optout/optout.aspx"),
-    ("experian", "Experian Marketing", "Worldwide", "Marketing and credit data", "https://www.experian.com", ""),
-    ("liveramp", "LiveRamp", "Worldwide", "Advertising data", "https://liveramp.com", ""),
-    ("pimeyes", "PimEyes", "Worldwide", "Face search", "https://pimeyes.com", "https://pimeyes.com/en/opt-out-request-form"),
+    ("acxiom", "Acxiom", "Worldwide", "Marketing data", "https://www.acxiom.com", "https://www.acxiom.com/privacy/international/"),
+    ("experian", "Experian Marketing", "Worldwide", "Marketing and credit data", "https://www.experian.co.uk", "https://www.experian.co.uk/privacy/consumer-information-portal/opt-out-options/"),
+    ("liveramp", "LiveRamp", "Worldwide", "Advertising data", "https://liveramp.com", "https://liveramp.com/privacy/my-privacy-choices/"),
+    ("pimeyes", "PimEyes", "Worldwide", "Face search", "https://pimeyes.com", "https://pimeyes.com/en/opt-out"),
     ("clearview", "Clearview AI", "Worldwide", "Face search", "https://www.clearview.ai", "https://www.clearview.ai/privacy-and-requests"),
-    ("facecheck", "FaceCheck.ID", "Worldwide", "Face search", "https://facecheck.id", ""),
+    ("facecheck", "FaceCheck.ID", "Worldwide", "Face search", "https://facecheck.id", "https://facecheck.id/Face-Search/RemoveMyPhotos"),
     ("pipl", "Pipl", "Worldwide", "People search", "https://pipl.com", ""),
     ("spokeo", "Spokeo", "USA", "People search", "https://www.spokeo.com", "https://www.spokeo.com/optout"),
     ("whitepages", "Whitepages", "USA", "People search", "https://www.whitepages.com", "https://www.whitepages.com/suppression-requests"),
@@ -959,7 +959,7 @@ BROKERS = [
     ("nuwber", "Nuwber", "USA", "People search", "https://nuwber.com", "https://nuwber.com/removal/link"),
     ("mylife", "MyLife", "USA", "People search", "https://www.mylife.com", ""),
 ]
-STATUS = {"": "Not checked", "none": "Nothing found", "found": "My data is there", "asked": "Removal asked", "removed": "Removed"}
+STATUS = {"": "Not checked", "none": "Nothing found", "found": "My data is there", "asked": "Waiting for an answer", "removed": "Removed"}
 
 
 def search_link(bid, name):
@@ -987,23 +987,10 @@ def set_broker(bid, status, note):
         raise files.Bad("Unknown company or status.")
     with files._lock:
         d = load()
-        d["brokers"][bid] = {"status": status, "note": biz.line(note, 300), "time": time.time()}
+        b = d["brokers"].setdefault(bid, {"status": "", "note": "", "time": 0})
+        b["note"] = biz.line(note, 300)
+        if status != b["status"]:  # a changed note does not move the day the answer is counted from
+            if status == "asked":
+                b.update(letters=[*b.get("letters", []), {"kind": "erase", "time": time.time(), "to": ""}][-30:], more=False)
+            b.update(status=status, time=time.time())
         _save(d)
-
-
-def letter(kind="erase"):
-    """A GDPR request to send to a company yourself. Nothing is sent from here."""
-    t = targets()
-    who = [f"Name: {t['name']}"] + [f"Email: {e}" for e in t["emails"]] + [f"Phone: {p}" for p in t["phones"]]
-    if t["address"]:
-        who.append(f"Address: {t['address']}")
-    ask = ("Under Article 15 of the GDPR, please tell me whether you hold personal data about me. If you do, send me a copy "
-           "of it, where you got it from, why you use it and who you have shared it with."
-           if kind == "access" else
-           "Under Article 17 of the GDPR, please delete all personal data you hold about me, and confirm when it is done. "
-           "Under Article 21, I object to any use of my data for marketing and to any sale or sharing of it. Please also "
-           "tell anyone you have shared my data with to delete it (Article 19).")
-    return ("Subject: " + ("Request for access to my personal data" if kind == "access" else "Request to delete my personal data") + "\n\n"
-            "Hello,\n\n" + ask + "\n\nTo find me in your records, use these details:\n" + "\n".join(who) +
-            "\n\nPlease answer within one month, as the GDPR requires (Article 12). Do not use these details for anything else.\n\n"
-            "Kind regards,\n" + (t["name"] or ""))

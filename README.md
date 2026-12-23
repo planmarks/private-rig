@@ -918,7 +918,7 @@ After 5 wrong tries it waits a minute. If you forget the vault password, nobody 
 | Accounts with your usernames | Each username, to about 35 sites, plus Sherlock (about 400 sites) and Maigret (500, or all of about 3,000). 12 big sites that block checks get links to check yourself. |
 | Google accounts behind your emails | Each email, to Google, through GHunt. Only after you sign GHunt in (below). Shows what others can see: name, picture, Maps reviews, public calendar. |
 | Pages that mention you | Your name (also with your words, and held to the sites you list), other names, emails, phone numbers and usernames, to DuckDuckGo; your names and emails also to Bing News. Your name and other names to Apple's podcast directory. With your own key, the searches with your name also go to Serper or Brave. Each page found is then opened like in a browser; the page is not told what is looked for. |
-| Data brokers | Nothing is sent. A list of about 30 companies with search and removal links, where you note what you found, and a GDPR letter to send yourself. |
+| Data brokers | Nothing is sent. A list of about 30 companies with search and removal links, where you note what you found, and ready letters that you send yourself. |
 
 My Space has no internet, so the online part runs in a small helper, `local-ai-check` (port 8082, this computer only).
 It has internet but cannot see any files, and only My Space has its key. Sherlock, Maigret and GHunt are free open-source
@@ -957,6 +957,28 @@ Incognito's **Settings > My details** (or the name of the family member you have
 
 They are kept in the same private file as the results, which is not encrypted like the password vault. Leave out what you do not want there.
 Pages that were read before are read again once after you change these.
+
+### Letters to data brokers
+Set a company to **My data is there** and press **Letter**, or **Write to all** to go through them one by one. Nothing is sent by Incognito: **Open in my
+mail program** fills in a new email there, and you press Send. Without a mail program, copy the address, subject and text into your webmail.
+
+1. Write what you found and where, such as the address of the page about you. Some companies, Inforegister among them, may not act on a general "delete everything".
+2. Look under **Details of you in the letter**. Your name and emails are in it; phone numbers, usernames and address only if you tick them.
+3. After sending, press **I sent it**. The month that the GDPR gives them starts then.
+
+| When | What Incognito does |
+|---|---|
+| The month is over | Tells you in the bell and in the report, with a reminder letter ready |
+| 14 days after the reminder | Offers a complaint to Estonia's Data Protection Inspectorate, in Estonian. Send it with their form, signed digitally, with your letters attached |
+| They write that they need more time | Tick that in the letter window: the deadline becomes three months, the most the GDPR allows |
+
+- Letters are in Estonian for Estonian companies and in English for the others. You can change the language and the text.
+- The addresses were read from the companies' own privacy pages on 23/12/2026. Where none was found, use the company's form, or write in the address
+  yourself and it is remembered.
+- American people-search sites may say that the GDPR does not bind them. Their own removal form (**Removal**) is usually quicker. Public registers and
+  credit companies may keep what the law lets them keep, but must tell you why.
+- **Letter to another website** writes the same letter for any site, and the report's page tasks fill in the page's address.
+- Read the letters before you send them. They are not legal advice.
 
 ### Home network and devices
 In Incognito, below Data brokers, when your own results are shown. It belongs to the whole home, and its tasks are in your own report.

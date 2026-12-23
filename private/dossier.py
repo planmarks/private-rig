@@ -10,12 +10,10 @@ from datetime import date
 from urllib.parse import urlsplit
 
 from . import business as biz
-from . import files, household, pdf
+from . import files, household, letters, pdf
 from . import incognito as inc
 
 ERASE = "https://reportcontent.google.com/forms/rtbf"  # Google's form for the right to be forgotten in the EU
-AKI = "https://www.aki.ee"  # Estonia's data protection office
-MONTH = 31 * 86400
 
 
 # ---------- more about the person: used here and never sent to a search engine, except the place of birth and domains
@@ -305,15 +303,19 @@ def report(d, t=None):
                  f"“{name}”" + (f" shows your {', '.join(private)}." if private else " names you."),
                  ["Ask the site to remove it. The removal letter in Incognito can be used.",
                   f"If it does not help, ask Google to stop showing it for your name: {ERASE}"], f["url"])
-    for b in inc.brokers():
+    for b in letters.brokers():
+        key, about = "broker/" + b["id"], f"{b['kind']}, {b['where']}."
         if b["status"] == "found":
-            task("broker/" + b["id"], 1, f"{b['name']}: ask them to delete your data", f"{b['kind']}, {b['where']}. Your data is there.",
-                 ["Send the removal letter, or use their form.", "Then set the company to “Removal asked”."], b["removal"] or b["site"])
-        elif b["status"] == "asked":
-            late = time.time() - b["time"] > MONTH
-            task("broker/" + b["id"], 1 if late else 3, f"{b['name']}: " + ("no answer in a month" if late else "wait for the answer"),
-                 f"Asked on {_day(b['time'])}. The GDPR gives them one month.",
-                 [f"Remind them once, then complain to the data protection office: {AKI}"] if late else ["Check again a month after you asked."], b["site"])
+            task(key, 1, f"{b['name']}: ask them to delete your data", about + " Your data is there.",
+                 ["Send the removal letter, or use their form.", "Say in Incognito that you sent it. The month they have is counted from then."], b["removal"] or b["site"])
+        elif b["status"] == "asked" and b["late"] and b["next"] == "remind":
+            task(key + "/late", 1, f"{b['name']}: no answer in time, send a reminder", f"An answer was due on {_day(b['due'])}.",
+                 ["Send the reminder. It is ready in Incognito.", f"If nothing comes in {letters.PATIENCE} days, you can complain."], b["site"])
+        elif b["status"] == "asked" and b["late"]:
+            task(key + "/complain", 1, f"{b['name']}: no answer to the reminder, you can complain", f"The time in the reminder ended on {_day(b['due'])}.",
+                 ["Open the complaint in Incognito and copy it.", "Send it with the Data Protection Inspectorate's form, signed digitally, with your letters attached."], letters.COMPLAIN)
+        elif b["status"] == "asked" and b["due"]:
+            task(key + "/wait", 3, f"{b['name']}: wait for the answer", f"It is due on {_day(b['due'])}.", ["Incognito tells you when the time is over."], b["site"])
     home = [] if inc._person.get() else household.tasks()  # the home belongs to everyone; its tasks are in your own report
     for a in home:
         task(a["key"], a["level"], a["title"], a["why"], a["steps"], a["url"])

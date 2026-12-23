@@ -355,7 +355,7 @@ function incTiles(d) {
   const open = count("found") + count("asked"), left = count("");
   t.append(el("span", incYou("Data brokers with your data"), "lab"), el("span", incNum(open), "val"),
     el("span", `${incNum(count("removed"))} removed · ${incNum(left)} not checked`, "sub"));
-  if (open) t.append(incBadge("bad", count("found") ? "Ask them to remove" : "Waiting for removal"));
+  if (open) t.append(incBadge("bad", b.some((x) => x.late) ? "No answer in time" : count("found") ? "Ask them to remove" : "Waiting for an answer"));
   else if (!left) t.append(incBadge("good", "All checked"));
   box.append(t);
   return box;
@@ -744,48 +744,41 @@ function incBrokers(d) {
   const p = el("section", undefined, "panel inc-part"), head = el("div", undefined, "inc-head");
   p.id = "inc-brokers";
   const title = el("div");
-  title.append(el("h2", "Data brokers"), el("p", incPerson ? `They cannot be checked automatically. Search, and if ${incFirst()} is there, send the letter. It is written in ${incFirst()}'s name.` : "They cannot be checked automatically. Search, and if you are there, ask them to remove you.", "hint"));
-  const acts = el("div", undefined, "inc-bar");
-  acts.append(incSmall("Removal letter", () => incLetter("erase")), incSmall("Ask what they have", () => incLetter("access")));
+  title.append(el("h2", "Data brokers"), el("p", incPerson ? `Search, and if ${incFirst()} is there, send the letter. It is written in ${incFirst()}'s name. The time they have to answer is counted here.` : "Search, and if you are there, send the letter. The time they have to answer is counted here.", "hint"));
+  const acts = el("div", undefined, "inc-bar"), mine = d.brokers.filter((b) => b.status === "found"), late = d.brokers.filter((b) => b.late);
+  if (mine.length > 1) acts.append(incSmall(`Write to all ${mine.length}`, () => ltrAll(mine), "main"));
+  acts.append(incSmall("Letter to another website", () => ltrWrite("erase")));
   head.append(title, acts);
   p.append(head);
+  if (late.length) p.append(el("p", `${late.length === 1 ? "1 company has" : late.length + " companies have"} not answered in time.`, "error"));
   const order = { found: 0, asked: 1, "": 2, none: 3, removed: 4 };  // what needs you first
-  const rows = [], sorted = [...d.brokers].sort((a, c) => order[a.status] - order[c.status] || a.name.localeCompare(c.name));
+  const rows = [], sorted = [...d.brokers].sort((a, c) => c.late - a.late || order[a.status] - order[c.status] || a.name.localeCompare(c.name));
   for (const b of sorted) {
     const x = el("div", undefined, "item inc-row inc-broker"), t = el("span"), acts = el("div", undefined, "acts");
-    t.append(b.name, el("small", `${b.kind}, ${b.where}${b.time ? " · " + incWhen(b.time) : ""}`));
+    t.append(b.name, el("small", ltrWhen(b) || `${b.kind}, ${b.where}${b.time ? " · " + ltrDay(b.time) : ""}`, b.late ? "hh-bad" : ""));
     const s = el("select"), note = el("input");
     s.setAttribute("aria-label", "Status at " + b.name);
     for (const [v, n] of Object.entries(d.statuses)) s.append(Object.assign(el("option", n), { value: v }));
     s.value = b.status;
     note.maxLength = 300; note.placeholder = "Note"; note.value = b.note; note.autocomplete = "off"; note.setAttribute("aria-label", "Note about " + b.name);
     const keep = async () => {
-      try { await post(incUrl("/broker"), { id: b.id, status: s.value, note: note.value }); b.status = s.value; b.note = note.value; x.dataset.st = s.value; }
+      try { await post(incUrl("/broker"), { id: b.id, status: s.value, note: note.value }); const moved = b.status !== s.value; b.status = s.value; b.note = note.value; x.dataset.st = s.value; if (moved) await ltrFresh(); }
       catch (e) { await question({ title: "Not saved", text: e.message, ok: "OK" }); }
     };
     s.onchange = keep; note.onchange = keep;
     x.dataset.st = b.status;
     acts.append(incLink(b.search ? "Search" : "Website", b.search || b.site));
     if (b.removal) acts.append(incLink("Removal", b.removal));
+    const step = ltrNext(b);
+    if (b.status !== "removed" && b.status !== "none") acts.append(incSmall(step === "erase" ? "Letter" : step === "remind" ? "Send a reminder" : "Complain", () => ltrWrite(b.status === "asked" && step === "erase" ? "remind" : step, b), b.status === "found" || b.late ? "main" : ""));
     acts.append(s, note, ...(incPerson ? [] : [incTopic("broker/" + b.id, "Data broker: " + b.name)]));
     x.append(t, acts); rows.push(x);
   }
   // the ones that need you, then a few more; the rest behind a button
-  const first = Math.max(6, sorted.filter((b) => b.status === "found" || b.status === "asked").length + 4);
+  const first = incShown.has("brokers") ? rows.length : Math.max(6, sorted.filter((b) => b.status === "found" || b.status === "asked").length + 4);
   rows.slice(0, first).forEach((x) => p.append(x));
-  if (rows.length > first) p.append(incSmall(`Show all ${rows.length} companies`, (ev) => ev.currentTarget.replaceWith(...rows.slice(first))));
+  if (rows.length > first) p.append(incSmall(`Show all ${rows.length} companies`, (ev) => { incShown.add("brokers"); ev.currentTarget.replaceWith(...rows.slice(first)); }));
   return p;
-}
-
-async function incLetter(kind) {
-  let text;
-  try { text = (await get(incUrl("/letter?kind=" + kind))).text; } catch (e) { await question({ title: "No letter", text: e.message, ok: "OK" }); return; }
-  await openForm(kind === "access" ? "Ask what they have" : "Removal letter", "Copy", (box) => {
-    box.append(el("p", "Send it yourself by email or through the company's privacy form. Nothing is sent from here.", "hint"));
-    const a = el("textarea"); a.rows = 16; a.value = text; a.readOnly = true; a.setAttribute("aria-label", "Letter");
-    box.append(a);
-    return () => a.value;
-  }, async (read) => { await navigator.clipboard.writeText(read()); });
 }
 
 // ---------- settings: folded away under the Settings button
