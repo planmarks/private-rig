@@ -215,6 +215,7 @@ class Details(BaseModel):
     national_id: str = Field("", max_length=60)
     domains: list[str] = Field([], max_length=50)
     macs: list[str] = Field([], max_length=100)
+    plates: list[str] = Field([], max_length=30)
     photo: str = Field("", max_length=1_500_000)
 
 
@@ -312,7 +313,7 @@ def home_where():
 
 
 class HomeRun(BaseModel):
-    what: Literal["scan", "flaws", "outside"]
+    what: Literal["scan", "flaws", "outside", "wigle"]
     ids: list[str] = Field([], max_length=200)
     mac: str = Field("", max_length=17)
     mine: bool = False  # "this is my home network"
@@ -357,6 +358,17 @@ class Known(BaseModel):
 @api.post("/incognito/home/known")
 def home_known(b: Known):
     household.know(b.mac, b.name, b.known)
+    return {"ok": True}
+
+
+class HomeWifi(BaseModel):
+    bssids: list[Annotated[str, Field(max_length=40)]] = Field([], max_length=10)
+    key: str | None = Field(None, max_length=300)  # None keeps the saved key, "" removes it
+
+
+@api.post("/incognito/home/wifi")
+def home_wifi(b: HomeWifi):
+    household.save_wifi(b.bssids, b.key)
     return {"ok": True}
 
 

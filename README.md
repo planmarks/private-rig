@@ -764,7 +764,8 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Incognito (only when you run it): see below for what goes where. Passwords never leave the computer.
 - Incognito's home part: a smart home device's maker and model go to the NVD (nvd.nist.gov). CISA's list of attacked flaws is downloaded whole, so
-  CISA does not learn what you own. "Look from the internet" uses ipify.org and Shodan's InternetDB, which see your internet address. What is found on your
+  CISA does not learn what you own. "Look from the internet" uses ipify.org and Shodan's InternetDB, which see your internet address. "Find my Wi-Fi on
+  the public map" sends your Wi-Fi's BSSID and your WiGLE key to WiGLE. What is found on your
   home network stays on the computer.
 - Chosen models are downloaded from Ollama or Hugging Face.
 - Engineering: nothing by itself. It talks only to Ollama and My Space on the same computer. When you press "Get the
@@ -952,11 +953,15 @@ Incognito's **Settings > My details** (or the name of the family member you have
 |---|---|---|
 | Date of birth, national ID number, MAC addresses | Looked for on every page that is opened, so you see which page gives them away | No |
 | Domains | Searched for on other websites | Yes, to the search engines |
+| Car number plates | Searched for with and without the space, for example in old sale ads | Yes, to the search engines |
 | Place of birth | A word about the person | Yes, with the name |
 | Nationality, photo | Shown in the report and the dossier | No |
 
 They are kept in the same private file as the results, which is not encrypted like the password vault. Leave out what you do not want there.
 Pages that were read before are read again once after you change these.
+
+The owner of a car cannot be looked up by its number: Estonia's Transport Administration gives that only to those with a justified interest. Under the field is a
+link to its official vehicle check, which you use yourself.
 
 ### Letters to data brokers
 Set a company to **My data is there** and press **Letter**, or **Write to all** to go through them one by one. Nothing is sent by Incognito: **Open in my
@@ -996,6 +1001,12 @@ In Incognito, below Data brokers, when your own results are shown. It belongs to
 - Press **I know it** next to your own devices. A device that you do not know stays marked. Phones often hide their real address, so they may show up as new.
 - Devices that sleep can be missing, and so are devices on a guest Wi-Fi. Doors opened by hand in the router are not seen; look at them in the router.
 - **Look from the internet** asks ipify.org for your internet address and Shodan what it already knows about it. Only when you press it.
+- **Find my Wi-Fi on the public map** asks WiGLE, a map made by volunteers, if and where your Wi-Fi was recorded, and when last. Only when you press it. If it is
+  there, **Ask WiGLE to delete it** opens a ready email that you send.
+
+To use WiGLE: make a free account at [wigle.net](https://wigle.net), open [wigle.net/account](https://wigle.net/account), and copy the text called "Encoded for use" into
+the window. The BSSID is your Wi-Fi's hardware address; the network check fills in the one this computer uses. Your router has another for each band. The key is
+kept in your private folder, not encrypted like the password vault, and is not shown again. New accounts can make only a few searches a day.
 
 **Smart home** is a list of your devices: maker, model, firmware version, MAC address, Bluetooth name and identifier. **Check all for known flaws** looks up
 each maker and model in the NVD, the public list of known flaws, and marks those that CISA lists as used in real attacks. Write the model as short as

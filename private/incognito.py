@@ -221,6 +221,11 @@ def parts():
     return {k: v for k, v in PARTS.items() if k != "passwords" or not _person.get()}
 
 
+def plate_forms(p):
+    """123 ABC is written 123ABC and 123-ABC too."""
+    return list(dict.fromkeys([p, re.sub(r"[ -]", "", p), re.sub(r"[ -]", "-", p)]))
+
+
 def _extras(d):
     """The extra details of this person (dossier.py) that the checks use. private: looked for on the pages that were opened,
     by the helper on this computer, and never put in a search."""
@@ -233,7 +238,7 @@ def _extras(d):
         private[x["national_id"]] = "national ID number"
     for m in x.get("macs") or []:
         private.update({m: "device address (MAC)", m.replace(":", "-"): "device address (MAC)"})
-    return {"domains": x.get("domains") or [], "birthplace": x.get("birthplace") or "", "private": private, "names": d["settings"]["pages"]["names"]}
+    return {"domains": x.get("domains") or [], "plates": x.get("plates") or [], "birthplace": x.get("birthplace") or "", "private": private, "names": d["settings"]["pages"]["names"]}
 
 
 def _member_targets(m):
@@ -305,7 +310,8 @@ def queries(t):
             out.append(f'"{digits}"')
     out += [f'"{u}"' for u in t["usernames"]]
     out += [f'"{x}" -site:{x}' for x in t.get("domains", [])]  # who else writes about your website
-    return list(dict.fromkeys(out))[:30]
+    out += [f'"{w}"' for p in t.get("plates", []) for w in plate_forms(p)[:2]]
+    return list(dict.fromkeys(out))[:40]
 
 
 # ---------- running the checks
@@ -688,7 +694,7 @@ def _look(urls, who, t, s, known=None, tell=True, had=()):
 
 
 def _terms(t):
-    return [*t["emails"], *t["phones"], *t["usernames"], *t.get("domains", [])]
+    return [*t["emails"], *t["phones"], *t["usernames"], *t.get("domains", []), *(w for p in t.get("plates", []) for w in plate_forms(p))]
 
 
 def _earlier(d, who, terms):

@@ -714,3 +714,30 @@ def outside(_: Nothing):
         raise HTTPException(502, "Shodan did not answer. Try again later.")
     return {"ip": ip, "known": True, "ports": [p for p in d.get("ports", []) if isinstance(p, int)][:50],
             "flaws": [str(x)[:30] for x in d.get("vulns", [])][:50], "names": [str(x)[:100] for x in d.get("hostnames", [])][:10]}
+
+
+# ---------- where your Wi-Fi is on the public map
+
+class Wifi(BaseModel):
+    bssid: str = Field(pattern=r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
+    key: str = Field(min_length=8, max_length=300, pattern=r"^[A-Za-z0-9+/=]+$")  # WiGLE's "Encoded for use": name and token together
+
+
+@app.post("/wigle")
+def wigle(b: Wifi):
+    """When and where WiGLE's volunteers last recorded a Wi-Fi. Only its hardware address is sent, with your own WiGLE key."""
+    s, d = _json(f"https://api.wigle.net/api/v2/network/search?netid={quote(b.bssid.upper())}", {"Authorization": "Basic " + b.key})
+    if s == 401:
+        raise HTTPException(409, "WiGLE did not accept the key. Copy “Encoded for use” again from wigle.net/account.")
+    if s == 429 or (isinstance(d, dict) and "too many" in str(d.get("message", "")).lower()):
+        raise HTTPException(409, "WiGLE allows no more searches today. New accounts get only a few a day; try again tomorrow.")
+    if s == 404:
+        d = {"success": True, "results": []}
+    if not isinstance(d, dict) or not d.get("success"):
+        raise HTTPException(502, "WiGLE did not answer. Try again later.")
+    x = next((r for r in d.get("results") or [] if isinstance(r, dict) and str(r.get("netid", "")).lower() == b.bssid), None)
+    if not x:
+        return {"found": False}
+    t = lambda k, n=100: str(x.get(k) or "")[:n]  # noqa: E731
+    return {"found": True, "name": t("ssid"), "first": t("firsttime", 10), "last": t("lasttime", 10), "lat": x.get("trilat"), "lon": x.get("trilong"),
+            "place": ", ".join(p for p in (" ".join(p for p in (t("road"), t("housenumber")) if p), t("city"), t("country")) if p)}

@@ -2,7 +2,7 @@
 // Incognito: a dashboard of where your details show up online. Loaded after space.js and business.js and uses their helpers.
 // Every name here starts with inc so it cannot clash with the other two scripts.
 let incTimer = 0;
-const incWhen = (t) => (t ? new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never");
+const incWhen = (t) => (t ? new Date(t * 1000).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }) : "never");
 const incLink = (text, url) => { const a = el("a", text, "inc-pill"); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; };
 const incSmall = (text, fn, cls = "") => btn(text, fn, ("small " + cls).trim());
 const incNum = (n) => Number(n || 0).toLocaleString();

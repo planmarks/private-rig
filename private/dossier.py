@@ -16,9 +16,9 @@ from . import incognito as inc
 ERASE = "https://reportcontent.google.com/forms/rtbf"  # Google's form for the right to be forgotten in the EU
 
 
-# ---------- more about the person: used here and never sent to a search engine, except the place of birth and domains
+# ---------- more about the person: used here and never sent to a search engine, except the place of birth, domains and number plates
 
-FIELDS = {"born": "", "birthplace": "", "nationality": "", "national_id": "", "domains": [], "macs": [], "photo": ""}
+FIELDS = {"born": "", "birthplace": "", "nationality": "", "national_id": "", "domains": [], "macs": [], "plates": [], "photo": ""}
 
 
 def details():
@@ -64,6 +64,12 @@ def save_details(v):
             raise files.Bad(f"{biz.line(x, 60)} is not a MAC address. Write it like 0A:1B:2C:3D:4E:5F.")
         if m:
             out["macs"] = list(dict.fromkeys([*out["macs"], ":".join(m[i:i + 2] for i in range(0, 12, 2))]))[:40]
+    for x in v.get("plates") or []:
+        p = " ".join(x.upper().split())
+        if p and (not re.fullmatch(r"[A-Z0-9ÄÖÕÜ][A-Z0-9ÄÖÕÜ -]{2,11}", p) or not re.search(r"\d", p) or len(re.sub(r"[ -]", "", p)) < 4):
+            raise files.Bad(f"{biz.line(x, 30)} is not a number plate. Write it like 123 ABC.")
+        p = re.sub(r"^(\d{2,3})[ -]?([A-Z]{3})$", r"\1 \2", p)  # as on Estonian plates
+        out["plates"] = list(dict.fromkeys([*out["plates"], *([p] if p else [])]))[:10]
     out["photo"] = _photo(v.get("photo") or "")
     with files._lock:
         d = inc.load()
@@ -131,7 +137,7 @@ def findings(d, t):
             if m != "me" and (y.get("on") != "yes" or y.get("gone")):
                 continue  # not opened, or it does not name you
             also = {a.lower() for a in y.get("also") or []}
-            by = [i["id"] for i in ids if i["kind"] != "name" and (f'"{i["title"].lower()}"' in q or i["title"].lower() in also)]
+            by = [i["id"] for i in ids if i["kind"] != "name" and any(f'"{w}"' in q or w in also for w in (map(str.lower, inc.plate_forms(i["title"])) if i["kind"] == "plate" else [i["title"].lower()]))]
             who = next((i["id"] for i in ids if i["kind"] == "name" and f'"{i["title"].lower()}' in q), "")
             by += [who or "name:" + t["name"]] if who or not by else []
             add("page", y["url"], by, title=y.get("page_title") or y.get("title") or y["url"], sub=y.get("quote") or "", url=y["url"],
@@ -143,7 +149,7 @@ def _ids(t):
     """Your details, the points everything else hangs from."""
     rows = [("name", n) for n in dict.fromkeys([t["name"], *t.get("names", [])]) if n]
     rows += [("email", e) for e in t["emails"]] + [("user", u) for u in t["usernames"]] + [("phone", p) for p in t["phones"]]
-    rows += [("domain", x) for x in t.get("domains", [])]
+    rows += [("domain", x) for x in t.get("domains", [])] + [("plate", x) for x in t.get("plates", [])]
     return [{"id": f"{k}:{v}", "kind": k, "title": v} for k, v in rows]
 
 
@@ -328,7 +334,7 @@ def report(d, t=None):
 
 
 def _by(f):
-    names = {"email": "the email", "user": "the username", "phone": "the phone number", "domain": "the domain", "name": "the name"}
+    names = {"email": "the email", "user": "the username", "phone": "the phone number", "domain": "the domain", "plate": "the number plate", "name": "the name"}
     return " and ".join(f"{names[k]} {v}" for k, v in (b.split(":", 1) for b in f["by"][:3])) or "a search"
 
 
@@ -457,7 +463,7 @@ def make(d):
 
     names = {n["id"]: _short(n["title"], 60) + {"leak": " (leak)", "account": " (account)"}.get(n["kind"], "") for n in g["nodes"]}
     good = {f["key"]: f for f in r["findings"]}
-    ids = [n for n in g["nodes"] if n["kind"] in ("name", "email", "user", "phone", "domain")]
+    ids = [n for n in g["nodes"] if n["kind"] in ("name", "email", "user", "phone", "domain", "plate")]
     rows = [(i, [good[e["b"]] for e in g["edges"] if e["a"] == i["id"] and e["b"] in good]) for i in ids]
     if any(fs for _, fs in rows):
         head("What each detail leads to")

@@ -295,6 +295,39 @@ def test_devices_and_flaws(home):
     assert household.load()["devices"] == [] and add(id=x["id"], name="Cam").status_code == 400
 
 
+def test_wigle(home, monkeypatch):
+    c, say = home  # noqa: F811
+    assert run(c, what="wigle").status_code == 200 and "BSSID" in household.progress()["error"]
+    save = lambda **k: c.post("/api/incognito/home/wifi", json=k)  # noqa: E731
+    assert save(bssids=["12"]).status_code == 400 and save(bssids=[ROUTER], key="a b").status_code == 400
+    assert save(bssids=[ROUTER.upper(), CAM], key="AIDkim:secret").status_code == 200
+    r = c.get("/api/incognito/home")
+    assert r.json()["wigle_key"] is True and "QUlE" not in r.text  # the key never comes back to the page
+    got = {"found": True, "name": "Home", "first": "2019-05-01", "last": "2026-08-17", "lat": 59.1, "lon": 25.2, "place": "Pine 1, Rannaküla, EE"}
+    monkeypatch.setattr(inc, "call", lambda path, body, seconds=0: say["calls"].append((path, body)) or (got if body["bssid"] == ROUTER else {"found": False}))
+    run(c, what="wigle")
+    assert say["calls"][-2] == ("/wigle", {"bssid": ROUTER, "key": "QUlEa2ltOnNlY3JldA=="})
+    t = [a for a in household.tasks() if a["key"].startswith("home/wigle/")]
+    assert len(t) == 1 and "17/08/2026" in t[0]["why"] and ROUTER.upper() in t[0]["steps"][0]
+    assert save(bssids=[CAM]).status_code == 200 and list(household.load()["wigle"]) == [CAM] and household.load()["wigle_key"]
+
+
+def test_wigle_answers(monkeypatch):
+    t = TestClient(check.app)
+    monkeypatch.delenv("CREDENTIALS_DIRECTORY", raising=False)
+    monkeypatch.setenv("LOCALAI_CHECK_KEY", KEY)
+    say, asked = {}, []
+    monkeypatch.setattr(check, "_json", lambda url, headers=None: asked.append((url, headers)) or say["r"])
+    ask = lambda: t.post("/wigle", json={"bssid": ROUTER, "key": "QUlEa2lt"}, headers={"x-check-key": KEY})  # noqa: E731
+    say["r"] = (200, {"success": True, "results": [{"netid": CAM.upper(), "ssid": "x"}, {"netid": ROUTER.upper(), "ssid": "Home", "firsttime": "2019-05-01T10:00:00.000Z", "lasttime": "2026-08-17T01:00:00.000Z", "trilat": 1.0, "road": "Pine", "housenumber": "1", "city": "Rannaküla", "country": "EE"}]})
+    r = ask().json()
+    assert (r["name"], r["first"], r["last"], r["place"]) == ("Home", "2019-05-01", "2026-08-17", "Pine 1, Rannaküla, EE")
+    assert asked[0][0].startswith("https://api.wigle.net/api/v2/network/search?netid=") and asked[0][1] == {"Authorization": "Basic QUlEa2lt"}
+    for s, d, code in ((404, None, 200), (200, {"success": True, "results": []}, 200), (401, None, 409), (429, None, 409), (0, None, 502)):
+        say["r"] = (s, d)
+        assert ask().status_code == code
+
+
 def test_weekly(home):
     c, say = home  # noqa: F811
     c.post("/api/incognito/home/device", json={"maker": "TP-Link", "model": "Tapo C200", "name": "Cam"})

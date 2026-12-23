@@ -161,3 +161,19 @@ def test_each_person_has_their_own(full):
     full.post("/api/incognito/details", params={"person": a}, json={"nationality": "Finnish"})
     assert full.get("/api/incognito").json()["details"]["nationality"] == ""
     assert full.get("/api/incognito", params={"person": a}).json()["details"]["nationality"] == "Finnish"
+
+
+def test_number_plates(full):
+    save = lambda p: full.post("/api/incognito/details", json={"plates": p})  # noqa: E731
+    for bad in ("ABC", "1", '12"34', "x" * 20):
+        assert save([bad]).status_code == 400
+    assert save(["123abc", "123 ABC", "AB-1234", ""]).json()["plates"] == ["123 ABC", "AB-1234"]
+    t = inc.targets()
+    assert {'"123 ABC"', '"123ABC"', '"AB-1234"', '"AB1234"'} <= set(inc.queries(t)) and "123-ABC" in inc._terms(t)
+    with files._lock:
+        d = inc.load()
+        d["results"]["mentions"] = {"time": 5, "who": [], "items": [{"query": '"123ABC"', "results": [{"url": "https://cars.ee/1", "title": "For sale", "on": "yes", "also": ["123ABC"]}]}]}
+        inc._save(d)
+    g = full.get("/api/incognito").json()["dossier"]
+    assert ("plate:123 ABC", "page/https://cars.ee/1") in {(e["a"], e["b"]) for e in g["edges"]}
+    save([])

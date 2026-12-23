@@ -1,7 +1,7 @@
 "use strict";
 // Incognito for the home: what is on the home network, and known flaws of smart home devices. It is shared by the family and
 // shown with your own results. Loaded after dossier.js, whose tasks it shows. Names start with hh.
-const hh = { box: null, d: null, view: "net", timer: 0, all: false, open: new Set(), note: "" };
+const hh = { box: null, d: null, view: "net", timer: 0, all: false, open: new Set(), note: "", wait: false };
 const hhUrl = "/api/incognito/home";
 const hhMany = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
@@ -17,15 +17,27 @@ async function hhLoad() {
   let d;
   try { d = await get(hhUrl); } catch (e) { if (hh.box === box) box.replaceChildren(el("h2", "Home network and devices"), el("p", e.message, "error")); return; }
   if (hh.box !== box || !box.isConnected) return;  // the page was drawn again meanwhile
-  const was = hh.d?.progress.running;
+  const was = hh.d?.progress.running || hh.wait;  // a quick check may end before it was ever seen running
   hh.d = d;
   if (d.progress.running) hh.timer = setTimeout(hhLoad, 1500);
-  else if (was) { hh.note = d.progress.error || "Finished."; await dosFresh(); }
+  else if (was) { hh.wait = false; hh.note = d.progress.error || hhSaid(d); await dosFresh(); }
   hhDraw();
+}
+function hhSaid(d) {  // what the check that just ended found, in a line
+  const o = d.outside;
+  if (d.progress.what === "outside" && o) {
+    if (o.flaws.length || o.ports.length) return `Finished. Shodan has seen ${o.ports.length ? "port " + o.ports.join(", ") : "nothing"} open at your address ${o.ip}${o.flaws.length ? `, with ${hhMany(o.flaws.length, "known flaw")}` : ""}.`;
+    return `Finished. Shodan lists nothing open at your address ${o.ip}.`;
+  }
+  if (d.progress.what === "wigle") {
+    const n = d.wifi.filter((m) => d.wigle[m]?.found).length;
+    return n ? `Finished. ${n === 1 ? "Your Wi-Fi is" : n + " of your Wi-Fi addresses are"} on WiGLE's public map. See below.` : "Finished. Your Wi-Fi is not on WiGLE's public map.";
+  }
+  return "Finished.";
 }
 async function hhDo(path, body, after = "") {  // sends a change, then shows how it is now
   hh.note = after;
-  try { await post(hhUrl + path, body); if (path !== "/run") await dosFresh(); } catch (e) { hh.note = e.message; hhDraw(); return; }
+  try { await post(hhUrl + path, body); if (path === "/run") hh.wait = true; else await dosFresh(); } catch (e) { hh.note = e.message; hhDraw(); return; }
   await hhLoad();
 }
 function hhDraw() {
@@ -36,7 +48,7 @@ function hhDraw() {
     const b = btn(name, () => { hh.view = k; hhDraw(); }, "chip"); b.setAttribute("aria-pressed", String(hh.view === k)); tabs.append(b);
   }
   head.append(title, tabs);
-  const state = el("p", run ? d.progress.step + "…" : hh.note, run || hh.note === "Finished." || !hh.note ? "hint" : "error");
+  const state = el("p", run ? d.progress.step + "…" : hh.note, run || !hh.note ? "hint" : hh.note.startsWith("Finished.") ? "hh-said" : "error");
   state.setAttribute("role", "status"); state.hidden = !state.textContent;
   box.replaceChildren(head, hh.view === "net" ? hhNetBar(d, run) : hhDevBar(d, run), state);
   if (hh.view === "net") hhNet(box, d); else hhDevices(box, d);
@@ -51,9 +63,9 @@ function hhTasks(box, test) {  // the same tasks as in the report
 
 // ---------- the network
 function hhNetBar(d, run) {
-  const bar = el("div", undefined, "inc-bar dos-tools"), a = incSmall(d.scan ? "Check again" : "Check my home network", hhScan, "main"), b = incSmall("Look from the internet", hhOutside);
-  a.disabled = b.disabled = run;
-  bar.append(a, b, hhAuto(d));
+  const bar = el("div", undefined, "inc-bar dos-tools"), a = incSmall(d.scan ? "Check again" : "Check my home network", hhScan, "main"), b = incSmall("Look from the internet", hhOutside), w = incSmall("Find my Wi-Fi on the public map", hhWigle);
+  a.disabled = b.disabled = w.disabled = run;
+  bar.append(a, b, w, hhAuto(d));
   return bar;
 }
 function hhAuto(d) {
@@ -78,6 +90,28 @@ async function hhOutside() {
     text: "This asks ipify.org for your internet address, and then asks Shodan what it already knows about that address. They see your address and nothing else." });
   if (yes) await hhDo("/run", { what: "outside" });
 }
+async function hhWigle() {
+  const d = hh.d;
+  if (d.wigle_key && d.wifi.length) {
+    const what = await question({ title: "Look on WiGLE's map?", ok: "Go on", label: "What to do", value: "look", options: [{ value: "look", label: `Look up ${hhMany(d.wifi.length, "Wi-Fi address", "Wi-Fi addresses")}` }, { value: "set", label: "Change the BSSID or the key" }] });
+    if (!what) return;
+    if (what === "look") return hhDo("/run", { what: "wigle" });
+  }
+  const saved = await openForm("Your Wi-Fi on the public map", "Save and look", (box, dirty) => {
+    box.append(el("p", "WiGLE is a public map of Wi-Fi networks, recorded by volunteers who pass by. It needs a free account of your own. Only the BSSID and your key are sent to it. New accounts can look up only a few a day.", "hint"));
+    const read = fields(box, [["bssids", "BSSID of your Wi-Fi", { rows: 3, max: 300, hint: "12:34:56:78:9a:bc", note: "One per line. A router has one for each band (2.4 and 5 GHz). The network check finds the one this computer uses; the others are in the router's settings." }],
+      ["key", "WiGLE key", { type: "password", max: 300, hint: d.wigle_key ? "Saved. Leave empty to keep it" : "", note: "From your WiGLE account page, the text called “Encoded for use”." }]], { bssids: (d.wifi.length ? d.wifi : [d.wifi_now].filter(Boolean)).join("\n") }, dirty);
+    const p = el("p"); p.append(incLink("Open your WiGLE account page", "https://wigle.net/account")); box.append(p);
+    return read;
+  }, async (read) => { const v = read(); await post(hhUrl + "/wifi", { bssids: v.bssids.split("\n").filter((x) => x.trim()), key: v.key || null }); return true; });
+  if (saved) await hhDo("/run", { what: "wigle" });
+}
+function hhWifiRow(m, x) {
+  const row = hhLine(x.found ? "bad" : "good", x.found ? `${x.name || "Your Wi-Fi"} is on WiGLE's public map` : "Your Wi-Fi is not on WiGLE's public map",
+    [x.found && `Last recorded ${incDate(x.last)}, first ${incDate(x.first)}`, x.found && x.place, m.toUpperCase(), "looked up " + incWhen(x.time)].filter(Boolean).join(" · "));
+  if (x.found) row.append(incSmall("Ask WiGLE to delete it", () => { location.href = `mailto:WiGLE-admin@WiGLE.net?subject=${encodeURIComponent("Please remove my access point")}&body=${encodeURIComponent(`Hello,\r\n\r\nPlease remove my own Wi-Fi access point from your database.\r\n\r\nBSSID (MAC): ${m.toUpperCase()}\r\n\r\nThank you`)}`; }));
+  return row;
+}
 function hhLine(kind, text, small) {
   const x = el("div", undefined, "item inc-row"), t = el("span", text);
   if (small) t.append(el("small", small));
@@ -87,7 +121,8 @@ function hhLine(kind, text, small) {
 function hhNet(box, d) {
   hhTasks(box, (k) => !k.startsWith("home/flaw/"));
   const s = d.scan, o = d.outside;
-  if (s || o) box.append(el("h3", "Overview"));
+  const maps = d.wifi.filter((m) => d.wigle[m]);
+  if (s || o || maps.length) box.append(el("h3", "Overview"));
   if (s) {
     const w = s.wifi, open = s.forwards.length;
     if (w.name) box.append(hhLine(/WPA[23]|OWE|802\.1X/.test(w.security) && !/WPA1/.test(w.security) ? "good" : "bad", `Wi-Fi ${w.name}`, w.security ? "Protection: " + w.security : "No password"));
@@ -96,6 +131,7 @@ function hhNet(box, d) {
   }
   if (o) box.append(hhLine(o.ports.length || o.flaws.length ? "bad" : "good", o.ports.length ? `Seen from the internet: port ${o.ports.join(", ")}` : "Shodan lists nothing open at your internet address",
     `${o.ip}, ${incWhen(o.time)}${o.flaws.length ? ". Flaws: " + o.flaws.slice(0, 5).join(", ") : ""}`));
+  for (const m of maps) box.append(hhWifiRow(m, d.wigle[m]));
   if (!s) return;
   box.append(el("h3", `Devices on the network (${s.devices.length})`));
   const rows = s.devices.map(hhNetRow), first = hh.all ? rows.length : 12;

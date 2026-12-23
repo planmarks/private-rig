@@ -2,9 +2,9 @@
 // Incognito's dossier: a map of how a person's details, accounts, leaks and pages hang together, the report of what to do,
 // and the buttons that say if a finding is correct. Loaded after incognito.js and uses its helpers. Names start with dos.
 const dos = { view: "map", sure: false, off: new Set(), pick: "", at: new Map(), who: null, d: null, box: null };
-const DOS_KINDS = { name: "Names", email: "Emails", user: "Usernames", phone: "Phones", domain: "Domains", google: "Google", leak: "Leaks", account: "Accounts", page: "Pages" };
+const DOS_KINDS = { name: "Names", email: "Emails", user: "Usernames", phone: "Phones", domain: "Domains", plate: "Number plates", google: "Google", leak: "Leaks", account: "Accounts", page: "Pages" };
 const DOS_ICON = { me: "M12 8m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21c0-4 4-6.500 8-6.500s8 2.500 8 6.500", name: "M4 5h16v14H4zM8 10h8M8 14h5", email: "M3 6h18v12H3zM3 7l9 6 9-6", phone: "M7 3h10v18H7zM11 18h2",
-  domain: "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18", leak: "M12 4 21 20H3zM12 10v4M12 17v.1", google: "M19 8a8 8 0 1 0 1 4h-7", page: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
+  domain: "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18", plate: "M2 7h20v10H2zM6 10v4M10 10v4M14 10v4M18 10v4", leak: "M12 4 21 20H3zM12 10v4M12 17v.1", google: "M19 8a8 8 0 1 0 1 4h-7", page: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
   account: "M4 4h16v16H4zM12 10m-2.500 0a2.500 2.500 0 1 0 5 0a2.500 2.500 0 1 0-5 0M7.500 17c.5-2.500 2.500-3.500 4.500-3.500s4 1 4.500 3.500" };
 DOS_ICON.user = INC_LIVE.usernames[1];
 
@@ -72,7 +72,7 @@ function dosPanel(d) {
 function dosDraw() {
   const d = dos.d, box = dos.box, head = el("div", undefined, "inc-head"), title = el("div"), tabs = el("div", undefined, "inc-bar");
   title.append(el("h2", "Dossier"));
-  const n = d.dossier.nodes.filter((x) => x.id !== "me" && !(x.kind in { name: 1, email: 1, user: 1, phone: 1, domain: 1 })), sure = d.report.findings.length;
+  const n = d.dossier.nodes.filter((x) => x.id !== "me" && !(x.kind in { name: 1, email: 1, user: 1, phone: 1, domain: 1, plate: 1 })), sure = d.report.findings.length;
   title.append(el("p", n.length || sure ? `${sure} correct, ${d.report.unmarked} not looked at, ${d.report.false} false` : "Run a check first. What it finds is drawn here.", "hint"));
   for (const [k, name] of [["map", "Map"], ["report", "Report"]]) {
     const b = btn(name, () => { dos.view = k; dosDraw(); }, "chip"); b.setAttribute("aria-pressed", String(dos.view === k)); tabs.append(b);
@@ -148,7 +148,7 @@ function dosMap(box, g) {
   if (nodes.length <= 45) svg.classList.add("names");
   const drawnE = edges.map((e) => { const l = incSvg("line", { class: e.why ? "why" : "" }); if (e.why) l.append(incSvg("title", {}, e.why)); lines.append(l); return l; });
   const drawn = nodes.map((x) => {
-    const r = x.id === "me" ? 30 : x.kind in { name: 1, email: 1, user: 1, phone: 1, domain: 1 } ? 17 : 11;
+    const r = x.id === "me" ? 30 : x.kind in { name: 1, email: 1, user: 1, phone: 1, domain: 1, plate: 1 } ? 17 : 11;
     const c = incSvg("g", { class: `dos-n k-${x.kind}` + (x.mark === "me" ? "" : " open"), tabindex: 0, role: "button", "aria-label": `${x.id === "me" ? "Person" : DOS_KINDS[x.kind]}: ${x.title}` });
     c.append(incSvg("circle", { r }));
     const photo = x.id === "me" && dos.d.details.photo;
@@ -311,8 +311,10 @@ function dosDetailsTab(d) {
     ["nationality", "Nationality", { max: 60, note: "Only for the report." }],
     ["national_id", "National ID number", { max: 30, note: "Looked for on the pages found. Never sent to a search engine." }],
     ["domains", "Domains", { rows: 3, max: 2000, hint: "One per line, such as example.ee", note: "Searched for on other websites." }],
-    ["macs", "MAC addresses of devices", { rows: 3, max: 2000, hint: "One per line, such as 0A:1B:2C:3D:4E:5F", note: "Looked for on the pages found. Never sent to a search engine." }]],
-  { ...v, domains: v.domains.join("\n"), macs: v.macs.join("\n") });
+    ["macs", "MAC addresses of devices", { rows: 3, max: 2000, hint: "One per line, such as 0A:1B:2C:3D:4E:5F", note: "Looked for on the pages found. Never sent to a search engine." }],
+    ["plates", "Car number plates", { rows: 2, max: 200, hint: "One per line, such as 123 ABC", note: "Searched for on the web, so the search engines see them." }]],
+  { ...v, domains: v.domains.join("\n"), macs: v.macs.join("\n"), plates: v.plates.join("\n") });
+  const car = el("p", "What anyone can see about a car by its number: ", "hint"); car.append(incLink("Official vehicle check", "https://eteenindus.mnt.ee/public/soidukTaustakontroll.jsf")); p.append(car);
   let photo = v.photo;
   const row = el("div", undefined, "dos-photo"), file = el("input"), face = el("img");
   file.type = "file"; file.accept = "image/jpeg,image/png,image/webp"; file.setAttribute("aria-label", "Personal photo"); face.alt = "Photo";
@@ -334,7 +336,7 @@ function dosDetailsTab(d) {
   bar.append(incSmall("Save details", async () => {
     const w = f();
     try {
-      await post(incUrl("/details"), { ...w, domains: lines(w.domains), macs: lines(w.macs), photo });
+      await post(incUrl("/details"), { ...w, domains: lines(w.domains), macs: lines(w.macs), plates: lines(w.plates), photo });
       msg.className = ""; msg.textContent = "Saved. The next check uses them."; await dosFresh();
     } catch (e) { msg.className = "error"; msg.textContent = e.message; }
   }, "main"));

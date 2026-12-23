@@ -3,6 +3,7 @@
 The network is looked at by app/lan.py, which has no internet. The flaw lists are read by app/check.py, which gets only a
 device's maker and model. This program compares the answers and keeps them in the hidden file .incognito-home.json.
 """
+import base64
 import hashlib
 import json
 import os
@@ -35,7 +36,7 @@ def _file():
 
 def load():
     d = biz._load(_file(), {})
-    for k, v in (("homes", {}), ("scan", None), ("known", {}), ("devices", []), ("flaws", {}), ("outside", None), ("auto", False), ("news", [])):
+    for k, v in (("homes", {}), ("scan", None), ("known", {}), ("devices", []), ("flaws", {}), ("outside", None), ("wifi", []), ("wigle", {}), ("wigle_key", ""), ("auto", False), ("news", [])):
         d.setdefault(k, v)
     return d
 
@@ -173,6 +174,44 @@ def _outside():
         _save(d)
 
 
+def save_wifi(bssids, key=None):
+    """The hardware addresses of your Wi-Fi and the WiGLE key. key: None keeps the saved one, "" removes it."""
+    out = []
+    for x in bssids:
+        m = x.strip().lower().replace("-", ":")
+        if m and not MAC.fullmatch(m):
+            raise files.Bad("A BSSID looks like 12:34:56:78:9a:bc.")
+        if m and m not in out:
+            out.append(m)
+    if key:
+        key = key.strip().removeprefix("Basic ").strip()
+        if ":" in key:  # the name and the token, not yet put together
+            key = base64.b64encode(key.encode()).decode()
+        if not re.fullmatch(r"[A-Za-z0-9+/]{8,290}={0,2}", key):
+            raise files.Bad("That does not look like WiGLE's “Encoded for use”.")
+    with files._lock:
+        d = load()
+        d["wifi"] = out[:10]
+        d["wigle"] = {k: v for k, v in d["wigle"].items() if k in out}
+        if key is not None:
+            d["wigle_key"] = key
+        _save(d)
+
+
+def _wigle():
+    d = load()
+    if not d["wifi"] or not d["wigle_key"]:
+        raise files.Bad("Write your Wi-Fi's BSSID and your WiGLE key first.")
+    for i, m in enumerate(d["wifi"]):
+        _step(f"Asking WiGLE about your Wi-Fi ({i + 1} of {len(d['wifi'])})")
+        got = inc.call("/wigle", {"bssid": m, "key": d["wigle_key"]}, 60)
+        with files._lock:
+            now = load()
+            if m in now["wifi"]:
+                now["wigle"][m] = {"time": time.time(), **got}
+                _save(now)
+
+
 def _step(t):
     with _lock:
         _run["step"] = t
@@ -193,7 +232,7 @@ def _go(jobs):
 
 
 def start(what, ids=(), mac="", mine=False, auto=False):
-    """what: "scan", "flaws", "outside" or "week" (both of the first two)."""
+    """what: "scan", "flaws", "outside", "wigle" or "week" (both of the first two)."""
     jobs = []
     if what in ("scan", "week"):
         w = where()
@@ -211,6 +250,8 @@ def start(what, ids=(), mac="", mine=False, auto=False):
         jobs.append((_flaws, list(ids), auto))
     if what == "outside":
         jobs.append((_outside,))
+    if what == "wigle":
+        jobs.append((_wigle,))
     with _lock:
         if _run["running"]:
             raise files.Bad("A check is already running.")
@@ -364,6 +405,12 @@ def tasks(d=None):
         task("outside/ports/" + "-".join(map(str, sorted(o["ports"])[:12])), 2, f"Open to the internet: port {', '.join(map(str, o['ports'][:12]))}",
              "This is what Shodan saw at your internet address. If your provider shares one address between homes, it may not be yours.",
              ["Compare with the port list in your router, and close what you do not need."], f"https://www.shodan.io/host/{o['ip']}")
+    for m, x in d["wigle"].items():
+        if x["found"]:
+            when = "/".join(reversed(x["last"].split("-")))
+            task("wigle/" + m, 3, f"Wi-Fi {x['name'] or m}: it is on WiGLE's public map", f"Last recorded on {when}" + (f" near {x['place']}" if x["place"] else "") + ". Anyone who knows its hardware address can look up where it is.",
+                 [f"Ask WiGLE to delete it: email WiGLE-admin@WiGLE.net and give the BSSID {m.upper()}.",
+                  "To keep it off Google's map as well, end the Wi-Fi's name with _nomap. All your devices must then join it again."], "https://wigle.net/faq")
     for x in d["devices"]:
         items = d["flaws"].get(x["id"], {}).get("items", [])
         if not items:
@@ -382,4 +429,4 @@ def tasks(d=None):
 def state():
     d = load()
     return {"scan": {**d["scan"], "devices": rows(d)} if d["scan"] else None, "devices": d["devices"], "flaws": d["flaws"], "outside": d["outside"], "auto": d["auto"],
-            "kinds": KINDS, "homes": len(d["homes"]), "progress": progress(), "tasks": len(tasks(d))}
+            "kinds": KINDS, "wifi": d["wifi"], "wigle": d["wigle"], "wigle_key": bool(d["wigle_key"]), "wifi_now": ((d["scan"] or {}).get("wifi") or {}).get("bssid", ""), "homes": len(d["homes"]), "progress": progress(), "tasks": len(tasks(d))}
