@@ -33,7 +33,7 @@ async function showIncognito() {
   box.append(incTop(d), incLive.box, incTiles(d), dossier);
   incLiveTiles(d.progress);
   if (charts) box.append(charts);
-  box.append(mbxPanel(d), incBrokers(d), ltrPanel(d));
+  box.append(mbxPanel(d), incBrokers(d), ltrPanel(d), dlsPanel(d));
   if (!incPerson) box.append(cmpPanel(), hhPanel());  // your companies, and the home, which is everyone's and shown once
   // every finding, folded away: one line per check until it is opened
   all.id = "inc-details"; all.open = incShown.has("all") || !!incWaiting;
@@ -615,6 +615,7 @@ function incPages(p, r, d) {
     const acts = el("span", undefined, "inc-acts");
     acts.append(dosButtons("page/" + y.url));
     if (d.marks[y.url] !== "not") acts.append(incTopic("page/" + y.url, y.page_title || y.title || y.url));
+    if (d.marks[y.url] === "me" && !dlsAsked(d, y.url)) acts.append(incSmall("Remove from search", () => dlsWrite({ links: y.url })));
     acts.append(incLink("Open", y.url));
     x.append(t, acts);
     return dosRow(x, "page/" + y.url);

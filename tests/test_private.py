@@ -378,7 +378,7 @@ def test_page_scripts_share_no_names():
     from pathlib import Path
     web = Path(__file__).resolve().parent.parent / "private" / "web"
     seen = set()
-    for f in ("space.js", "business.js", "incognito.js", "dossier.js", "household.js", "letters.js", "mailbox.js", "company.js"):
+    for f in ("space.js", "business.js", "incognito.js", "dossier.js", "household.js", "letters.js", "mailbox.js", "company.js", "delist.js"):
         names = page_names(web / f)
         assert not names & seen, f
         seen |= names

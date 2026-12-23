@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
-from . import company, dossier, household, letters, mailbox, vault
+from . import company, delist, dossier, household, letters, mailbox, vault
 from . import incognito as inc
 
 async def whose(person: str = ""):
@@ -91,7 +91,7 @@ def incognito():
             "marks": d["marks"], "copies": [x["url"] for x in inc.old_copies(d)], "back": {k: x["time"] for k, x in d["back"].items()}, "plan": len(inc.searches(t, d["settings"]["pages"], d)),
             "browser": list(dict.fromkeys(q for q, _ in inc.searches(t, d["settings"]["pages"], d))),
             "installed": inc.installed(), "summary": inc.summary(d["results"], d["marks"]), "history": d["history"][-12:],
-            "brokers": letters.brokers(), "asks": letters.asks(), "statuses": inc.STATUS, "vault": vault.state()}
+            "brokers": letters.brokers(), "asks": letters.asks(), "delist": {"names": delist.names(), "reasons": {k: v[0] for k, v in delist.REASONS.items()}}, "statuses": inc.STATUS, "vault": vault.state()}
 
 
 class Run(BaseModel):
@@ -263,7 +263,7 @@ class Letter(BaseModel):
     id: str = Field("", max_length=40)  # the company; empty: a letter for any website
     lang: Literal["", "en", "et"] = ""
     show: list[Annotated[str, Field(max_length=500)]] | None = Field(None, max_length=300)  # which of your details go in; None: the usual ones
-    found: str = Field("", max_length=3000)
+    found: str = Field("", max_length=8000)
     leak: str = Field("", max_length=300)  # the name of a leak: ask its company what it lost about you
     copy_of: str = Field("", max_length=500)  # a removed page: ask the Internet Archive to take down its old copies
     name: str = Field("", max_length=300)  # the website or company, as you wrote it
@@ -308,6 +308,33 @@ def incognito_letter_undo(b: BrokerId):
 @api.post("/incognito/letter/more")
 def incognito_letter_more(b: BrokerId):
     letters.more_time(b.id, b.yes)
+    return {"ok": True}
+
+
+# ---------- removal from search results
+
+class Delist(BaseModel):
+    engine: Literal["google", "bing"]
+    links: str = Field(max_length=20000)  # one on a line
+    names: list[Annotated[str, Field(max_length=200)]] = Field(max_length=20)
+    reasons: list[Annotated[str, Field(max_length=20)]] = Field([], max_length=20)
+    note: str = Field("", max_length=2000)
+    lang: Literal["en", "et"] = "en"
+
+
+@api.post("/incognito/delist")
+def incognito_delist(b: Delist):
+    return delist.request(b.engine, b.links, b.names, b.reasons, b.note, b.lang)
+
+
+@api.post("/incognito/delist/sent")
+def incognito_delist_sent(b: Delist):
+    return {"ok": True, "id": delist.sent(b.engine, b.links, b.names, b.reasons, b.note, b.lang)}
+
+
+@api.post("/incognito/delist/refused")
+def incognito_delist_refused(b: BrokerId):
+    delist.refused(b.id, b.yes)
     return {"ok": True}
 
 

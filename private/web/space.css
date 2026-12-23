@@ -477,3 +477,8 @@ button.choose-item { display:block; text-align:left; font-weight:500; border-rad
 #settings input:not([type=checkbox]), #settings select { min-height:42px; padding:7px 12px; }
 #settings .savebar { position:sticky; bottom:10px; z-index:1; width:fit-content; padding:8px; border-radius:99px; background:var(--solid); border:1px solid var(--line); box-shadow:var(--shadow); }
 #models-root .tool { padding:4px 0; margin:0; font-weight:500; } #models-root .tool select { min-height:38px; padding:5px 10px; border-radius:11px; font-size:.95rem; }
+.dls-label { display:flex; align-items:center; gap:8px; margin-bottom:4px; } .dls-label label { margin:0; } .dls-tip { position:relative; display:inline-flex; }
+.dls-tip > button { width:26px; min-width:26px; height:26px; min-height:26px; padding:0; border-radius:50%; font-size:.85rem; font-weight:650; line-height:1; }
+.dls-bubble { display:none; position:absolute; z-index:5; top:100%; left:-90px; width:min(330px,72vw); padding:12px 14px; border-radius:14px; background:var(--solid); color:var(--ink); border:1px solid var(--line); box-shadow:var(--shadow); font-size:.85rem; }
+.dls-tip.on .dls-bubble { display:grid; gap:7px; } .dls-ex { display:grid; grid-template-columns:18px minmax(0,1fr); } .dls-ex code { overflow-wrap:anywhere; } .dls-ex small { grid-column:2; color:var(--soft); }
+.dls-ex.yes b { color:var(--good); } .dls-ex.no b { color:var(--bad); } .dls-set { border:0; padding:0; margin:12px 0; min-width:0; } .dls-set legend { padding:0; font-weight:550; font-size:.92rem; } #form-body .dls-why { flex-direction:column; gap:0; } #form-body .dls-why .check { margin:0; min-height:34px; font-size:.95rem; }

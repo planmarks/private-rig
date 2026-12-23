@@ -45,7 +45,11 @@ def stage(b, now=None):
     later = [x for x in b.get("letters", []) if x["time"] >= first["time"]]
     if any(x["kind"] == "complain" for x in later):
         return {"due": 0, "late": False, "next": ""}
+    if b.get("refused"):
+        return {"due": 0, "late": False, "next": "complain"}
     due, then = months(first["time"], 3 if b.get("more") else 1), "remind"
+    if b.get("engine"):  # a search engine takes requests only through its form, so there is no reminder to write
+        return {"due": due, "late": (now or time.time()) > due, "next": "complain"}
     reminded = next((x for x in reversed(later) if x["kind"] == "remind"), None)
     if reminded and b.get("copy"):  # the Internet Archive decides by its own rules; there is nobody in Estonia to complain to
         return {"due": 0, "late": False, "next": ""}
@@ -112,6 +116,8 @@ def sent(bid, kind, to="", now=None, name="", found="", leak="", lang="", show=N
                 d["asks"][bid] = {"name": title, "host": host, "status": "", "time": now, "letters": [], "found": about, "leak": leak, "copy": copy,
                                   "lang": lang if lang in LABELS else "", "show": show}
         b = _firm(d, bid)
+        if b.get("engine") and kind != "complain":
+            raise files.Bad("Use the search engine's form for this.")
         if kind in ("remind", "complain") and b["status"] != "asked":
             raise files.Bad("Send the first letter before this one.")
         if b["status"] == "asked" and not b.get("letters"):  # marked by hand earlier: that day is the first letter's
@@ -233,6 +239,8 @@ def letter(kind, bid="", lang="", show=None, found="", leak="", copy="", name=""
     b = next((x for x in firms() if x["id"] == bid), None)
     if b and b.get("own"):  # as you wrote it the first time
         lang, show = lang or b["lang"], b["show"] if show is None else show
+    if b and b.get("engine") and kind != "complain":
+        raise files.Bad("Use the search engine's form for this.")
     if kind not in KINDS or (bid and not b) or (not b and kind in ("remind", "complain")):
         raise files.Bad("Unknown company or letter.")
     t = inc.targets()
@@ -252,7 +260,7 @@ def letter(kind, bid="", lang="", show=None, found="", leak="", copy="", name=""
     for c in have:
         c["on"] = c in on
     who = "\n".join(f"{LABELS[lang][c['kind']]}: {c['value']}" for c in on)
-    found = "\n".join(x.strip() for x in str(found or "").splitlines() if x.strip())[:3000]
+    found = "\n".join(x.strip() for x in str(found or "").splitlines() if x.strip())[:8000]
     first = _asked(b) if b else {"kind": "erase", "time": 0}
     et, day = lang == "et", (_dot if lang == "et" else _day)(first["time"])
     subject = SUBJECTS[lang][kind].format(day=day)
@@ -307,12 +315,14 @@ def _complaint(b, first, who, found, name):
     """For the Estonian Data Protection Inspectorate. It wants to see that you turned to the company first."""
     said = {"erase": "taotlus isikuandmete kustutamiseks (IKÜM artikkel 17)", "access": "taotlus isikuandmetega tutvumiseks (IKÜM artikkel 15)", "remind": "meeldetuletus"}
     rows = [x for x in b["letters"] if x["time"] >= first["time"] and x["kind"] in said] or [first]
-    wish = "andmaks mulle minu isikuandmete koopia ja nõutud teabe" if first["kind"] == "access" else "kustutaks minu isikuandmed"
+    engine, no = b.get("engine"), b.get("refused")
+    said = {**said, "erase": "taotlus eemaldada lehed minu nime otsingutulemustest (IKÜM artikkel 17), saadetud otsingumootori vormiga"} if engine else said
+    wish = "eemaldaks need lehed minu nime otsingutulemustest" if engine else "andmaks mulle minu isikuandmete koopia ja nõutud teabe" if first["kind"] == "access" else "kustutaks minu isikuandmed"
     return ("Andmekaitse Inspektsioonile\n\nKaebuse esitaja:\n" + (who or f"Nimi: {name}") + f"\n\nAndmetöötleja:\n" + ", ".join(x for x in (b['name'], b['site']) if x) + (f", {b['to']}" if b["to"] else "") +
             "\n\nMis juhtus:\n" + "\n".join(f"- {_dot(x['time'])}: {said[x['kind']]}" + (f", saadetud aadressile {x['to']}" if x["to"] else "") for x in rows) +
-            ("\nEttevõte teatas, et vajab vastamiseks rohkem aega." if b["more"] else "") + "\nMa ei ole taotlusele sisulist vastust saanud." +
+            (f"\n- {_dot(no)}: otsingumootor keeldus" if no else "") + ("\nEttevõte teatas, et vajab vastamiseks rohkem aega." if b["more"] else "") + ("" if no else "\nMa ei ole taotlusele sisulist vastust saanud.") +
             (f"\n\nAndmed, mida kaebus puudutab:\n{found}" if found else "") +
-            "\n\nMinu hinnangul on rikutud IKÜM artikli 12 lõiget 3, mille järgi tuleb taotlusele vastata ühe kuu jooksul, ja artiklit " + ("15" if first["kind"] == "access" else "17") + "."
+            "\n\nMinu hinnangul on rikutud IKÜM " + ("" if no else "artikli 12 lõiget 3, mille järgi tuleb taotlusele vastata ühe kuu jooksul, ja ") + "artiklit " + ("15" if first["kind"] == "access" else "17") + "."
             f"\n\nPalun kontrollida andmetöötleja tegevust ja nõuda, et ta {wish}.\n\nLisad: kirjavahetus andmetöötlejaga.\n\n{name}\n(allkirjastatud digitaalselt)")
 
 

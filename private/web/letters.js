@@ -11,7 +11,7 @@ async function ltrFresh() {  // after a letter or a status: the numbers, the rep
 }
 function ltrWhen(b) {  // the line under a company's name
   if (b.status !== "asked") return "";
-  const last = b.letters[b.letters.length - 1], sent = `${last ? { erase: "Letter", access: "Question", remind: "Reminder", complain: "Complaint" }[last.kind] : "Letter"} sent ${ltrDay(last ? last.time : b.time)}`;
+  const last = b.letters[b.letters.length - 1], sent = `${last ? { erase: b.engine ? "Request" : "Letter", access: "Question", remind: "Reminder", complain: "Complaint" }[last.kind] : "Letter"} sent ${ltrDay(last ? last.time : b.time)}`;
   return b.due ? `${sent} · ${b.late ? "no answer, it was due" : "answer due"} ${ltrDay(b.due)}` : sent;
 }
 async function ltrAll(rows) {  // one company after another
@@ -51,7 +51,7 @@ async function ltrWrite(kind, b, { found = b?.found || "", count = "", leak = ""
     };
     const early = el("p", b?.due ? `This is early: they have until ${ltrDay(b.due)} to answer.` : "", "error"), hint = el("p", "", "hint"), toRow = field("To", to), mail = el("a", "Open in my mail program", "inc-pill ltr-mail"), form = incLink("", "#");
     if (b) {
-      const kinds = b.status === "asked" ? ["remind", "complain", "erase", "access"] : ["erase", "access"];
+      const kinds = b.engine ? ["complain"] : b.status === "asked" ? ["remind", "complain", "erase", "access"] : ["erase", "access"];
       for (const k of kinds) {
         const c = btn(LTR_KINDS[k], () => { kind = k; pick.querySelectorAll(".chip").forEach((x) => x.setAttribute("aria-pressed", String(x === c))); again(); }, "chip");
         c.setAttribute("aria-pressed", String(k === kind)); pick.append(c);
@@ -89,7 +89,7 @@ async function ltrWrite(kind, b, { found = b?.found || "", count = "", leak = ""
 function ltrPast(b) {  // what was sent before, and what to do if they asked for more time
   const box = el("div", undefined, "ltr-past"), l = el("label", undefined, "check"), i = el("input");
   box.append(el("h3", "Until now"));
-  for (const x of b.letters) box.append(el("p", `${ltrDay(x.time)}: ${LTR_KINDS[x.kind]}${x.to ? ", to " + x.to : ""}`, "hint"));
+  for (const x of b.letters) box.append(el("p", `${ltrDay(x.time)}: ${b.engine && x.kind === "erase" ? "Request" : LTR_KINDS[x.kind]}${x.to ? ", to " + x.to : ""}`, "hint"));
   const act = async (path, body) => { try { await post(incUrl(path), body); $("form").close(); await ltrFresh(); } catch (e) { await question({ title: "Not saved", text: e.message, ok: "OK" }); } };
   i.type = "checkbox"; i.checked = b.more; i.onchange = () => act("/letter/more", { id: b.id, yes: i.checked });
   l.append(i, " They wrote that they need more time (up to two more months)");
@@ -100,7 +100,7 @@ function ltrPast(b) {  // what was sent before, and what to do if they asked for
 
 // ---------- letters to everyone who is not in the list of data brokers
 function ltrPanel(d) {
-  const p = el("section", undefined, "panel hh"), head = el("div", undefined, "inc-head"), title = el("div"), open = d.asks.filter((b) => b.status !== "done"), done = d.asks.filter((b) => b.status === "done"), late = open.filter((b) => b.late).length;
+  const p = el("section", undefined, "panel hh"), head = el("div", undefined, "inc-head"), title = el("div"), asks = d.asks.filter((b) => !b.engine), open = asks.filter((b) => b.status !== "done"), done = asks.filter((b) => b.status === "done"), late = open.filter((b) => b.late).length;
   p.id = "inc-letters";
   title.append(el("h2", "Letters to other websites"), el("p", "Ask any website or company to delete your data. They have one month to answer, and it is counted here.", "hint"));
   head.append(title, incSmall("Write a letter", () => ltrWrite("erase"), "main")); p.append(head);

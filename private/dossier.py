@@ -13,7 +13,6 @@ from . import business as biz
 from . import company, files, household, letters, pdf
 from . import incognito as inc
 
-ERASE = "https://reportcontent.google.com/forms/rtbf"  # Google's form for the right to be forgotten in the EU
 
 
 # ---------- more about the person: used here and never sent to a search engine, except the place of birth, domains and number plates
@@ -344,7 +343,7 @@ def report(d, t=None):
                  f"{f['host']}: {'have your details removed' if private else 'decide if this page may stay'}",
                  f"“{name}”" + (f" shows your {', '.join(private)}." if private else " names you."),
                  ["Ask the site to remove it. The removal letter in Incognito can be used.",
-                  f"If it does not help, ask Google to stop showing it for your name: {ERASE}"], f["url"])
+                  "If it does not help, ask Google and Bing to stop showing it for your name. The request is ready under “Remove from search results”."], f["url"])
     for b in letters.firms():
         key, about = ("ask/" if b.get("own") else "broker/") + b["id"], f"{b['kind']}, {b['where']}."
         if b["status"] == "found":
@@ -353,8 +352,9 @@ def report(d, t=None):
         elif b["status"] == "asked" and b["late"] and b["next"] == "remind":
             task(key + "/late", 1, f"{b['name']}: no answer in time, send a reminder", f"An answer was due on {_day(b['due'])}.",
                  ["Send the reminder. It is ready in Incognito.", f"If nothing comes in {letters.PATIENCE} days, you can complain."], b["site"])
-        elif b["status"] == "asked" and b["late"]:
-            task(key + "/complain", 1, f"{b['name']}: no answer to the reminder, you can complain", f"The time in the reminder ended on {_day(b['due'])}.",
+        elif b["status"] == "asked" and (b["late"] or b.get("refused") and b["next"]):
+            title, why = ("no answer to the reminder", f"The time in the reminder ended on {_day(b['due'])}.") if not b.get("engine") else ("your request was refused", "They keep showing the pages for your name.") if b.get("refused") else ("no answer in time", f"An answer was due on {_day(b['due'])}.")
+            task(key + "/complain", 2 if b.get("refused") else 1, f"{b['name']}: {title}, you can complain", why,
                  ["Open the complaint in Incognito and copy it.", "Send it with the Data Protection Inspectorate's form, signed digitally, with your letters attached."], letters.COMPLAIN)
         elif b["status"] == "asked" and b["due"]:
             task(key + "/wait", 3, f"{b['name']}: wait for the answer", f"It is due on {_day(b['due'])}.", ["Incognito tells you when the time is over."], b["site"])

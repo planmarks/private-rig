@@ -1006,6 +1006,21 @@ mail program** fills in a new email there, and you press Send. Without a mail pr
 the address. Press **I sent it** after sending: the letter is listed here with its deadline, and the reminder and the complaint come as above. **They did it**
 closes it, and so does marking the page or account **Removed**.
 
+### Remove from search results
+When a website will not delete a page, you can ask Google and Bing to stop showing it for searches of your name (Article 17 of the GDPR). The page itself stays
+online. Both take requests only through their own form, so Incognito writes the text and you send it.
+
+1. Press **Submit links** and paste any links, one on each line. The **?** shows the format: the page's whole address, beginning with `https://` or `http://`.
+   Addresses of search results do not count. Pages you marked **Correct** can be added with a button, and have their own **Remove from search**.
+2. Check the name, tick the reasons that are true, and add your own words. A good explanation matters: they weigh it against the public's interest.
+3. **Open the form**, copy the parts into it and send it. Then press **I sent it**. The month they have to answer is counted from then.
+4. Press **It is hidden** or **They refused**. After a refusal, or when the month is over, a complaint to the Data Protection Inspectorate is ready.
+
+- Google's form asks for your email. Bing's also asks for a document that shows who you are, and wants each link in a field of its own.
+- DuckDuckGo takes most of its links from Bing, so a removal there should help in both.
+- At most 30 links go in one request. Bing wants all links in one request to have the same reason.
+- If the page is deleted already but still in the results, use the quicker tools linked at the bottom of the panel.
+
 ### Old copies of removed pages
 A page that was taken down may still be in the Internet Archive. The check looks for each page you marked **Removed**, and **Letter to the Archive** asks to
 exclude the copies. The Archive looks at each request and promises nothing beforehand, so no complaint is offered after the reminder.
