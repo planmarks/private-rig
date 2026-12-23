@@ -248,7 +248,7 @@ def test_platforms(full):
         r = full.get("/api/incognito").json()["platforms"]
         return r["count"], {k["name"]: [x["name"] for x in k["platforms"]] for k in r["types"]}
     n, was = types()
-    assert n == 6 and was == {"Games": ["Steam", "Tiny board"], "Code and tech": ["GitHub"], "Email and cloud": ["Google"], "Social media and chat": ["Gravatar"], "Other": ["Shop"]}
+    assert n == 6 and was == {"Games": ["Steam", "Tiny board"], "Code and tech": ["GitHub"], "Email and cloud": ["Google"], "Forums and blogs": ["Gravatar"], "Other": ["Shop"]}
     steam = full.get("/api/incognito").json()["platforms"]["types"][0]["platforms"][0]["finds"]
     assert [f["with"] for f in steam] == [["kimo"], ["kimo"]] and steam[0]["key"] == "account/https://steamcommunity.com/id/kimo"  # two addresses, one platform
     say(full, ["account/https://github.com/kimo"], "not")
@@ -264,4 +264,4 @@ def test_platform_list_is_sound():
     hosts = [h for text in p.KNOWN.values() for x in text.split(";") for h in x.split("=")[1].split()]
     assert len(hosts) == len(set(hosts)) and all(dossier._site(h) == h for h in hosts)  # none twice, and each can be matched
     assert {k for k, _ in p.TAGS} <= set(p.KNOWN)
-    assert p.which("x.com", "Twitter") == ("X (Twitter)", "Social media and chat") and p.which("a.example", "A", ["ru"]) == ("A", "Other")
+    assert p.which("x.com", "Twitter") == ("X (Twitter)", "Social media") and p.which("a.example", "A", ["ru"]) == ("A", "Other")

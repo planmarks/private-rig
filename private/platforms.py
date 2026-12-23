@@ -2,15 +2,16 @@
 
 OTHER = "Other"
 KNOWN = {
-    "Social media and chat": "Facebook=facebook.com fb.com;Instagram=instagram.com;Threads=threads.net threads.com;X (Twitter)=x.com twitter.com;LinkedIn=linkedin.com;TikTok=tiktok.com;Snapchat=snapchat.com;"
-        "Pinterest=pinterest.com;Bluesky=bsky.app bsky.social;Mastodon=mastodon.social mastodon.online;VK=vk.com vk.ru;OK=ok.ru;Telegram=t.me telegram.org telegram.me;WhatsApp=whatsapp.com wa.me;Discord=discord.com discord.gg;"
-        "Skype=skype.com;Slack=slack.com;Signal=signal.org;Viber=viber.com;Myspace=myspace.com;Linktree=linktr.ee;About.me=about.me;Gravatar=gravatar.com;Weibo=weibo.com;Clubhouse=clubhouse.com;Rate.ee=rate.ee;Orkut=orkut.com",
-    "Forums and blogs": "Reddit=reddit.com;Medium=medium.com;Tumblr=tumblr.com;Quora=quora.com;WordPress=wordpress.com wordpress.org;Blogger=blogger.com blogspot.com;Substack=substack.com;LiveJournal=livejournal.com;"
+    "Social media": "Facebook=facebook.com fb.com;Instagram=instagram.com;Threads=threads.net threads.com;X (Twitter)=x.com twitter.com;LinkedIn=linkedin.com;TikTok=tiktok.com;Snapchat=snapchat.com;"
+        "Pinterest=pinterest.com;Bluesky=bsky.app bsky.social;Mastodon=mastodon.social mastodon.online;VK=vk.com vk.ru;OK=ok.ru;YouTube=youtube.com youtu.be;Reddit=reddit.com;Tumblr=tumblr.com;"
+        "Myspace=myspace.com;Linktree=linktr.ee;Weibo=weibo.com;Clubhouse=clubhouse.com;Rate.ee=rate.ee;Orkut=orkut.com",
+    "Chat": "Telegram=t.me telegram.org telegram.me;WhatsApp=whatsapp.com wa.me;Discord=discord.com discord.gg;Skype=skype.com;Slack=slack.com;Signal=signal.org;Viber=viber.com",
+    "Forums and blogs": "Medium=medium.com;Gravatar=gravatar.com;About.me=about.me;Quora=quora.com;WordPress=wordpress.com wordpress.org;Blogger=blogger.com blogspot.com;Substack=substack.com;LiveJournal=livejournal.com;"
         "Disqus=disqus.com;Telegra.ph=telegra.ph;Perekool=perekool.ee;Hinnavaatlus=hinnavaatlus.ee;Habr=habr.com;Pikabu=pikabu.ru;Wattpad=wattpad.com;Lemmy=lemmy.world",
     "Games": "Steam=steamcommunity.com steampowered.com;Twitch=twitch.tv;Roblox=roblox.com;Minecraft=minecraft.net namemc.com;Epic Games=epicgames.com;Chess.com=chess.com;Lichess=lichess.org;PlayStation=playstation.com psnprofiles.com;"
         "Xbox=xbox.com xboxgamertag.com;Nintendo=nintendo.com;EA=ea.com;Ubisoft=ubisoft.com ubi.com;Battle.net=battle.net blizzard.com;Riot Games=riotgames.com;Itch.io=itch.io;GOG=gog.com;Rockstar Games=rockstargames.com;"
         "Kongregate=kongregate.com;Newgrounds=newgrounds.com;Speedrun.com=speedrun.com;Fandom=fandom.com;Wargaming=wargaming.net;Faceit=faceit.com;BoardGameGeek=boardgamegeek.com",
-    "Music, films and video": "YouTube=youtube.com youtu.be;Spotify=spotify.com;SoundCloud=soundcloud.com;Bandcamp=bandcamp.com;Last.fm=last.fm;Mixcloud=mixcloud.com;Vimeo=vimeo.com;Dailymotion=dailymotion.com;Netflix=netflix.com;"
+    "Music, films and video": "Spotify=spotify.com;SoundCloud=soundcloud.com;Bandcamp=bandcamp.com;Last.fm=last.fm;Mixcloud=mixcloud.com;Vimeo=vimeo.com;Dailymotion=dailymotion.com;Netflix=netflix.com;"
         "Deezer=deezer.com;Tidal=tidal.com;Discogs=discogs.com;Genius=genius.com;Letterboxd=letterboxd.com;IMDb=imdb.com;Trakt=trakt.tv;MyAnimeList=myanimelist.net;Crunchyroll=crunchyroll.com;Smule=smule.com;ReverbNation=reverbnation.com;"
         "Disney+=disneyplus.com;Plex=plex.tv;Rumble=rumble.com;Odysee=odysee.com;Bilibili=bilibili.com",
     "Photos and design": "Flickr=flickr.com;500px=500px.com;Unsplash=unsplash.com;Behance=behance.net;Dribbble=dribbble.com;DeviantArt=deviantart.com;ArtStation=artstation.com;Imgur=imgur.com;Giphy=giphy.com;VSCO=vsco.co;"
@@ -37,7 +38,7 @@ SITES = {host: (name, kind) for kind, text in KNOWN.items() for name, hosts in (
 TAGS = [  # Maigret gives a site several tags: the first line that fits counts, from the most telling to the vaguest
     ("Dating and adult", "porn erotic webcam dating"), ("Money and crypto", "crypto finance trading fintech nft"), ("Games", "gaming gambling"), ("Music, films and video", "music movies anime streaming"),
     ("Code and tech", "coding hacking"), ("Photos and design", "photo art design 3d stock"), ("Shops and adverts", "shopping classified fashion"), ("Learning and books", "education books reading science research wiki"),
-    ("Travel, food and sport", "travel maps geosocial sport cooking"), ("Work and business", "freelance career professional"), ("News", "news"), ("Code and tech", "tech"), ("Social media and chat", "social messaging mastodon lemmy networking"),
+    ("Travel, food and sport", "travel maps geosocial sport cooking"), ("Work and business", "freelance career professional"), ("News", "news"), ("Code and tech", "tech"), ("Social media", "social mastodon lemmy networking"), ("Chat", "messaging"),
     ("Music, films and video", "video"), ("Forums and blogs", "forum discussion blog writing q&a"), ("Work and business", "business"),
 ]
 

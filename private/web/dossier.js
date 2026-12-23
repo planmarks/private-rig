@@ -260,7 +260,8 @@ const dosName = (x) => x.title + ({ leak: " (leak)", account: " (account)", goog
 const INC_FOUND = { username: 1, address: 1, stealer: 1, google: 1, leak: 1, account: 1, page: 1 };  // the kinds that are findings, not your own details
 
 // ---------- the platforms: where the accounts are, by type
-function dosPlatforms() {  // from the statistics
+function dosPlatforms(type) {  // from the statistics, with one type open
+  if (type) { dos.types.add(type); dos.sure = false; }
   dos.view = "platforms"; dosDraw();
   dos.box.scrollIntoView({ behavior: "smooth", block: "start" });
 }

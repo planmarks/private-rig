@@ -406,8 +406,18 @@ function incCharts(d) {
   if (users.some(([, n]) => n)) list.push(incChart("Accounts per username", "Sites where each username was found", incBars(users, (n) => `${n} sites`)));
   if (d.platforms.count) {
     const names = Object.fromEntries(d.platforms.types.map((x) => [x.name, x.platforms.map((y) => y.name)])), body = el("div");
-    body.append(incBars(d.platforms.types.map((x) => [x.name, x.platforms.length]), (n, k) => `${n} ${n === 1 ? "platform" : "platforms"} (${names[k].slice(0, 8).join(", ")}${n > 8 ? ` and ${n - 8} more` : ""})`), incSmall("See the platforms", dosPlatforms));
+    body.append(incBars(d.platforms.types.map((x) => [x.name, x.platforms.length]), (n, k) => `${n} ${n === 1 ? "platform" : "platforms"} (${names[k].slice(0, 8).join(", ")}${n > 8 ? ` and ${n - 8} more` : ""})`), incSmall("See the platforms", () => dosPlatforms()));
     list.push(incChart(incYou("Where your accounts are"), `${incNum(d.platforms.count)} ${d.platforms.count === 1 ? "platform" : "platforms"}, by type`, body));
+    const social = d.platforms.types.find((x) => x.name === "Social media")?.platforms || [], list2 = el("div", undefined, "inc-social");
+    for (const y of social.slice(0, 12)) {
+      const sure = y.finds.some((f) => f.mark === "me"), row = el("div"), t = el("span", y.name);
+      t.append(el("small", [...new Set(y.finds.flatMap((f) => f.with))].join(", "))); row.append(t, sure ? incBadge("good", "Correct") : el("small", "Not looked at")); list2.append(row);
+    }
+    if (social.length) {
+      const all = el("div"), ok = social.filter((y) => y.finds.some((f) => f.mark === "me")).length;
+      all.append(list2, incSmall(social.length > 12 ? `See all ${social.length}` : "Look through them", () => dosPlatforms("Social media")));
+      list.push(incChart("Social media", `${incNum(social.length)} ${social.length === 1 ? "platform" : "platforms"}, ${incNum(ok)} marked correct`, all));
+    }
   }
   const pages = (r.mentions?.items || []).map((x) => [x.query.replace(/^"([^"]*)"$/, "$1"), x.results.filter((y) => y.on !== "no" && !y.gone && !/^(not|gone)$/.test(d.marks[y.url])).length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 8);
   if (pages.length) list.push(incChart("Pages per search", incYou("Search results for each of your details"), incBars(pages, (n) => `${n} pages`)));

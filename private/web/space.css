@@ -144,7 +144,8 @@ a.ltr-mail { background:var(--main); color:var(--on); border-color:transparent; 
 @media (prefers-color-scheme:dark) { .inc-badge .dot { color:#0a0e16; } }
 .inc-charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:22px 28px; }
 .inc-chart { margin:0; min-width:0; } .inc-chart figcaption { display:flex; flex-direction:column; margin-bottom:10px; } .inc-chart figcaption .hint { font-size:.85rem; }
-.inc-bars { display:grid; gap:4px; }
+.inc-bars { display:grid; gap:4px; } .inc-chart .inc-bars + button, .inc-social + button { margin-top:10px; }
+.inc-social > div { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:5px 4px; border-bottom:1px solid var(--line); font-size:.92rem; } .inc-social > div > span:first-child { min-width:0; overflow-wrap:anywhere; } .inc-social small { color:var(--soft); } .inc-social span > small { margin-left:8px; }
 .inc-brow { display:grid; grid-template-columns:minmax(70px,38%) 1fr auto; gap:10px; align-items:center; font-size:.88rem; border-radius:8px; padding:2px 4px; }
 .inc-brow:hover, .inc-brow:focus-visible { background:color-mix(in srgb, var(--main) 9%, transparent); outline:none; }
 .inc-brow .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--soft); }
