@@ -764,7 +764,7 @@ The main program cannot see `knowledge` or `invoices`, because it reads web page
 - Offline libraries are downloaded from Kiwix and its mirrors.
 - Incognito (only when you run it): see below for what goes where. Passwords never leave the computer.
 - Incognito's company check (only when you run it): your company's domain goes to public lists of certificates, web archives, name servers, code sites and
-  key servers. A mailbox you choose for "Forgotten accounts" is read in the browser and goes nowhere.
+  key servers. A mailbox you choose for "Forgotten accounts" is read in the browser. A few of its mails are kept on this computer (see "Forgotten accounts"); nothing of it goes to the internet.
 - Incognito's home part: a smart home device's maker and model go to the NVD (nvd.nist.gov). CISA's list of attacked flaws is downloaded whole, so
   CISA does not learn what you own. "Look from the internet" uses ipify.org and Shodan's InternetDB, which see your internet address. "Find my Wi-Fi on
   the public map" sends your Wi-Fi's BSSID and your WiGLE key to WiGLE. What is found on your
@@ -1033,10 +1033,17 @@ wrote about a password or a sign-in. The longest silent ones come first.
    Other mail: add the account to Thunderbird, which keeps each folder as a mailbox file.
 2. Unpack the `.zip`. The file ends with `.mbox`.
 3. In Incognito press **Choose the mailbox file**. Large mailboxes are fine; keep the page open until it says **Finished**.
-4. Mark what is still yours as **Correct**, and use **Deletion letter**, or delete the account on the site itself.
-5. Delete the export. It holds all your mail.
+4. Press **Read mails** next to a website to see what it wrote: the sender's full address, the subject and the text.
+5. Mark what is still yours as **Correct**, and use **Deletion letter**, or delete the account on the site itself.
+6. Under **Usernames found in these mails**, mark your own as **Correct**. Only those go to the dossier and the report, connected to their websites.
+7. Delete the export. It holds all your mail.
 
-- The file is read in the browser. Only the senders' names, dates and numbers are saved, never a subject or a text.
+- The file is read in the browser. Saved are the senders' names, dates and numbers, and up to 4 mails for each account: the welcome and the confirmation first, then
+  password and sign-in mails. Pictures and attachments are not kept, and long mails are cut at 4000 characters.
+- The saved mails are in a hidden file in **About me**, not encrypted. Passwords that are recognised are hidden, and the secret parts of links are cut before saving.
+  **Clear this list** deletes them.
+- Usernames are guessed from words such as "Username:", greetings and profile links, so some are wrong. To look for one on other websites, add it to your usernames in Settings.
+- A list made before mails were kept has none. Read the mailbox again to get them; your marks stay.
 - Spam and your own sent mail are skipped in a Gmail export. A false mail can still look real, so open the website yourself, not from the mail.
 - Words are recognised in English, Estonian, Russian and Finnish, with a few in German, Swedish and French. Other senders are listed separately.
 

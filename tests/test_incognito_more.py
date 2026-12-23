@@ -190,6 +190,86 @@ def test_mailbox(kim):
     assert "mailbox" not in state(kim)["results"]
 
 
+def mail(host, text, kind="welcome", date="2012-01-02", subject="Welcome"):
+    return {"host": host, "date": date, "kind": kind, "sender": f"Forum <no-reply@{host}>", "subject": subject, "text": text}
+
+
+def test_mails_are_kept_and_their_usernames_go_to_the_dossier(kim):
+    rows = [sender("mail.oldforum.ee", name="Old Forum"), sender("game.example"), sender("shop.example", why=("order",))]
+    post(kim, "/mailbox", items=rows, mails=9)
+    first = mail("mail.oldforum.ee", "Hi there,\nUsername: Night_Owl77\nPassword: hunter2x\nConfirm: https://oldforum.ee/verify/a8f7e6d5c4b3a2918273?token=SECRET1\n")
+    assert post(kim, "/mailbox/keep", items=[first, mail("game.example", "Hello night_owl77,\nyour login: KIMO"), mail("shop.example", "Username: buyer1")]).json() == {"users": 1}
+    post(kim, "/mailbox/keep", items=[first, *(mail("oldforum.ee", "Reset", "reset", f"2013-01-0{i}", f"Password {i}") for i in range(1, 7))])
+    got = post(kim, "/mailbox/read", host="oldforum.ee").json()["mails"]
+    assert [m["kind"] for m in got] == ["welcome", "reset", "reset", "reset"] and got[0]["sender"].endswith("<no-reply@mail.oldforum.ee>")
+    assert "hunter2x" not in got[0]["text"] and "https://oldforum.ee/verify…" in got[0]["text"]
+    saved = mailbox._file().read_text(encoding="utf-8")
+    assert "SECRET1" not in saved and "a8f7e6d5" not in saved and "buyer1" not in saved
+    assert post(kim, "/mailbox/read", host="shop.example").status_code == 400
+
+    s, key = state(kim), "username/night_owl77"
+    assert key not in {n["id"] for n in s["dossier"]["nodes"]}  # only once you said it is yours
+    assert {"a": "user:kimo", "b": "account/https://game.example", "why": ""} in s["dossier"]["edges"]  # a username you gave
+    say(kim, [key, "account/https://oldforum.ee"])
+    post(kim, "/mailbox", items=rows, mails=9)  # reading again keeps it
+    s = state(kim)
+    node = next(n for n in s["dossier"]["nodes"] if n["id"] == key)
+    assert node["title"] == "Night_Owl77" and "oldforum.ee" in node["sub"] and "game.example" in node["sub"]
+    assert {(e["a"], e["b"]) for e in s["dossier"]["edges"]} >= {("email:kim@x.ee", key), (key, "account/https://oldforum.ee"), (key, "account/https://game.example")}
+    assert {"username", "account"} <= {f["kind"] for f in s["report"]["findings"]}
+    assert "username: Night_Owl77" in next(f for f in s["report"]["findings"] if f["key"] == "account/https://oldforum.ee")["sub"]
+    assert kim.post("/api/incognito/report", json={}).content.startswith(b"%PDF")
+    many = [sender(f"a{i}.example", last="2010-01-01", first="2009-01-01") for i in range(200)]
+    post(kim, "/mailbox", items=many, mails=9)
+    assert {"account/https://game.example", key} <= {n["id"] for n in state(kim)["dossier"]["nodes"]}  # drawn before the other 200
+    say(kim, [key], "not")
+    assert key not in {n["id"] for n in state(kim)["dossier"]["nodes"]}
+    assert post(kim, "/mark", keys=[key], value="gone").status_code == 400 and post(kim, "/mark", keys=["username/other"], value="me").status_code == 400
+    post(kim, "/mailbox/clear")
+    assert not mailbox._file().exists()
+
+
+def test_a_removed_family_member_leaves_no_mails(kim):
+    pid = inc.save_member({"id": "", "name": "Mari Maasikas", "emails": ["mari@x.ee"], "phones": [], "usernames": [], "about": [], "social": {}, "address": "", "agreed": True})
+    pid = pid if isinstance(pid, str) else pid["id"]
+    ask = lambda path, **k: kim.post(f"/api/incognito{path}?person={pid}", json=k)  # noqa: E731
+    ask("/mailbox", items=[sender("a.example")], mails=1)
+    assert ask("/mailbox/keep", items=[mail("a.example", "Username: marimari")]).json() == {"users": 1}
+    with inc.person(pid):
+        f = mailbox._file()
+    assert f.exists() and not mailbox._file().exists()
+    inc.remove_member(pid)
+    assert not f.exists()
+
+
+@pytest.mark.parametrize("text, names", [
+    ("Your username is kimtamm.", ["kimtamm"]), ("Username:\nkim.tamm\n", ["kim.tamm"]), ("Kasutajanimi: ööbik1 või öö", []), ("Sinu kasutajanimi: kask77", ["kask77"]),
+    ("Логин: kimka", ["kimka"]), ("Login: https://a.example/x", []), ("Your username is required.", []), ("Username: kim@old.ee", []), ("Username: kim.tamm@old.ee", []),
+    ("Hi Kim,\nwelcome", []), ("Hi Anna,", []), ("Hello kimt99!", ["kimt99"]), ("Dear customer,", []), ("Welcome aboard!", []), ("Hi kim,", []), ("Hello and good day", []),
+    ("See https://www.a.example/user/Kimster/", ["Kimster"]), ("https://a.example/@kimster?x=1", ["kimster"]), ("https://other.example/user/kimster", []),
+    ("https://a.example/users/confirm?username=kimq&t=1", ["kimq"]), ("https://a.example/u/8812345", []), ("Username: 9f8e7d6c5b4a3f2e", []), ("Username: \"kim_t\" Password: x", ["kim_t"]),
+])
+def test_usernames_in_a_mail(text, names):
+    assert mailbox.usernames(text, "a.example", {"kim", "tamm"}) == names
+
+
+@pytest.mark.parametrize("text, left", [
+    ("Password: abc", "Password: ••••••"), ("Your password is abc12.", "Your password is ••••••"), ("Parool:\nsalajane\nTere", "Parool:\n••••••\nTere"),
+    ("Password: the one you chose", "Password: the one you chose"), ("Forgot your password? Click below", "Forgot your password? Click below"),
+    ("https://user:pw@a.example/in/x?k=1#z", "a.example/in/x…"), ("https://a.example/help/start", "https://a.example/help/start"),
+])
+def test_what_is_kept_of_a_mail(text, left):
+    assert mailbox.clean(text) == left
+
+
+def test_a_long_mail_is_read_quickly():
+    t = time.time()
+    for text in ("user name " * 1200, "password" + " " * 12000 + "x", "hi " * 4000, "https://a.example/" + "u/" * 6000, "\n" * 12000, "a" * 12000):
+        mailbox.usernames(text, "a.example", set())
+        mailbox.clean(text)
+    assert time.time() - t < 3
+
+
 def test_mailbox_does_not_start_the_weekly_check(kim, monkeypatch):
     now, started = time.time(), []
     with files._lock:

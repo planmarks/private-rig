@@ -132,10 +132,20 @@ def findings(d, t):
             if s.get("found") is True:
                 add("account", s["url"], ["user:" + x["username"]], title=s["site"], url=s["url"], host=_host(s["url"]), info=s.get("info") or {},
                     sub="; ".join(f"{k}: {v}" for k, v in (s.get("info") or {}).items()))
+    mine = {u.lower(): u for u in t["usernames"]}
     for x in items("mailbox"):
-        u = "https://" + x["host"]
+        u, by, told = "https://" + x["host"], ["email:" + e for e in x["emails"] or t["emails"][:1]], []
+        for name in x.get("users", []):  # a username in its mails: one of yours, or a new one once you said it is correct
+            low = name.lower()
+            if low in mine:
+                by.append("user:" + mine[low])
+            elif marks.get("username/" + low) == "me":
+                f = add("username", low, by, title=name, sites=[])
+                f["sites"].append(x["host"])
+                f["sub"] = "Named in mails from " + ", ".join(f["sites"][:6]) + (f" and {len(f['sites']) - 6} more" if len(f["sites"]) > 6 else "")
+                told.append(f["title"])
         if x["sure"] or marks.get("account/" + u):
-            f = add("account", u, ["email:" + e for e in x["emails"] or t["emails"][:1]], title=x["name"] or x["host"], url=u, host=x["host"], info={}, sub=f"Wrote to you from {x['first'][:4]} to {x['last'][:4]}")
+            f = add("account", u, by, title=x["name"] or x["host"], url=u, host=x["host"], info={}, sub=f"Wrote to you from {x['first'][:4]} to {x['last'][:4]}" + (f"; username: {', '.join(told)}" if told else ""))
             f["last"] = x["last"]
     ids = _ids(t)
     for x in items("mentions"):
@@ -174,7 +184,7 @@ def mark(keys, value):
         d = inc.load()
         pages = {x["url"] for x in inc._rows(d["results"].get("mentions"))}
         what = {f["key"]: f for f in findings(d, inc.targets())}
-        known = set(what) | {_key("page", u) for u in pages} | {x["key"] for x in d["removed"].values()} | {"account/https://" + x["host"] for x in (d["results"].get("mailbox") or {}).get("items", [])}
+        known = set(what) | {_key("page", u) for u in pages} | {x["key"] for x in d["removed"].values()} | {k for x in (d["results"].get("mailbox") or {}).get("items", []) for k in ("account/https://" + x["host"], *("username/" + u.lower() for u in x.get("users", [])))}
         if not keys or not set(keys) <= known:
             raise files.Bad("That finding is not in the list any more.")
         for key in keys:
@@ -212,8 +222,9 @@ def graph(d, t=None):
     """{nodes, edges, more}: the person, their details, the findings, and why two things are connected."""
     t = t or inc.targets()
     all_ = [f for f in findings(d, t) if f["mark"] not in ("not", "gone") and f["kind"] != "password"]
-    order = {"stealer": 0, "google": 0, "leak": 1, "account": 2, "page": 3}
-    all_.sort(key=lambda f: (f["mark"] != "me", order[f["kind"]]))
+    order = {"username": 0, "stealer": 0, "google": 0, "leak": 1, "account": 2, "page": 3}
+    named = {"account/https://" + h for f in all_ for h in f.get("sites", [])}  # where a username you confirmed is used
+    all_.sort(key=lambda f: (f["mark"] != "me" and f["key"] not in named, order[f["kind"]]))
     rows, more = all_[:160], max(0, len(all_) - 160)
     ids = {i["id"]: i for i in _ids(t)}
     for f in rows:  # details that were changed since the check still show where a finding came from
@@ -236,6 +247,11 @@ def graph(d, t=None):
                 link(a["id"], b["id"], "same name before the @")
             if a["kind"] == "email" and b["kind"] == "domain" and a["title"].split("@")[-1] == b["title"]:
                 link(a["id"], b["id"], "address at this domain")
+    here = {f["key"] for f in rows}
+    for f in rows:
+        for host in f.get("sites", []):
+            if "account/https://" + host in here:
+                link(f["key"], "account/https://" + host, "its mail names this username")
     # the same company in a leak, an account and a page
     sites = {}
     for f in rows:
@@ -380,8 +396,8 @@ def _by(f):
 
 
 LEVELS = {1: "Do now", 2: "Do soon", 3: "Look through"}
-KINDS = {"stealer": "Infected computers", "password": "Leaked passwords", "leak": "Leaks", "google": "Google accounts", "account": "Accounts", "page": "Pages"}
-ONE = {"stealer": "infected computer", "password": "leaked password", "leak": "leak", "google": "Google account", "account": "account", "page": "page"}
+KINDS = {"stealer": "Infected computers", "password": "Leaked passwords", "leak": "Leaks", "google": "Google accounts", "username": "Usernames found in old mail", "account": "Accounts", "page": "Pages"}
+ONE = {"stealer": "infected computer", "password": "leaked password", "leak": "leak", "google": "Google account", "username": "username found in old mail", "account": "account", "page": "page"}
 
 
 def _short(t, n):

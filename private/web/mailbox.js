@@ -1,6 +1,7 @@
 "use strict";
 // Incognito's forgotten accounts: which websites have written to you, read from a copy of your mailbox. The file is read here in
-// the browser and is not sent anywhere: only the list of senders goes to My Space. Loaded after letters.js. Names start with mbx.
+// the browser: the list of senders and the text of a few mails about each account go to My Space on this computer, nothing goes
+// further. Loaded after letters.js. Names start with mbx.
 const mbx = { stop: false, busy: false, note: "", bad: false };
 const MBX_WHY = [  // what a subject line says about the sender: an account, or only an order
   ["welcome", /\bwelcome\b|tere tulemast|thank(s| you) for (registering|signing up|joining|creating)|(account|registration|sign.?up).{0,30}(created|complete|successful|activated)|konto (on )?(loodud|aktiveeritud)|registreerimi|добро пожаловать|регистраци|willkommen|tervetuloa|välkommen|bienvenue/i],
@@ -20,6 +21,59 @@ function mbxWords(t) {  // =?utf-8?B?...?= -> text
     } catch { return all; }
   });
 }
+const MBX_KEEP = 4, MBX_ROOM = 400000;  // mails for each website, and how much of one is read
+const mbxGet = (head, k) => new RegExp(`^${k}:[ \\t]*(.*)$`, "im").exec(head.replace(/\r?\n[ \t]+/g, " "))?.[1]?.trim() || "";
+function mbxHtml(html) {  // the words of a web page mail. Nothing in it is loaded or run: the page made here is never shown
+  const page = new DOMParser().parseFromString(html, "text/html");
+  page.querySelectorAll("script,style,head,title,template").forEach((x) => x.remove());
+  for (const a of page.querySelectorAll("a[href]")) { const u = a.getAttribute("href").trim(); if (/^https?:/i.test(u) && !a.textContent.includes(u)) a.append(` ${u} `); }
+  const out = [], walk = (n) => {
+    if (n.nodeType === 3) { out.push(n.nodeValue.replace(/\s+/g, " ")); return; }
+    if (n.nodeType !== 1) return;
+    const name = n.localName, row = /^(p|div|br|tr|li|h[1-6]|table|ul|ol|blockquote|section|article|header|footer|center|hr|pre)$/.test(name);
+    if (row) out.push("\n");
+    n.childNodes.forEach(walk);
+    if (row && name !== "br") out.push("\n"); else if (name === "td" || name === "th") out.push(" ");
+  };
+  if (page.body) walk(page.body);
+  return out.join("");
+}
+function mbxBody(head, body, deep = 0) {  // -> [plain, html]; body holds one letter for each byte
+  const type = mbxGet(head, "Content-Type"), mark = /boundary="?([^";]+)"?/i.exec(type)?.[1];
+  if (/^multipart\//i.test(type) && mark && deep < 6) {
+    const got = ["", ""];
+    for (const part of ("\n" + body).split("\n--" + mark).slice(1)) {
+      if (part.startsWith("--")) break;
+      const p = part.replace(/^[^\n]*\n/, ""), cut = /^\r?\n|\r?\n\r?\n/.exec(p);
+      if (!cut) continue;
+      const [a, b] = mbxBody(p.slice(0, cut.index), p.slice(cut.index + cut[0].length), deep + 1);
+      got[0] ||= a; got[1] ||= b;
+    }
+    return got;
+  }
+  if ((type && !/^text\/(plain|html)/i.test(type)) || /^attachment/i.test(mbxGet(head, "Content-Disposition"))) return ["", ""];
+  const how = mbxGet(head, "Content-Transfer-Encoding").toLowerCase();
+  let raw = body.replace(/^>(>*From )/gm, "$1");
+  if (how === "base64") { raw = raw.replace(/[^A-Za-z0-9+/]/g, ""); if (raw.length % 4 === 1) raw = raw.slice(0, -1); try { raw = atob(raw); } catch { return ["", ""]; } }
+  else if (how === "quoted-printable") raw = raw.replace(/=[ \t]*\r?\n/g, "").replace(/=([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  let set; try { set = new TextDecoder(/charset="?([^";\s]+)/i.exec(type)?.[1] || "utf-8"); } catch { set = new TextDecoder(); }
+  const text = set.decode(Uint8Array.from(raw, (c) => c.charCodeAt(0)));
+  return /^text\/html/i.test(type) ? ["", text] : [text, ""];
+}
+function mbxText(head, bytes) {  // what a mail says, as plain text
+  let body = "";
+  for (let i = 0; i < bytes.length; i += 8192) body += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  const [plain, html] = mbxBody(head, body);
+  let text = plain;
+  if (html && plain.trim().length <= 80) { const page = mbxHtml(html); if (page.trim().length > plain.trim().length) text = page; }  // some plain parts only say "this mail needs a newer program"
+  if (/<(html|body|table|div)\b/i.test(text)) text = mbxHtml(text);
+  return text.replace(/[ \t\u00a0\u200b-\u200f\u034f\u00ad\ufeff]+/g, " ").replace(/ ?\r?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 12000);
+}
+function mbxPlace(x, kind, date) {  // the mails to keep of one sender: the welcome and the confirmation first, then the oldest
+  const rank = (m) => MBX_WHY.findIndex(([k]) => k === m.kind) + m.date, m = { kind, date, text: "" };
+  x.mails.push(m); x.mails.sort((a, b) => (rank(a) < rank(b) ? -1 : 1));
+  return x.mails.splice(MBX_KEEP).includes(m) ? null : m;
+}
 function mbxMail(head, mine, found) {  // one mail's header lines
   const text = head.replace(/\r?\n[ \t]+/g, " "), get1 = (k) => mbxWords(new RegExp(`^${k}:[ \\t]*(.*)$`, "im").exec(text)?.[1]?.trim() || "");
   if (MBX_SKIP.test(get1("X-Gmail-Labels"))) return;
@@ -29,16 +83,28 @@ function mbxMail(head, mine, found) {  // one mail's header lines
   if (!(t > 6e11 && t < Date.now() + 864e5)) t = Date.parse(/^From \S+ +(.*)$/m.exec(text)?.[1] || "");
   if (!(t > 6e11 && t < Date.now() + 864e5)) return;
   const host = at[2].toLowerCase(), day = new Date(t).toISOString().slice(0, 10), subject = get1("Subject");
-  const x = found.get(host) || { host, name: "", first: day, last: day, n: 0, why: new Set(), to: new Set() };
+  const x = found.get(host) || { host, name: "", first: day, last: day, n: 0, why: new Set(), to: new Set(), mails: [] };
   x.n++; if (day < x.first) x.first = day; if (day >= x.last) { x.last = day; x.name = from.split("<")[0].replace(/["']/g, "").trim() || x.name; }
-  if (!/^(re|fw|fwd|vs|edasi)\s*:/i.test(subject)) for (const [k, re] of MBX_WHY) if (re.test(subject)) x.why.add(k);
+  const says = /^(re|fw|fwd|vs|edasi)\s*:/i.test(subject) ? [] : MBX_WHY.filter(([, re]) => re.test(subject)).map(([k]) => k);
+  says.forEach((k) => x.why.add(k));
   const to = [get1("Delivered-To"), get1("To"), get1("Cc")].join(" ").toLowerCase();
   for (const e of mine) if (to.includes(e)) x.to.add(e);
   found.set(host, x);
+  const m = says.length && says[0] !== "order" ? mbxPlace(x, says[0], day) : null;
+  if (m) Object.assign(m, { sender: from.slice(0, 400), subject: subject.slice(0, 1000) });
+  return m;
 }
 async function mbxRead(file, emails, say) {  // a mailbox of any size, a few megabytes at a time
   const mine = new Set(emails), found = new Map(), one = new TextDecoder("latin1"), utf = new TextDecoder("utf-8"), STEP = 4 << 20, start = /\nFrom \S.*\d\d:\d\d/g, blank = /\r?\n\r?\n/g;
-  let rest = new Uint8Array(0), head = false, mails = 0;
+  let rest = new Uint8Array(0), head = false, mails = 0, want = null;  // want: the mail whose text is being read
+  const take = (bytes) => { if (want && want.size < MBX_ROOM) { const b = bytes.slice(0, MBX_ROOM - want.size); want.parts.push(b); want.size += b.length; } };
+  const close = () => {
+    if (!want) return;
+    const all = new Uint8Array(want.size); let n = 0;
+    for (const b of want.parts) { all.set(b, n); n += b.length; }
+    try { want.m.text = mbxText(want.head, all); } catch { want.m.text = ""; }
+    want = null;
+  };
   if (!/^\uFEFF?\s*From \S/.test(await file.slice(0, 2000).text())) throw new Error("That is not a mailbox file. It should end with .mbox. If you have a .zip file, unpack it first.");
   for (let at = 0; at < file.size; at += STEP) {
     if (mbx.stop) return null;
@@ -50,14 +116,15 @@ async function mbxRead(file, emails, say) {  // a mailbox of any size, a few meg
     for (;;) {
       if (!head) {
         start.lastIndex = i;
-        const m = start.exec(s);
-        if (!m) { i = Math.max(i, s.lastIndexOf("\n", s.length - 1)); if (s.length - i > 1000) i = s.length; break; }
-        i = m.index + 1; head = true;
+        const m = start.exec(s), was = i;
+        if (!m) { i = end ? s.length : Math.max(i, s.lastIndexOf("\n", s.length - 1)); if (s.length - i > 1000) i = s.length; take(buf.subarray(was, i)); break; }
+        i = m.index + 1; head = true; take(buf.subarray(was, i)); close();
       }
       blank.lastIndex = i;
       const m = blank.exec(s);
       if (!m && !end && s.length - i < (2 << 20)) break;  // the header goes on in the next piece
-      mails++; mbxMail(utf.decode(buf.subarray(i, m ? m.index : s.length)), mine, found);
+      const top = utf.decode(buf.subarray(i, m ? m.index : s.length)), keep = mbxMail(top, mine, found);
+      mails++; if (keep) want = { m: keep, head: top, parts: [], size: 0 };
       i = m ? m.index : s.length; head = false;
       if (!m) break;
     }
@@ -65,9 +132,56 @@ async function mbxRead(file, emails, say) {  // a mailbox of any size, a few meg
     say(Math.min(1, (at + STEP) / file.size), mails);
     await new Promise((r) => setTimeout(r));
   }
-  return { mails, items: [...found.values()].sort((a, b) => b.why.size - a.why.size || b.n - a.n).slice(0, 20000).map((x) => ({ ...x, name: x.name.slice(0, 200), host: x.host.slice(0, 200), why: [...x.why], to: [...x.to].slice(0, 50) })) };
+  close();
+  return { mails, kept: [...found.values()].flatMap((x) => x.mails.map((m) => ({ host: x.host.slice(0, 200), ...m }))), items: [...found.values()].sort((a, b) => b.why.size - a.why.size || b.n - a.n).slice(0, 20000).map(({ mails: _, ...x }) => ({ ...x, name: x.name.slice(0, 200), host: x.host.slice(0, 200), why: [...x.why], to: [...x.to].slice(0, 50) })) };
 }
 
+async function mbxSend(got, who) {  // the list of senders, then the mails in pieces that are not too large for one request
+  const s = await post(incUrl("/mailbox", who), { items: got.items, mails: got.mails });
+  let users = 0;
+  for (let i = 0; i < got.kept.length;) {
+    const some = []; let size = 0;
+    while (i < got.kept.length && size < 700000 && some.length < 4000) { size += got.kept[i].text.length + 1500; some.push(got.kept[i++]); }
+    users = (await post(incUrl("/mailbox/keep", who), { items: some })).users;
+  }
+  return { ...s, users };
+}
+function mbxLetters(x, row) {  // "Read mails": they open below the row
+  const name = `Read ${hhMany(x.kept, "mail")}`, b = incSmall(name, async () => {
+    if (row.lastChild.className === "mbx-mails") { row.lastChild.remove(); b.textContent = name; b.setAttribute("aria-expanded", "false"); return; }
+    b.disabled = true;
+    try {
+      const { mails } = await post(incUrl("/mailbox/read"), { host: x.host }), box = el("div", undefined, "mbx-mails");
+      const users = (x.users || []).map((u) => u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), re = users.length ? new RegExp(`(?<![\\w-])(${users.join("|")})(?![\\w-])`, "gi") : null;
+      for (const m of mails) {
+        const one = el("article"), text = el("div", undefined, "mbx-text");
+        text.tabIndex = 0; text.setAttribute("role", "region"); text.setAttribute("aria-label", "Mail: " + (m.subject || "no subject"));
+        if (re) m.text.split(re).forEach((t, i) => text.append(i % 2 ? el("mark", t) : t)); else text.append(m.text);
+        if (!m.text) text.append(el("span", "The text of this mail could not be read. It may be only a picture.", "hint"));
+        one.append(el("b", m.subject || "No subject"), el("small", `${MBX_SAYS[m.kind]} · ${incDate(m.date)} · from ${m.sender}`), text); box.append(one);
+      }
+      box.append(el("p", "Check the sender's address after the @. Links are shown as text and their secret parts are cut. Passwords that were recognised are hidden.", "hint"));
+      row.append(box); b.textContent = "Close mails"; b.setAttribute("aria-expanded", "true");
+    } catch (e) { await question({ title: "Not opened", text: e.message, ok: "OK" }); }
+    b.disabled = false;
+  });
+  b.setAttribute("aria-expanded", "false");
+  return b;
+}
+function mbxUsers(d, r) {  // new usernames from the mails: only a correct one goes to the dossier
+  const known = new Set(d.targets.usernames.map((u) => u.toLowerCase())), all = new Map();
+  for (const x of r.items) for (const u of x.users || []) { const k = u.toLowerCase(); if (!known.has(k)) { if (!all.has(k)) all.set(k, [u, []]); all.get(k)[1].push(x); } }
+  if (!all.size) return [];
+  const rows = [...all].sort((a, b) => b[1][1].length - a[1][1].length || (a[0] < b[0] ? -1 : 1)).map(([k, [u, from]]) => {
+    const row = el("div", undefined, "item inc-row"), t = el("span", u), names = from.map((x) => x.name || x.host);
+    t.append(el("small", "in mails from " + names.slice(0, 4).join(", ") + (names.length > 4 ? ` and ${names.length - 4} more` : "")));
+    row.append(t, dosButtons("username/" + k)); if (from[0].kept) row.append(mbxLetters(from[0], row));
+    return dosRow(row, "username/" + k);
+  });
+  const out = [el("h3", `Usernames found in these mails (${rows.length})`), el("p", `Mark one Correct and it is in the dossier, connected to its websites. To look for it on other websites too, add it to ${incPerson ? incFirst() + "'s" : "your"} usernames in ${incPerson ? "Family" : "Settings"}.`, "hint inc-src"), ...rows.slice(0, 10)];
+  if (rows.length > 10) out.push(incSmall(`Show all ${rows.length}`, (ev) => ev.currentTarget.replaceWith(...rows.slice(10))));
+  return out;
+}
 function mbxPanel(d) {
   const p = el("section", undefined, "panel hh"), r = d.results.mailbox, head = el("div", undefined, "inc-head"), title = el("div"), bar = el("div", undefined, "inc-bar");
   p.id = "inc-mailbox";
@@ -82,31 +196,33 @@ function mbxPanel(d) {
     mbx.busy = true; mbx.stop = mbx.bad = false; pick.disabled = true; prog.hidden = stop.hidden = state.hidden = false; state.className = "hint"; state.textContent = "Reading…";
     try {
       const got = await mbxRead(f, d.targets.emails, (part, n) => { prog.value = part; state.textContent = `Reading, ${Math.round(part * 100)}%. ${incNum(n)} mails so far. Keep this page open.`; });
-      if (got) { const s = await post(incUrl("/mailbox", who), got); mbx.note = `Finished. ${incNum(got.mails)} mails read, ${hhMany(s.sure, "website")} with an account. You can delete the mailbox file now: it holds all your mail.`; } else mbx.note = "Stopped. Nothing was saved.";
+      if (got) { const s = await mbxSend(got, who); mbx.note = `Finished. ${incNum(got.mails)} mails read, ${hhMany(s.sure, "website")} with an account${s.users ? ` and ${hhMany(s.users, "new username")}` : ""}. You can delete the mailbox file now: it holds all your mail.`; } else mbx.note = "Stopped. Nothing was saved.";
     } catch (e) { mbx.note = e.message; mbx.bad = true; }
     mbx.busy = false;
     if (who === incPerson && tab === "incognito") { await dosFresh(); $("inc-mailbox")?.replaceWith(mbxPanel(dos.d)); }
   };
   bar.append(pick, stop, file);
   if (r) bar.append(incSmall("Clear this list", async () => {
-    if (!await question({ title: "Clear the list?", text: "The list of senders is deleted. Your marks stay, and you can read the mailbox again.", ok: "Clear", danger: true })) return;
+    if (!await question({ title: "Clear the list?", text: "The list of senders and the saved mails are deleted, and usernames found in them leave the dossier. Your marks stay, and you can read the mailbox again.", ok: "Clear", danger: true })) return;
     try { await post(incUrl("/mailbox/clear"), {}); mbx.note = ""; await dosFresh(); $("inc-mailbox")?.replaceWith(mbxPanel(dos.d)); } catch (e) { await question({ title: "Not cleared", text: e.message, ok: "OK" }); }
   }));
   head.append(title, bar); p.append(head, prog, state);
   const how = el("details"), ol = el("ol"); how.append(el("summary", "How to get the mailbox file"), ol);
   const g = el("li", "Gmail: open "); g.append(incLink("Google Takeout", "https://takeout.google.com/"), " and choose only Mail. Google sends a link when it is ready, which can take hours. Unpack the .zip and choose the file that ends with .mbox.");
   ol.append(g, el("li", "Outlook, Apple Mail and others: add the account to the free program Thunderbird. It keeps each folder as a mailbox file without an ending; its Help menu, Troubleshooting Information, shows the profile folder. Choose the file named INBOX."),
-    el("li", "The file is read in this browser. Only the names of the websites, dates and numbers are saved. No subject or text of a mail is."));
+    el("li", "The file is read in this browser. The names of the websites, dates and numbers are saved, and up to 4 mails about each account so you can read them: the welcome and the confirmation first. They stay on this computer, not encrypted. Clear this list deletes them."));
   how.open = !r; p.append(how);
   if (!r) return p;
   const line = (x, sure) => {
     const u = "account/https://" + x.host, row = el("div", undefined, "item inc-row"), t = el("span", x.name && x.name.toLowerCase() !== x.host ? `${x.name} (${x.host})` : x.host), old = Date.now() - Date.parse(x.last) > 2 * 365 * 864e5;
-    t.append(el("small", [`last mail ${incDate(x.last)}`, `first ${incDate(x.first)}`, hhMany(x.n, "mail"), x.why.map((w) => MBX_SAYS[w]).join(", ")].filter(Boolean).join(" · "), sure && old ? "hh-bad" : ""));
-    row.append(t, dosButtons(u), incLink("Open", "https://" + x.host), incSmall("Deletion letter", () => ltrWrite("erase", null, { found: "https://" + x.host })));
+    t.append(el("small", [`last mail ${incDate(x.last)}`, `first ${incDate(x.first)}`, hhMany(x.n, "mail"), x.why.map((w) => MBX_SAYS[w]).join(", "), x.users?.length && "username " + x.users.join(", ")].filter(Boolean).join(" · "), sure && old ? "hh-bad" : ""));
+    row.append(t, dosButtons(u), ...(x.kept ? [mbxLetters(x, row)] : []), incLink("Open", "https://" + x.host), incSmall("Deletion letter", () => ltrWrite("erase", null, { found: "https://" + x.host })));
     return dosRow(row, u);
   };
   const part = (rows, sure, first) => { const out = rows.slice(0, first).map((x) => line(x, sure)); if (rows.length > first) out.push(incSmall(`Show all ${rows.length}`, (ev) => ev.currentTarget.replaceWith(...rows.slice(first).map((x) => line(x, sure))))); return out; };
   const yes = r.items.filter((x) => x.sure), no = r.items.filter((x) => !x.sure);
+  p.append(...mbxUsers(d, r));
+  if (yes.length && !yes.some((x) => x.kept)) p.append(el("p", "This list was made before mails were kept. Read the mailbox again to see the mails and the usernames in them.", "hint"));
   if (yes.length) p.append(el("h3", "They welcomed you, or wrote about a password or a sign-in"), el("p", "The longest silent ones come first. A false mail can also claim to be about your account, so open the site yourself and not from an old mail.", "hint inc-src"), ...part(yes, true, 8));
   else p.append(el("p", "No mail about an account was found."));
   if (no.length) { const x = el("details"); x.append(el("summary", `${hhMany(no.length, "other sender")}: newsletters, shops and people`), el("p", "Mark one Correct if you have an account there. Then it is in the report too.", "hint inc-src"), ...part(no, false, 15)); p.append(x); }

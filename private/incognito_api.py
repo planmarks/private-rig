@@ -338,7 +338,7 @@ def incognito_delist_refused(b: BrokerId):
     return {"ok": True}
 
 
-# ---------- forgotten accounts: only a list of senders comes here, the browser reads the mailbox file itself
+# ---------- forgotten accounts: the browser reads the mailbox file itself and sends a list of senders and a few mails
 
 DAY = Field(pattern=r"^(19|20)\d\d-\d\d-\d\d$")
 
@@ -361,6 +361,33 @@ class Senders(BaseModel):
 @api.post("/incognito/mailbox")
 def incognito_mailbox(b: Senders):
     return mailbox.add([x.model_dump() for x in b.items], b.mails)
+
+
+class Mail(BaseModel):
+    host: str = Field(max_length=200)
+    date: str = DAY
+    kind: Literal["welcome", "confirm", "reset", "login"]
+    sender: str = Field("", max_length=400)
+    subject: str = Field("", max_length=1000)
+    text: str = Field("", max_length=12_000)
+
+
+class Mails(BaseModel):
+    items: list[Mail] = Field(max_length=5_000)
+
+
+class Host(BaseModel):
+    host: str = Field(max_length=200)
+
+
+@api.post("/incognito/mailbox/keep")
+def incognito_mailbox_keep(b: Mails):
+    return mailbox.keep([x.model_dump() for x in b.items])
+
+
+@api.post("/incognito/mailbox/read")
+def incognito_mailbox_read(b: Host):
+    return {"mails": mailbox.read(b.host)}
 
 
 @api.post("/incognito/mailbox/clear")

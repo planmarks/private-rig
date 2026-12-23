@@ -2,11 +2,11 @@
 // Incognito's dossier: a map of how a person's details, accounts, leaks and pages hang together, the report of what to do,
 // and the buttons that say if a finding is correct. Loaded after incognito.js and uses its helpers. Names start with dos.
 const dos = { view: "map", sure: false, off: new Set(), pick: "", at: new Map(), who: null, d: null, box: null };
-const DOS_KINDS = { name: "Names", email: "Emails", user: "Usernames", phone: "Phones", domain: "Domains", plate: "Number plates", stealer: "Infected computers", google: "Google", leak: "Leaks", account: "Accounts", page: "Pages" };
+const DOS_KINDS = { name: "Names", email: "Emails", user: "Usernames", phone: "Phones", domain: "Domains", plate: "Number plates", stealer: "Infected computers", google: "Google", leak: "Leaks", username: "Usernames in old mail", account: "Accounts", page: "Pages" };
 const DOS_ICON = { me: "M12 8m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21c0-4 4-6.500 8-6.500s8 2.500 8 6.500", name: "M4 5h16v14H4zM8 10h8M8 14h5", email: "M3 6h18v12H3zM3 7l9 6 9-6", phone: "M7 3h10v18H7zM11 18h2",
   domain: "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18", plate: "M2 7h20v10H2zM6 10v4M10 10v4M14 10v4M18 10v4", leak: "M12 4 21 20H3zM12 10v4M12 17v.1", google: "M19 8a8 8 0 1 0 1 4h-7", page: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
   account: "M4 4h16v16H4zM12 10m-2.500 0a2.500 2.500 0 1 0 5 0a2.500 2.500 0 1 0-5 0M7.500 17c.5-2.500 2.500-3.500 4.500-3.500s4 1 4.500 3.500" };
-DOS_ICON.user = INC_LIVE.usernames[1]; DOS_ICON.stealer = INC_LIVE.stealers[1];
+DOS_ICON.user = DOS_ICON.username = INC_LIVE.usernames[1]; DOS_ICON.stealer = INC_LIVE.stealers[1];
 
 // ---------- correct, false or removed, next to each finding
 const dosWord = (v) => (v === "me" ? "Correct" : v === "not" ? "False" : v === "gone" ? "Removed" : "");
@@ -235,7 +235,7 @@ function dosSide(side, x, near, names, pick, g) {
   side.append(list);
 }
 const dosName = (x) => x.title + ({ leak: " (leak)", account: " (account)", google: " (Google)", stealer: " (infected computer)" }[x.kind] || "");
-const INC_FOUND = { stealer: 1, google: 1, leak: 1, account: 1, page: 1 };  // the kinds that are findings, not your own details
+const INC_FOUND = { username: 1, stealer: 1, google: 1, leak: 1, account: 1, page: 1 };  // the kinds that are findings, not your own details
 
 // ---------- the report: only what is marked correct
 const DOS_LEVELS = { 1: "Do now", 2: "Do soon", 3: "Look through" };
