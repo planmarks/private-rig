@@ -88,7 +88,7 @@ def incognito():
     return {"targets": t, "queries": inc.queries(t), "parts": inc.parts(), "details": dossier.details(), "dossier": dossier.graph(d, t), "report": dossier.report(d, t), "person": inc._person.get(), "family": inc.family(), "social_names": biz.SOCIAL, "results": d["results"], "progress": inc.progress(),
             "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key")), "tools": d["settings"]["tools"],
                          "pages": d["settings"]["pages"], "search_key": bool(d["settings"].get("search_key"))},
-            "marks": d["marks"], "plan": len(inc.searches(t, d["settings"]["pages"], d)),
+            "marks": d["marks"], "back": {k: x["time"] for k, x in d["back"].items()}, "plan": len(inc.searches(t, d["settings"]["pages"], d)),
             "browser": list(dict.fromkeys(q for q, _ in inc.searches(t, d["settings"]["pages"], d))),
             "installed": inc.installed(), "summary": inc.summary(d["results"], d["marks"]), "history": d["history"][-12:],
             "brokers": letters.brokers(), "statuses": inc.STATUS, "vault": vault.state()}
@@ -183,7 +183,7 @@ class PageMark(BaseModel):
 
 class Mark(BaseModel):
     keys: list[Annotated[str, Field(max_length=600)]] = Field(min_length=1, max_length=2000)  # finding keys, see dossier.findings
-    value: Literal["", "me", "not"] = ""
+    value: Literal["", "me", "not", "gone"] = ""
 
 
 @api.post("/incognito/mark")

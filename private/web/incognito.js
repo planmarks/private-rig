@@ -400,7 +400,7 @@ function incCharts(d) {
   if (top.length) list.push(incChart("What leaked", "Kinds of data in those breaches", incBars(top, (n) => `in ${n} ${n === 1 ? "leak" : "leaks"}`)));
   const users = (r.usernames?.items || []).map((x) => [x.username, x.sites.filter((s) => s.found === true).length]);
   if (users.some(([, n]) => n)) list.push(incChart("Accounts per username", "Sites where each username was found", incBars(users, (n) => `${n} sites`)));
-  const pages = (r.mentions?.items || []).map((x) => [x.query.replace(/^"([^"]*)"$/, "$1"), x.results.filter((y) => y.on !== "no" && !y.gone && d.marks[y.url] !== "not").length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const pages = (r.mentions?.items || []).map((x) => [x.query.replace(/^"([^"]*)"$/, "$1"), x.results.filter((y) => y.on !== "no" && !y.gone && !/^(not|gone)$/.test(d.marks[y.url])).length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 8);
   if (pages.length) list.push(incChart("Pages per search", incYou("Search results for each of your details"), incBars(pages, (n) => `${n} pages`)));
   if (d.brokers.some((b) => b.status)) list.push(incChart("Data brokers", "Where you are with each company", incStack(d)));
   if (!list.length) return null;
@@ -571,7 +571,7 @@ function incPages(p, r, d) {
     const was = all.get(y.url);
     if (was) { was.by.push(x.query); if (was.on !== "yes" && y.on === "yes") Object.assign(was, y); } else all.set(y.url, { ...y, by: [x.query] });
   }
-  const groups = { me: [], yes: [], unknown: [], no: [], not: [] };
+  const groups = { me: [], yes: [], unknown: [], no: [], not: [], gone: [] };
   for (const y of all.values()) groups[d.marks[y.url] || (y.gone ? "no" : y.on || "unknown")].push(y);
   // most likely you first: words that belong to you, then new ones
   for (const g of Object.values(groups)) g.sort((a, b) => (b.also?.length || 0) - (a.also?.length || 0) || !!b.new - !!a.new || (b.date || "").localeCompare(a.date || ""));
@@ -601,7 +601,7 @@ function incPages(p, r, d) {
   };
   if (groups.me.length) { p.append(el("h3", "Marked correct")); some(p, groups.me, 10); }
   if (groups.yes.length) { p.append(el("h3", incYou(groups.me.length ? "Your name is on these too" : "Your name is on these"))); some(p, groups.yes, 10); }
-  for (const [g, title] of [["unknown", "could not be checked, look yourself"], ["no", incYou("came up in the search, but do not name you or are gone")], ["not", "you marked false"]]) {
+  for (const [g, title] of [["unknown", "could not be checked, look yourself"], ["no", incYou("came up in the search, but do not name you or are gone")], ["not", "you marked false"], ["gone", "you marked removed"]]) {
     if (!groups[g].length) continue;
     const x = el("details"); x.append(el("summary", `${groups[g].length} ${groups[g].length === 1 ? "page" : "pages"} ${title}`)); some(x, groups[g], 20); p.append(x);
   }

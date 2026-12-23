@@ -8,8 +8,8 @@ const DOS_ICON = { me: "M12 8m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21c0-4 4-6.500 
   account: "M4 4h16v16H4zM12 10m-2.500 0a2.500 2.500 0 1 0 5 0a2.500 2.500 0 1 0-5 0M7.500 17c.5-2.500 2.500-3.500 4.500-3.500s4 1 4.500 3.500" };
 DOS_ICON.user = INC_LIVE.usernames[1];
 
-// ---------- correct or false, next to each finding
-const dosWord = (v) => (v === "me" ? "Correct" : v === "not" ? "False" : "");
+// ---------- correct, false or removed, next to each finding
+const dosWord = (v) => (v === "me" ? "Correct" : v === "not" ? "False" : v === "gone" ? "Removed" : "");
 async function dosSay(keys, value) {
   await post(incUrl("/mark"), { keys, value });
   for (const k of keys) { const at = k.replace(/^page\//, ""); if (value) dos.d.marks[at] = value; else delete dos.d.marks[at]; }
@@ -38,18 +38,21 @@ function dosButtons(key) {
       try { await dosSay([key], next); }
       catch (e) { await question({ title: "Not saved", text: e.message, ok: "OK" }); }
       box.querySelectorAll("button").forEach((x) => { x.disabled = false; });
-    }, "small " + (value === "me" ? "yes" : "no"));
+    }, "small " + { me: "yes", not: "no", gone: "gone" }[value]);
     b.title = title; b.setAttribute("aria-label", title);
     return b;
   };
   const yes = make("me", "✓ Correct", "This finding is correct"), no = make("not", "✕ False", "This is a false hit");
-  box.show = (v) => { yes.setAttribute("aria-pressed", String(v === "me")); no.setAttribute("aria-pressed", String(v === "not")); };
-  box.append(yes, no);
-  const at = key.replace(/^page\//, "");
+  const at = key.replace(/^page\//, ""), back = dos.d.back[at] && incBadge("bad", "Found again " + dosDay(dos.d.back[at]));
+  const gone = /^(account|google|page)\//.test(key) && make("gone", "⊘ Removed", "It was correct and has been removed");  // what leaked cannot be taken back
+  box.show = (v) => { for (const [b, w] of [[yes, "me"], [no, "not"], [gone, "gone"]]) if (b) b.setAttribute("aria-pressed", String(v === w)); };
+  if (back) box.append(back);
+  box.append(yes, no, ...(gone ? [gone] : []));
   box.show(dos.d.marks[at] || "");
   return box;
 }
-function dosRow(row, key) {  // a finding's row: its buttons, and it fades when it is false
+const dosDay = (t) => new Date(t * 1000).toLocaleDateString("en-GB");
+function dosRow(row, key) {  // a finding's row: its buttons, and it fades when it is false or removed
   row.dataset.key = key; row.dataset.mark = dos.d.marks[key.replace(/^page\//, "")] || "";
   return row;
 }
@@ -73,7 +76,7 @@ function dosDraw() {
   const d = dos.d, box = dos.box, head = el("div", undefined, "inc-head"), title = el("div"), tabs = el("div", undefined, "inc-bar");
   title.append(el("h2", "Dossier"));
   const n = d.dossier.nodes.filter((x) => x.id !== "me" && !(x.kind in { name: 1, email: 1, user: 1, phone: 1, domain: 1, plate: 1 })), sure = d.report.findings.length;
-  title.append(el("p", n.length || sure ? `${sure} correct, ${d.report.unmarked} not looked at, ${d.report.false} false` : "Run a check first. What it finds is drawn here.", "hint"));
+  title.append(el("p", n.length || sure ? `${sure} correct, ${d.report.unmarked} not looked at, ${d.report.false} false${d.report.removed.length ? `, ${d.report.removed.length} removed` : ""}` : "Run a check first. What it finds is drawn here.", "hint"));
   for (const [k, name] of [["map", "Map"], ["report", "Report"]]) {
     const b = btn(name, () => { dos.view = k; dosDraw(); }, "chip"); b.setAttribute("aria-pressed", String(dos.view === k)); tabs.append(b);
   }
@@ -254,7 +257,7 @@ function dosReport(box, r) {
     const p = el("p", `Only findings marked correct are in the report. ${r.unmarked} are not looked at yet. `, "hint");
     p.append(btn("Look through them", () => incOpen(INC_ORDER.find((k) => dosLeft(k, dos.d)) || INC_ORDER[1]), "link")); box.append(p);
   }
-  if (!r.findings.length && !r.tasks.length) { box.append(el("p", "Nothing is marked correct yet. Say Correct or False next to each finding, in Details or on the map.")); return; }
+  if (!r.findings.length && !r.tasks.length && !r.removed.length) { box.append(el("p", "Nothing is marked correct yet. Say Correct or False next to each finding, in Details or on the map.")); return; }
   const left = r.tasks.filter((a) => !a.done).length, m = el("progress");
   m.max = r.tasks.length || 1; m.value = r.tasks.length - left; m.setAttribute("aria-label", "Tasks done");
   box.append(el("p", left ? `${left} of ${r.tasks.length} things left to do` : "Everything is done.", "dos-left"), m);
@@ -274,6 +277,17 @@ function dosReport(box, r) {
     for (const [what, where] of r.exposed) dl.append(el("dt", what), el("dd", where.slice(0, 8).join(", ") + (where.length > 8 ? ` and ${where.length - 8} more` : "")));
     box.append(dl);
   }
+  if (r.removed.length) {
+    const x = el("details"); x.append(el("summary", `Removed (${r.removed.length})`));
+    for (const y of r.removed) {
+      const row = el("div", undefined, "item inc-row"), t = el("span", y.title);
+      t.append(el("small", [dosName({ title: "", kind: y.kind }).trim().replace(/[()]/g, "") || "page", "marked " + dosDay(y.time), y.url].filter(Boolean).join(" · ")));
+      row.append(t, incSmall("Undo", async (ev) => { ev.currentTarget.disabled = true; try { await dosSay([y.key], ""); } catch (e) { await question({ title: "Not saved", text: e.message, ok: "OK" }); } }));
+      if (y.url) row.append(incLink("Open", y.url));
+      x.append(row);
+    }
+    box.append(x);
+  }
 }
 function dosTask(a) {
   const x = el("details", undefined, "dos-task lv" + a.level), s = el("summary"), c = el("input"), ul = el("ul");
@@ -287,7 +301,7 @@ function dosTask(a) {
   if (a.url) acts.append(incLink("Open", a.url));
   const firm = a.key.startsWith("broker/") && dos.d.brokers.find((b) => b.id === a.key.split("/")[1]);
   if (firm) acts.append(incSmall(a.key.endsWith("/complain") ? "Write the complaint" : a.key.endsWith("/late") ? "Write the reminder" : "Write the letter", () => ltrWrite(firm.status === "asked" ? firm.next || "remind" : "erase", firm)));
-  if (a.key.startsWith("page/")) acts.append(incSmall("Removal letter", () => ltrWrite("erase", null, a.url)));
+  if (/^(back\/)?page\//.test(a.key)) acts.append(incSmall("Removal letter", () => ltrWrite("erase", null, a.url)));
   if (acts.childNodes.length) x.append(acts);
   return x;
 }

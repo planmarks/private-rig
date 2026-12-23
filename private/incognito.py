@@ -68,7 +68,9 @@ def load():
     d.setdefault("settings", {"hibp_key": "", "auto": False})
     d["settings"].setdefault("tools", dict(TOOLS))
     d["settings"]["pages"] = {**PAGES, **(d["settings"].get("pages") or {})}
-    d.setdefault("marks", {})  # page: "me" or "not", as you said
+    d.setdefault("marks", {})  # page: "me", "not" or "gone" (it was about you and was taken down), as you said
+    d.setdefault("removed", {})  # {what is marked "gone": when, and what it was}
+    d.setdefault("back", {})  # {what was marked "gone" and found again later: when}
     d.setdefault("added", [])  # pages you added yourself
     d.setdefault("results", {})
     d.setdefault("seen", {})
@@ -454,6 +456,7 @@ def _all(parts, browser=False, pid=""):
             _run["parts"] = [{"id": p, "state": "waiting", "done": 0, "total": len(jobs[p])} for p in parts]
         for p in parts:
             _part(p, "now")
+            began = time.time()
             try:
                 got = _browser() if browser else globals()["_" + p](jobs[p])
             except Off as e:
@@ -475,6 +478,7 @@ def _all(parts, browser=False, pid=""):
                         x["new"] = x["url"] not in before and bool(before)  # the first check has nothing to compare with
                         d["seen"].setdefault(x["url"], now)
                 d["results"][p] = {"time": time.time(), **got}
+                _again(d, p, got, began)
                 _save(d)
             _part(p, "done")
         with files._lock:  # the totals after each run, for "since the last check" and the trend lines
@@ -492,6 +496,28 @@ def _all(parts, browser=False, pid=""):
         _next()
 
 
+def _again(d, p, got, began):
+    """What you marked as removed but this check really found again counts as correct again, and says so."""
+    if p == "usernames":
+        found = {"account/" + s["url"] for x in got["items"] for s in x.get("sites", []) if s.get("found") is True}
+    elif p == "accounts":
+        found = {"account/" + a["url"] for x in got["items"] for a in x.get("accounts", []) if a.get("found") is True}
+    elif p == "google":
+        found = {"google/" + x["email"] for x in got["items"] if x.get("found")}
+    elif p == "mentions":  # only a page that was opened after you said so: search results show pages long after they are gone
+        found = {r["url"] for r in _rows(got) if r.get("on") == "yes" and not r.get("gone") and r.get("where") != "search"
+                 and r.get("read", 0) > (d["removed"].get(r["url"]) or {}).get("time", 0)}
+    else:
+        return
+    for k in found:
+        was = d["removed"].get(k)
+        if d["marks"].get(k) == "gone" and was and was["time"] < began:
+            del d["removed"][k]
+            d["marks"][k], d["back"][k] = "me", {**was, "removed": was["time"], "time": time.time()}
+            d["done"] = {a: t for a, t in (d.get("done") or {}).items() if not (a == was["key"] or a.startswith(was["key"] + "/"))}  # its tasks start anew
+            _say(f"Found again, though you marked it as removed: {was['title']}")
+
+
 def _rows(r):
     return [x for i in (r or {}).get("items", []) for x in i.get("results", [])]
 
@@ -499,7 +525,7 @@ def _rows(r):
 def counts(y, marks):
     """Is this a page about you, as far as is known? Not when you said no, or when it was read and does not name you."""
     m = marks.get(y["url"])
-    return m == "me" or (m != "not" and y.get("on") != "no" and not y.get("gone"))
+    return m == "me" or (m not in ("not", "gone") and y.get("on") != "no" and not y.get("gone"))
 
 
 def summary(res, marks=None):
@@ -509,8 +535,8 @@ def summary(res, marks=None):
     pw = items("passwords")
     marks = marks or {}
 
-    def real(kind, k):  # not marked as a false hit
-        return marks.get(f"{kind}/{k}") != "not"
+    def real(kind, k):  # not marked as a false hit or as removed
+        return marks.get(f"{kind}/{k}") not in ("not", "gone")
     leaks = {b["name"].lower() for x in items("breaches") for b in x.get("breaches", []) if real("leak", b["name"])}
     sites = {s["url"] for x in items("usernames") for s in x.get("sites", []) if s.get("found") is True and real("account", s["url"])}
     sites |= {a["url"] for x in items("accounts") for a in x.get("accounts", []) if a.get("found") is True and real("account", a["url"])}
@@ -709,7 +735,7 @@ def _check(rows, urls, d, t, who, earlier):
     """Opens the pages and writes into the rows whether they name you. Tells the live view."""
     from app.pages import named
     s, terms = d["settings"]["pages"], _terms(t)
-    known = _known(d)
+    known = {u: x for u, x in _known(d).items() if x["read"] > (d["removed"].get(u) or {}).get("time", 0)}  # removed since: read it again
     before = {r["url"]: dict(r) for r in earlier if r.get("on") == "yes"}
     read = _look(urls[:MOST], who, t, s, known, had=before)
     told = {u for u, r in read.items() if r["on"] == "yes" and known.get(u, {}).get("read") != r.get("read")}  # shown while reading
@@ -720,7 +746,7 @@ def _check(rows, urls, d, t, who, earlier):
             r.update({k: was[k] for k in ("on", "quote", "where", "also", "date") if k in was})
         elif r.get("on", "unknown") == "unknown" and not r.get("gone") and named(f"{r['title']}\n{r['text']}", who, terms):
             r.update(on="yes", where="search", quote=r["text"])  # the site lets no program in, but the search result names you
-    fine = {r["url"]: r for r in rows if r.get("on") == "yes" and not r.get("gone") and d["marks"].get(r["url"]) != "not"}
+    fine = {r["url"]: r for r in rows if r.get("on") == "yes" and not r.get("gone") and d["marks"].get(r["url"]) not in ("not", "gone")}
     for u, r in fine.items():
         if u not in told and u not in before:
             _page(r)
@@ -881,6 +907,7 @@ def add_page(url):
         d = load()
         d["added"] = ([a for a in d["added"] if a["url"] != url] + [row])[-200:]
         d["marks"][url] = "me"
+        d["removed"].pop(url, None)
         d["seen"].setdefault(url, time.time())
         m = d["results"].setdefault("mentions", {"time": time.time(), "items": []})
         if url not in {x["url"] for x in _rows(m)}:

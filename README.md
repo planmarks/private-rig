@@ -938,6 +938,15 @@ and folds to one line after My Space restarts; the results themselves are saved 
 Every finding has two buttons: **Correct** and **False**. A username that found many sites can be marked all at once. False hits
 stop counting and leave the dossier; click the same button again to undo. The findings are under **Details**, one line per check.
 
+Accounts, Google accounts and pages have a third button, **Removed**, for what was about you and has been taken down. It leaves the numbers, the
+map and the to-do list, and stays in the report under **Removed** with the date. If a later check finds it again, it goes back to **Correct** with a
+"Found again" mark, a new task and a notice in the bell. A page counts as found again only when it was opened after you marked it, not when a search
+engine still lists it. Leaks and leaked passwords do not have the button, because what has leaked cannot be taken back.
+
+Incognito does not show the leaked data itself. The free services tell which kinds of data leaked, not the data, and the stolen files are not downloaded.
+To learn which of your passwords leaked, put them in the password vault and run **Passwords in leaks**. To learn exactly what a company lost about you,
+use **Letter to another website** and choose **Ask what they have**.
+
 - **Dossier > Map** draws the person, their details, and the accounts, leaks and pages each one led to. Filled circles are marked correct,
   dashed ones are not looked at yet. Blue dashed lines are connections Incognito worked out itself: the same company in a leak and an
   account, a profile that names another of your details or links to another account, an email and a username with the same name.

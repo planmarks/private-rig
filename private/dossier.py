@@ -6,7 +6,7 @@ import base64
 import io
 import re
 import time
-from datetime import date
+from datetime import date, datetime
 from urllib.parse import urlsplit
 
 from . import business as biz
@@ -134,7 +134,7 @@ def findings(d, t):
         q = x["query"].lower()
         for y in x.get("results", []):
             m = marks.get(y["url"])
-            if m != "me" and (y.get("on") != "yes" or y.get("gone")):
+            if m not in ("me", "gone") and (y.get("on") != "yes" or y.get("gone")):
                 continue  # not opened, or it does not name you
             also = {a.lower() for a in y.get("also") or []}
             by = [i["id"] for i in ids if i["kind"] != "name" and any(f'"{w}"' in q or w in also for w in (map(str.lower, inc.plate_forms(i["title"])) if i["kind"] == "plate" else [i["title"].lower()]))]
@@ -153,21 +153,33 @@ def _ids(t):
     return [{"id": f"{k}:{v}", "kind": k, "title": v} for k, v in rows]
 
 
+CAN_GO = ("account", "google", "page")  # a leak or a leaked password cannot be taken back
+
+
 def mark(keys, value):
-    """correct ("me"), a false hit ("not") or not said yet ("")."""
-    if value not in ("", "me", "not"):
-        raise files.Bad("Choose correct or false.")
+    """correct ("me"), a false hit ("not"), it was correct and has been removed ("gone") or not said yet ("")."""
+    if value not in ("", "me", "not", "gone"):
+        raise files.Bad("Choose correct, false or removed.")
+    if value == "gone" and any(k.split("/", 1)[0] not in CAN_GO for k in keys):
+        raise files.Bad("What has leaked cannot be removed again.")
     with files._lock:
         d = inc.load()
         pages = {x["url"] for x in inc._rows(d["results"].get("mentions"))}
-        known = {f["key"] for f in findings(d, inc.targets())} | {_key("page", u) for u in pages}
+        what = {f["key"]: f for f in findings(d, inc.targets())}
+        known = set(what) | {_key("page", u) for u in pages} | {x["key"] for x in d["removed"].values()}
         if not keys or not set(keys) <= known:
             raise files.Bad("That finding is not in the list any more.")
         for key in keys:
             k = key.removeprefix("page/")  # pages were marked before the others, by their address alone
             d["marks"].pop(k, None)
+            d["back"].pop(k, None)
+            was = d["removed"].pop(k, None)
             if value:
                 d["marks"][k] = value
+            if value == "gone":
+                f = what.get(key) or {}
+                d["removed"][k] = was or {"key": key, "kind": key.split("/", 1)[0], "title": f.get("title") or k.removeprefix("account/"),
+                                          "url": f.get("url") or (k if key != k else ""), "by": f.get("by") or [], "time": time.time()}
             if value == "not":
                 d["added"] = [a for a in d["added"] if a["url"] != k]
         inc._save(d)
@@ -190,7 +202,7 @@ def done(key, yes):
 def graph(d, t=None):
     """{nodes, edges, more}: the person, their details, the findings, and why two things are connected."""
     t = t or inc.targets()
-    all_ = [f for f in findings(d, t) if f["mark"] != "not" and f["kind"] != "password"]
+    all_ = [f for f in findings(d, t) if f["mark"] not in ("not", "gone") and f["kind"] != "password"]
     order = {"google": 0, "leak": 1, "account": 2, "page": 3}
     all_.sort(key=lambda f: (f["mark"] != "me", order[f["kind"]]))
     rows, more = all_[:160], max(0, len(all_) - 160)
@@ -268,6 +280,9 @@ def report(d, t=None):
         rows = exposed.setdefault(what[:1].upper() + what[1:], [])
         if where not in rows:
             rows.append(where)
+    for k, x in d["back"].items():
+        task("back/" + x["key"], 1, f"{x['title']}: it is back", f"You marked it as removed on {_day(x['removed'])}, but the check on {_day(x['time'])} found it again.",
+             ["Open it and look. Some sites need a few days to delete.", "If it is still there, ask again, or mark it Removed again when it is gone."], x["url"])
     for f in good:
         name = f["title"]
         for x in f.get("data", []):
@@ -329,7 +344,7 @@ def report(d, t=None):
     more = details()
     return {"name": t["name"], "photo": more["photo"], "born": more["born"], "nationality": more["nationality"], "time": time.time(),
             "checked": max((r.get("time", 0) for r in d["results"].values()), default=0), "tasks": tasks,
-            "exposed": sorted(([k, v] for k, v in exposed.items()), key=lambda x: -len(x[1])), "findings": good,
+            "removed": sorted(d["removed"].values(), key=lambda x: -x["time"]), "exposed": sorted(([k, v] for k, v in exposed.items()), key=lambda x: -len(x[1])), "findings": good,
             "unmarked": sum(1 for f in every if not f["mark"]), "false": sum(1 for f in every if f["mark"] == "not")}
 
 
@@ -500,4 +515,23 @@ def make(d):
                 text(_short(f["url"], 110), "", 8.5, x=left + 4, color=(17, 85, 204), link=f["url"])
             y += 1
         y += 1.5
+    if r["removed"]:
+        head(f"Removed ({len(r['removed'])})")
+        for x in r["removed"][:150]:
+            text(_short(x["title"], 140) + f"  ({_day(x['time'])})", "", 10, x=left + 4)
+            if x["url"]:
+                text(_short(x["url"], 110), "", 8.5, x=left + 4, color=(110, 110, 110), gap=0.7)
     return bytes(p.output())
+
+
+def notices(now):
+    """For the bell: something you marked as removed was found again, for you and the family."""
+    out = []
+    for pid, who in [("", ""), *((m["id"], m["name"]) for m in inc.family())]:
+        with inc.person(pid):
+            for k, x in inc.load()["back"].items():
+                if 0 <= now.timestamp() - x["time"] < 7 * 86400:
+                    out.append({"key": f"back:{pid}:{k}:{x['time']:.0f}", "at": datetime.fromtimestamp(x["time"]), "title": f"↩️ Found again: {_short(x['title'], 80)}" + (f" ({who})" if who else ""),
+                                "text": f"You marked it as removed on {_day(x['removed'])}, but the last check found it. Look at it in Incognito.",
+                                "kind": "back", "tab": "incognito", "ref": ""})
+    return out

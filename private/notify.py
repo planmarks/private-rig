@@ -11,12 +11,12 @@ from datetime import date, datetime, time, timedelta
 from app import config
 
 from . import business as biz
-from . import events, files, household, letters, reminders
+from . import dossier, events, files, household, letters, reminders
 
 SETTINGS = ".notify.json"
 DEFAULTS = {"lead": 15, "morning": "09:00", "checkins": ["08:00"], "events": True, "birthdays": True, "todos": True, "desktop": "titles"}
 DESKTOP = ("titles", "plain", "off")  # what the desktop notifier may show
-PLAIN = {"reminder": "⏰ A reminder", "event": "📅 An event", "birthday": "🎂 A birthday", "todo": "☐ A to-do", "checkin": "☀️ Your day", "home check": "🏠 Your home check", "letter": "✉️ A letter has no answer"}
+PLAIN = {"reminder": "⏰ A reminder", "event": "📅 An event", "birthday": "🎂 A birthday", "todo": "☐ A to-do", "checkin": "☀️ Your day", "home check": "🏠 Your home check", "letter": "✉️ A letter has no answer", "back": "↩️ Something was found again"}
 LEADS = [0, 5, 10, 15, 30, 60, 120, 1440]  # minutes before an event
 STALE = timedelta(hours=12)  # when the computer was off, older things are not brought up
 KEEP = 300
@@ -114,7 +114,7 @@ def _due(now):
         if fire <= now < fire + STALE:
             out.append({"key": f"checkin:{today}:{c}", "at": fire, "title": f"☀️ Your day, {c}", "text": summary(today), "kind": "checkin",
                         "tab": "calendar", "ref": ""})
-    return out + household.notices(now) + letters.notices(now)
+    return out + household.notices(now) + letters.notices(now) + dossier.notices(now)
 
 
 def _load():

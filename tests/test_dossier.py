@@ -2,6 +2,7 @@
 import base64
 import io
 import time
+from datetime import datetime, timedelta
 
 import pytest
 from test_incognito import ANNA, clean, me  # noqa: F401
@@ -177,3 +178,60 @@ def test_number_plates(full):
     g = full.get("/api/incognito").json()["dossier"]
     assert ("plate:123 ABC", "page/https://cars.ee/1") in {(e["a"], e["b"]) for e in g["edges"]}
     save([])
+
+
+def test_removed(full):
+    hub, page = "account/https://github.com/kimo", "page/https://news.ee/1"
+    get = lambda: full.get("/api/incognito").json()  # noqa: E731
+    for bad in ("leak/Shop", "password/mail"):
+        assert say(full, [bad], "gone").status_code == 400
+    say(full, [hub, page])
+    full.post("/api/incognito/done", json={"key": hub, "done": True})
+    before = get()
+    assert say(full, [hub, page], "gone").status_code == 200
+    r = get()
+    assert (r["summary"]["accounts"], r["summary"]["pages"]) == (before["summary"]["accounts"] - 1, before["summary"]["pages"] - 1)
+    assert not {hub, page} & ({n["id"] for n in r["dossier"]["nodes"]} | {a["key"] for a in r["report"]["tasks"]} | {f["key"] for f in r["report"]["findings"]})
+    assert [(x["title"], x["url"]) for x in r["report"]["removed"]] == [("GitHub", "https://github.com/kimo"), ("News", "https://news.ee/1")]
+    assert full.post("/api/incognito/report", json={}).content[:4] == b"%PDF"
+    site = {"items": [{"username": "kimo", "sites": [{"site": "GitHub", "url": "https://github.com/kimo", "found": True}]}]}
+    read = lambda **k: {"items": [{"query": "x", "results": [{"url": "https://news.ee/1", "title": "News", "on": "yes", **k}]}]}  # noqa: E731
+    now = time.time()
+    with files._lock:
+        d = inc.load()
+        inc._again(d, "usernames", site, now - 60)  # a check that began before you said so proves nothing
+        inc._again(d, "mentions", read(read=now - 60), now + 5)  # read before
+        inc._again(d, "mentions", read(read=now + 60, where="search"), now + 5)  # only the search result still has it
+        inc._again(d, "usernames", {"items": [{"username": "kimo", "sites": [{"site": "GitHub", "url": "https://github.com/kimo", "found": None}]}]}, now + 5)
+        assert not d["back"] and len(d["removed"]) == 2
+        inc._again(d, "usernames", site, now + 5)
+        inc._again(d, "mentions", read(read=now + 60), now + 5)
+        inc._save(d)
+    r = get()
+    tasks = {a["key"]: a for a in r["report"]["tasks"]}
+    assert set(r["back"]) == {"account/https://github.com/kimo", "https://news.ee/1"} and r["marks"]["https://news.ee/1"] == "me" and r["report"]["removed"] == []
+    assert tasks["back/" + hub]["level"] == 1 and not tasks[hub]["done"]  # the old tick is gone
+    assert sum(n["kind"] == "back" for n in dossier.notices(datetime.now())) == 2 and not dossier.notices(datetime.now() + timedelta(days=8))
+    say(full, [hub], "gone")
+    with files._lock:  # the account really disappears: the record stays, and can be undone
+        d = inc.load()
+        d["results"]["usernames"] = {"time": now, "items": []}
+        inc._save(d)
+    assert [x["key"] for x in get()["report"]["removed"]] == [hub] and "account/https://github.com/kimo" not in get()["back"]
+    assert say(full, [hub], "").status_code == 200 and get()["report"]["removed"] == []
+
+
+def test_removed_page_is_read_again(full, monkeypatch):
+    page, opened = "https://news.ee/1", []
+    say(full, ["page/" + page], "gone")
+    monkeypatch.setattr(inc, "call", lambda path, body, seconds=0: opened.append(body["url"]) or {"on": "no", "gone": True, "title": "", "also": []})
+    d = inc.load()
+    t = inc.targets()
+    who = inc.names(t, d["settings"]["pages"])
+    rows = [{"url": page, "title": "News", "text": "", "on": "yes"}]
+    inc._look([page], who, t, d["settings"]["pages"], tell=False)
+    sig = inc._look([page], who, t, d["settings"]["pages"], tell=False)[page]["sig"]
+    opened.clear()
+    d["results"]["mentions"]["items"][0]["results"][0].update(read=time.time() - 100, sig=sig)
+    inc._check(rows, [page], d, t, who, [])
+    assert opened == [page]  # not taken from what was read before
