@@ -2,11 +2,11 @@
 // Incognito's dossier: a map of how a person's details, accounts, leaks and pages hang together, the report of what to do,
 // and the buttons that say if a finding is correct. Loaded after incognito.js and uses its helpers. Names start with dos.
 const dos = { view: "map", sure: false, off: new Set(), pick: "", at: new Map(), who: null, d: null, box: null };
-const DOS_KINDS = { name: "Names", email: "Emails", user: "Usernames", phone: "Phones", domain: "Domains", plate: "Number plates", stealer: "Infected computers", google: "Google", leak: "Leaks", username: "Usernames in old mail", account: "Accounts", page: "Pages" };
+const DOS_KINDS = { name: "Names", email: "Emails", user: "Usernames", phone: "Phones", domain: "Domains", plate: "Number plates", stealer: "Infected computers", google: "Google", leak: "Leaks", username: "Usernames found", address: "Emails found", account: "Accounts", page: "Pages" };
 const DOS_ICON = { me: "M12 8m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21c0-4 4-6.500 8-6.500s8 2.500 8 6.500", name: "M4 5h16v14H4zM8 10h8M8 14h5", email: "M3 6h18v12H3zM3 7l9 6 9-6", phone: "M7 3h10v18H7zM11 18h2",
   domain: "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18", plate: "M2 7h20v10H2zM6 10v4M10 10v4M14 10v4M18 10v4", leak: "M12 4 21 20H3zM12 10v4M12 17v.1", google: "M19 8a8 8 0 1 0 1 4h-7", page: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
   account: "M4 4h16v16H4zM12 10m-2.500 0a2.500 2.500 0 1 0 5 0a2.500 2.500 0 1 0-5 0M7.500 17c.5-2.500 2.500-3.500 4.500-3.500s4 1 4.500 3.500" };
-DOS_ICON.user = DOS_ICON.username = INC_LIVE.usernames[1]; DOS_ICON.stealer = INC_LIVE.stealers[1];
+DOS_ICON.user = DOS_ICON.username = INC_LIVE.usernames[1]; DOS_ICON.address = DOS_ICON.email; DOS_ICON.stealer = INC_LIVE.stealers[1];
 
 // ---------- correct, false or removed, next to each finding
 const dosWord = (v) => (v === "me" ? "Correct" : v === "not" ? "False" : v === "gone" ? "Removed" : "");
@@ -83,7 +83,29 @@ function dosDraw() {
   }
   head.append(title, tabs);
   box.replaceChildren(head);
+  dosNew(box, d.new);
   if (n.length || sure || d.report.tasks.length) { if (dos.view === "map") dosMap(box, d.dossier); else dosReport(box, d.report); }
+}
+
+// ---------- usernames and emails that turned up at your accounts and are not in the settings: which are yours?
+function dosNew(box, all) {
+  if (!all.length) return;
+  const open = all.filter((x) => !x.mark), did = all.filter((x) => x.mark), who = incPerson ? incFirst() : "you", part = el("div", undefined, "dos-new");
+  const line = (x) => {
+    const row = el("div", undefined, "item inc-row"), t = el("span", x.title), web = x.links.find(([k]) => /^account\/https?:/.test(k));
+    t.append(el("small", `${x.kind === "address" ? "Email" : "Username"} · ${x.sub}${x.with.length ? " · together with " + x.with.join(", ") : ""}`));
+    row.append(t, dosButtons(x.key)); if (web) row.append(incLink("Open", web[0].slice(8)));
+    return dosRow(row, x.key);
+  };
+  if (open.length) {
+    part.append(el("h3", `New details to look at (${open.length})`), el("p", `Tied to accounts of ${who === "you" ? "yours" : who}, but not in the settings. Mark one Correct if it is, or was, ${who === "you" ? "yours" : "theirs"}: then it is drawn on the map with its accounts.`, "hint inc-src"), ...open.slice(0, 6).map(line));
+    if (open.length > 6) part.append(incSmall(`Show all ${open.length}`, (ev) => ev.currentTarget.replaceWith(...open.slice(6).map(line))));
+  }
+  if (did.length) {
+    const x = el("details"); x.open = !!dos.did; x.ontoggle = () => { dos.did = x.open; };
+    x.append(el("summary", `Details you looked at (${did.length})`), el("p", `To check a correct one for leaks and accounts too, add it to ${incPerson ? incFirst() + "'s details in Family" : "your details in Settings"}.`, "hint inc-src"), ...did.map(line)); part.append(x);
+  }
+  box.append(part);
 }
 
 // ---------- the map: things that are connected pull together, everything else pushes apart
@@ -235,7 +257,7 @@ function dosSide(side, x, near, names, pick, g) {
   side.append(list);
 }
 const dosName = (x) => x.title + ({ leak: " (leak)", account: " (account)", google: " (Google)", stealer: " (infected computer)" }[x.kind] || "");
-const INC_FOUND = { username: 1, stealer: 1, google: 1, leak: 1, account: 1, page: 1 };  // the kinds that are findings, not your own details
+const INC_FOUND = { username: 1, address: 1, stealer: 1, google: 1, leak: 1, account: 1, page: 1 };  // the kinds that are findings, not your own details
 
 // ---------- the report: only what is marked correct
 const DOS_LEVELS = { 1: "Do now", 2: "Do soon", 3: "Look through" };

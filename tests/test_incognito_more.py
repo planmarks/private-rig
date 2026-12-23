@@ -190,15 +190,15 @@ def test_mailbox(kim):
     assert "mailbox" not in state(kim)["results"]
 
 
-def mail(host, text, kind="welcome", date="2012-01-02", subject="Welcome"):
-    return {"host": host, "date": date, "kind": kind, "sender": f"Forum <no-reply@{host}>", "subject": subject, "text": text}
+def mail(host, text, kind="welcome", date="2012-01-02", subject="Welcome", to=()):
+    return {"host": host, "date": date, "kind": kind, "sender": f"Forum <no-reply@{host}>", "subject": subject, "text": text, "to": list(to)}
 
 
 def test_mails_are_kept_and_their_usernames_go_to_the_dossier(kim):
     rows = [sender("mail.oldforum.ee", name="Old Forum"), sender("game.example"), sender("shop.example", why=("order",))]
     post(kim, "/mailbox", items=rows, mails=9)
     first = mail("mail.oldforum.ee", "Hi there,\nUsername: Night_Owl77\nPassword: hunter2x\nConfirm: https://oldforum.ee/verify/a8f7e6d5c4b3a2918273?token=SECRET1\n")
-    assert post(kim, "/mailbox/keep", items=[first, mail("game.example", "Hello night_owl77,\nyour login: KIMO"), mail("shop.example", "Username: buyer1")]).json() == {"users": 1}
+    assert post(kim, "/mailbox/keep", items=[first, mail("game.example", "Hello night_owl77,\nyour login: KIMO"), mail("shop.example", "Username: buyer1")]).json() == {"users": 1, "emails": 0}
     post(kim, "/mailbox/keep", items=[first, *(mail("oldforum.ee", "Reset", "reset", f"2013-01-0{i}", f"Password {i}") for i in range(1, 7))])
     got = post(kim, "/mailbox/read", host="oldforum.ee").json()["mails"]
     assert [m["kind"] for m in got] == ["welcome", "reset", "reset", "reset"] and got[0]["sender"].endswith("<no-reply@mail.oldforum.ee>")
@@ -214,10 +214,10 @@ def test_mails_are_kept_and_their_usernames_go_to_the_dossier(kim):
     post(kim, "/mailbox", items=rows, mails=9)  # reading again keeps it
     s = state(kim)
     node = next(n for n in s["dossier"]["nodes"] if n["id"] == key)
-    assert node["title"] == "Night_Owl77" and "oldforum.ee" in node["sub"] and "game.example" in node["sub"]
+    assert node["title"] == "Night_Owl77" and "Old Forum" in node["sub"] and "game.example" in node["sub"]
     assert {(e["a"], e["b"]) for e in s["dossier"]["edges"]} >= {("email:kim@x.ee", key), (key, "account/https://oldforum.ee"), (key, "account/https://game.example")}
     assert {"username", "account"} <= {f["kind"] for f in s["report"]["findings"]}
-    assert "username: Night_Owl77" in next(f for f in s["report"]["findings"] if f["key"] == "account/https://oldforum.ee")["sub"]
+    assert "with Night_Owl77" in next(f for f in s["report"]["findings"] if f["key"] == "account/https://oldforum.ee")["sub"]
     assert kim.post("/api/incognito/report", json={}).content.startswith(b"%PDF")
     many = [sender(f"a{i}.example", last="2010-01-01", first="2009-01-01") for i in range(200)]
     post(kim, "/mailbox", items=many, mails=9)
@@ -229,12 +229,81 @@ def test_mails_are_kept_and_their_usernames_go_to_the_dossier(kim):
     assert not mailbox._file().exists()
 
 
+def ties(s):
+    return {(e["a"], e["b"]): e["why"] for e in s["dossier"]["edges"]}
+
+
+def test_an_account_is_tied_to_its_username_and_email(kim):
+    """github.com/kimo and shop.ee/u/kimo were found by username; now emails lead to the same websites."""
+    git, shop = "account/https://github.com/kimo", "account/https://www.shop.ee/u/kimo"
+    with files._lock:
+        d = inc.load()
+        d["results"]["accounts"]["items"].append({"email": "two@y.com", "accounts": [{"site": "GitHub", "found": True, "url": "https://github.com"}]})
+        inc._save(d)
+    post(kim, "/mailbox", items=[sender("shop.ee", name="Shop")], mails=1)
+    post(kim, "/mailbox/keep", items=[mail("shop.ee", "Username: kimo", to=["kim@x.ee"])])
+    e = ties(state(kim))
+    assert ("user:kimo", git) in e and "maybe" in e["email:two@y.com", git] and "maybe" in e["account/https://github.com", git]
+    assert "names the username" in e["email:kim@x.ee", shop] and e["account/https://shop.ee", shop] == "same account"
+    assert ("user:kimo", "account/https://shop.ee") in e and ("email:kim@x.ee", "account/https://shop.ee") in e
+    # a mail that names another username is about another account
+    post(kim, "/mailbox/clear")
+    post(kim, "/mailbox", items=[sender("shop.ee", name="Shop")], mails=1)
+    post(kim, "/mailbox/keep", items=[mail("shop.ee", "Username: somebody", to=["kim@x.ee"])])
+    assert ("account/https://shop.ee", shop) not in ties(state(kim)) and ("email:kim@x.ee", shop) not in ties(state(kim))
+
+
+def test_an_unknown_email_is_reported_and_marked(kim):
+    with files._lock:
+        d = inc.load()
+        d["results"]["usernames"]["items"][0]["sites"][1]["info"] = {"email": "old.kim@firm.example", "contact": "support@github.com"}
+        inc._save(d)
+    post(kim, "/mailbox", items=[sender("game.example", name="Game", to=[]), sender("b.example", to=[])], mails=2)
+    r = post(kim, "/mailbox/keep", items=[mail("game.example", "Username: kimo\nNickname: owl_7", to=["Old.Kim+game@firm.example"]), mail("b.example", "Your email: k.i.m@gmail.com")])
+    assert r.json() == {"users": 1, "emails": 2}
+    s = state(kim)
+    key = "address/old.kim@firm.example"
+    got = {x["key"]: x for x in s["new"]}
+    assert got["username/owl_7"]["with"] == ["kimo", got[key]["title"]] and got[key]["with"] == ["kimo", "owl_7"]
+    assert set(got) == {key, "address/kim@gmail.com", "username/owl_7"} and got[key]["mark"] == "" and got[key]["by"] == ["user:kimo"]
+    assert {k for k, _, _ in got[key]["links"]} == {"account/https://game.example", "account/https://github.com/kimo"}
+    e = ties(s)
+    assert key not in {n["id"] for n in s["dossier"]["nodes"]} and ("user:kimo", "account/https://game.example") in e
+    assert ("email:kim@x.ee", "account/https://game.example") not in e and ("name:Kim Õun", "account/https://b.example") in e  # not said to be your first email
+    say(kim, [key])
+    s = state(kim)
+    e = ties(s)
+    assert {("user:kimo", key), (key, "account/https://game.example"), (key, "account/https://github.com/kimo")} <= set(e)
+    assert key in {f["key"] for f in s["report"]["findings"]} and kim.post("/api/incognito/report", json={}).content.startswith(b"%PDF")
+    say(kim, [key], "not")
+    s = state(kim)
+    assert key not in {n["id"] for n in s["dossier"]["nodes"]} and next(x for x in s["new"] if x["key"] == key)["mark"] == "not"
+    # an account that is not yours tells nothing about you
+    say(kim, [key], "")
+    say(kim, ["account/https://game.example", "account/https://github.com/kimo"], "not")
+    assert key not in {x["key"] for x in state(kim)["new"]}
+    # once it is in the settings, it is one of yours
+    say(kim, ["account/https://game.example", "account/https://github.com/kimo"], "")
+    me(kim, usernames=["kimo"], other_emails=["old.kim@firm.example"], social={})
+    s = state(kim)
+    assert key not in {x["key"] for x in s["new"]} and ("email:old.kim@firm.example", "account/https://game.example") in ties(s)
+
+
+@pytest.mark.parametrize("text, to, out", [
+    ("", ["kim@old.ee"], ["kim@old.ee"]), ("", ["info@a.example"], []), ("Your account kim@old.ee is ready. Questions: ask@b.ee", [], ["kim@old.ee"]),
+    ("Write to our account team support@b.ee", [], []), ("Login: kim@old.ee", ["KIM@old.ee"], ["kim@old.ee"]), ("https://a.example/?email=x@y.ee", [], []),
+    ("E-posti aadress: k.t@gmail.com", ["kt+a@googlemail.com"], ["kt+a@googlemail.com"]), ("", ["not an address"], []),
+])
+def test_addresses_in_a_mail(text, to, out):
+    assert mailbox.addresses(text, to, "a.example") == out
+
+
 def test_a_removed_family_member_leaves_no_mails(kim):
     pid = inc.save_member({"id": "", "name": "Mari Maasikas", "emails": ["mari@x.ee"], "phones": [], "usernames": [], "about": [], "social": {}, "address": "", "agreed": True})
     pid = pid if isinstance(pid, str) else pid["id"]
     ask = lambda path, **k: kim.post(f"/api/incognito{path}?person={pid}", json=k)  # noqa: E731
     ask("/mailbox", items=[sender("a.example")], mails=1)
-    assert ask("/mailbox/keep", items=[mail("a.example", "Username: marimari")]).json() == {"users": 1}
+    assert ask("/mailbox/keep", items=[mail("a.example", "Username: marimari")]).json() == {"users": 1, "emails": 0}
     with inc.person(pid):
         f = mailbox._file()
     assert f.exists() and not mailbox._file().exists()
@@ -266,6 +335,7 @@ def test_a_long_mail_is_read_quickly():
     t = time.time()
     for text in ("user name " * 1200, "password" + " " * 12000 + "x", "hi " * 4000, "https://a.example/" + "u/" * 6000, "\n" * 12000, "a" * 12000):
         mailbox.usernames(text, "a.example", set())
+        mailbox.addresses(text, [], "a.example")
         mailbox.clean(text)
     assert time.time() - t < 3
 

@@ -958,7 +958,12 @@ The deadline is counted under **Letters to other websites**. Leaks that are list
 - **Dossier > Map** draws the person, their details, and the accounts, leaks and pages each one led to. Filled circles are marked correct,
   dashed ones are not looked at yet. Blue dashed lines are connections Incognito worked out itself: the same company in a leak and an
   account, a profile that names another of your details or links to another account, an email and a username with the same name.
+  An account found by a username and one found by an email on the same website are tied too. It says **same account** when a mail of the website names
+  the username, and **maybe** when only the website is the same.
   Click a circle for more, drag to move, hide kinds with the buttons above.
+- **New details to look at** lists emails and usernames that are tied to your accounts but are not in the settings, such as an old address. They come from
+  the mails under **Forgotten accounts** (whom a mail was sent to, or what it says) and from public profiles that Maigret read. Each says where it was found and with which
+  of your details. **Correct** draws it on the map with its accounts and puts it in the report, **False** leaves it out. Both can be changed later under **Details you looked at**.
 - **Dossier > Report** uses only what you marked correct. It lists what to do, the most urgent first, with a box to tick, and what others
   can find out. **Save as PDF (A4)** or **Open to print** gives the whole report on paper, with boxes to tick by hand.
 - Each person has their own. It is all worked out on this computer; nothing goes online.
@@ -1043,7 +1048,7 @@ wrote about a password or a sign-in. The longest silent ones come first.
 - The saved mails are in a hidden file in **About me**, not encrypted. Passwords that are recognised are hidden, and the secret parts of links are cut before saving.
   **Clear this list** deletes them.
 - Usernames are guessed from words such as "Username:", greetings and profile links, so some are wrong. To look for one on other websites, add it to your usernames in Settings.
-- A list made before mails were kept has none. Read the mailbox again to get them; your marks stay.
+- A list made by an older version has no mails or no email addresses in it. Read the mailbox again to get them; your marks stay.
 - Spam and your own sent mail are skipped in a Gmail export. A false mail can still look real, so open the website yourself, not from the mail.
 - Words are recognised in English, Estonian, Russian and Finnish, with a few in German, Swedish and French. Other senders are listed separately.
 

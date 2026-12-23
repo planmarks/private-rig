@@ -91,7 +91,10 @@ function mbxMail(head, mine, found) {  // one mail's header lines
   for (const e of mine) if (to.includes(e)) x.to.add(e);
   found.set(host, x);
   const m = says.length && says[0] !== "order" ? mbxPlace(x, says[0], day) : null;
-  if (m) Object.assign(m, { sender: from.slice(0, 400), subject: subject.slice(0, 1000) });
+  if (m) {  // where it went: an address that is not in the settings may be an old one of yours. A mail to many people says nothing
+    const each = ["Delivered-To", "To"].map((k) => [...new Set(get1(k).toLowerCase().match(/[\w.+-]{1,64}@[a-z0-9.-]{3,120}/g) || [])]);
+    Object.assign(m, { sender: from.slice(0, 400), subject: subject.slice(0, 1000), to: [...new Set(each.filter((l) => l.length === 1).flat())] });
+  }
   return m;
 }
 async function mbxRead(file, emails, say) {  // a mailbox of any size, a few megabytes at a time
@@ -138,13 +141,13 @@ async function mbxRead(file, emails, say) {  // a mailbox of any size, a few meg
 
 async function mbxSend(got, who) {  // the list of senders, then the mails in pieces that are not too large for one request
   const s = await post(incUrl("/mailbox", who), { items: got.items, mails: got.mails });
-  let users = 0;
+  let more = {};
   for (let i = 0; i < got.kept.length;) {
     const some = []; let size = 0;
     while (i < got.kept.length && size < 700000 && some.length < 4000) { size += got.kept[i].text.length + 1500; some.push(got.kept[i++]); }
-    users = (await post(incUrl("/mailbox/keep", who), { items: some })).users;
+    more = await post(incUrl("/mailbox/keep", who), { items: some });
   }
-  return { ...s, users };
+  return { ...s, ...more };
 }
 function mbxLetters(x, row) {  // "Read mails": they open below the row
   const name = `Read ${hhMany(x.kept, "mail")}`, b = incSmall(name, async () => {
@@ -196,7 +199,7 @@ function mbxPanel(d) {
     mbx.busy = true; mbx.stop = mbx.bad = false; pick.disabled = true; prog.hidden = stop.hidden = state.hidden = false; state.className = "hint"; state.textContent = "Reading…";
     try {
       const got = await mbxRead(f, d.targets.emails, (part, n) => { prog.value = part; state.textContent = `Reading, ${Math.round(part * 100)}%. ${incNum(n)} mails so far. Keep this page open.`; });
-      if (got) { const s = await mbxSend(got, who); mbx.note = `Finished. ${incNum(got.mails)} mails read, ${hhMany(s.sure, "website")} with an account${s.users ? ` and ${hhMany(s.users, "new username")}` : ""}. You can delete the mailbox file now: it holds all your mail.`; } else mbx.note = "Stopped. Nothing was saved.";
+      if (got) { const s = await mbxSend(got, who); mbx.note = `Finished. ${incNum(got.mails)} mails read, ${hhMany(s.sure, "website")} with an account.${s.users || s.emails ? ` In the mails: ${[s.users && hhMany(s.users, "new username"), s.emails && hhMany(s.emails, "email address", "email addresses") + " that " + (s.emails === 1 ? "is" : "are") + " not in the settings"].filter(Boolean).join(" and ")}. Look at them in the Dossier.` : ""} You can delete the mailbox file now: it holds all your mail.`; } else mbx.note = "Stopped. Nothing was saved.";
     } catch (e) { mbx.note = e.message; mbx.bad = true; }
     mbx.busy = false;
     if (who === incPerson && tab === "incognito") { await dosFresh(); $("inc-mailbox")?.replaceWith(mbxPanel(dos.d)); }
@@ -223,6 +226,7 @@ function mbxPanel(d) {
   const yes = r.items.filter((x) => x.sure), no = r.items.filter((x) => !x.sure);
   p.append(...mbxUsers(d, r));
   if (yes.length && !yes.some((x) => x.kept)) p.append(el("p", "This list was made before mails were kept. Read the mailbox again to see the mails and the usernames in them.", "hint"));
+  else if (yes.length && !yes.some((x) => x.sent)) p.append(el("p", "Read the mailbox again to also find old email addresses of yours.", "hint"));
   if (yes.length) p.append(el("h3", "They welcomed you, or wrote about a password or a sign-in"), el("p", "The longest silent ones come first. A false mail can also claim to be about your account, so open the site yourself and not from an old mail.", "hint inc-src"), ...part(yes, true, 8));
   else p.append(el("p", "No mail about an account was found."));
   if (no.length) { const x = el("details"); x.append(el("summary", `${hhMany(no.length, "other sender")}: newsletters, shops and people`), el("p", "Mark one Correct if you have an account there. Then it is in the report too.", "hint inc-src"), ...part(no, false, 15)); p.append(x); }

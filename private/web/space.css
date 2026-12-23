@@ -70,7 +70,7 @@ body.embed #qa > .hint { display:none; }
 .dos-map line { stroke:var(--edge); stroke-opacity:.45; stroke-width:1.2; } .dos-map line.why { stroke:var(--main); stroke-opacity:.9; stroke-dasharray:5 4; stroke-width:1.6; }
 .dos-n { cursor:pointer; outline:none; --k:var(--main); } .dos-n circle { fill:var(--k); stroke:var(--solid); stroke-width:2; } .dos-n path { fill:none; stroke:var(--on); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 .dos-n.k-me { --k:var(--ink); } .dos-n.k-me path { stroke:var(--solid); } .dos-n.k-leak, .dos-n.k-stealer { --k:var(--bad); } .dos-n.k-account, .dos-n.k-google { --k:var(--good); } .dos-n.k-page { --k:var(--soft); }
-.dos-n.k-page path { stroke:var(--solid); } .dos-n.k-username text { display:block; }
+.dos-n.k-page path { stroke:var(--solid); } .dos-n.k-username text, .dos-n.k-address text { display:block; } .dos-new { margin:4px 0 14px; } .dos-new h3 { margin:14px 0 2px; } .dos-new .inc-row { flex-wrap:wrap; } .dos-new .inc-row > span:first-child { flex:1 1 260px; } .dos-new .inc-row small { display:block; }
 .mbx-mails { flex:1 1 100%; min-width:0; padding:4px 0 4px 14px; border-left:3px solid var(--line); } .mbx-mails article { margin:0 0 14px; overflow-wrap:anywhere; }
 .mbx-text { white-space:pre-wrap; max-height:320px; overflow:auto; margin-top:6px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font-size:.92rem; line-height:1.5; }
 .dos-n.open circle { fill:var(--solid); stroke:var(--k); stroke-dasharray:4 3; } .dos-n.open path { stroke:var(--k); }

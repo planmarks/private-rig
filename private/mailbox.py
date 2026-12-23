@@ -66,6 +66,29 @@ def usernames(text, host, person):
     return list(found.values())[:5]
 
 
+EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@(?:[a-z0-9-]{1,63}\.){1,5}[a-z]{2,24}(?![\w-])", re.I)
+ABOUT = re.compile(r"mail|log-?in|user|account|regist|address|konto|aadress|kasutaja|почт|логин|аккаунт", re.I)
+SHARED = set("noreply no-reply donotreply do-not-reply support info help helpdesk contact admin privacy abuse sales hello service team security postmaster webmaster newsletter legal billing press klienditugi".split())
+
+
+def same_email(e):
+    """One address can be written in several ways: kim.tamm+shop@googlemail.com is kimtamm@gmail.com."""
+    name, _, host = e.lower().partition("@")
+    name = name.split("+")[0] or name
+    return name.replace(".", "") + "@gmail.com" if host in ("gmail.com", "googlemail.com") else f"{name}@{host}"
+
+
+def addresses(text, to, host):
+    """The email addresses an account mail was sent to, or says the account has. The website's own ones are left out."""
+    out = [e.lower() for e in to if EMAIL.fullmatch(e) and site(e.split("@")[1].lower()) != host]
+    plain = URL.sub(" ", text)
+    for m in EMAIL.finditer(plain):
+        e = m[0].lower().strip(".-")
+        if e.split("@")[0] not in SHARED and site(e.split("@")[1]) != host and ABOUT.search(re.split(r"[.!?]\s", plain[max(0, m.start() - 50):m.start()])[-1]):
+            out.append(e)
+    return list({same_email(e): e for e in reversed(out)}.values())[::-1][:5]
+
+
 def _link(m):
     """A link as text: where it goes stays, what could sign somebody in does not."""
     u = re.match(r"(https?://[^/?#]*)([^?#]*)(.*)", m[0], re.I | re.S)
@@ -119,7 +142,7 @@ def add(rows, total):
             if o:
                 x.update(first=min(o["first"], x["first"]), last=max(o["last"], x["last"]), n=max(o["n"], x["n"]), name=x["name"] or o["name"],
                          why=[w for w in WHY if w in {*x["why"], *o["why"]}], emails=list(dict.fromkeys([*o["emails"], *x["emails"]]))[:10])
-                x.update({k: o[k] for k in ("users", "kept") if o.get(k)})
+                x.update({k: o[k] for k in ("users", "sent", "kept") if o.get(k)})
             x["sure"] = bool(SURE & set(x["why"]))
             old[host] = x
         items = sorted(old.values(), key=lambda x: (not x["sure"], x["last"]))[:3000]
@@ -148,13 +171,18 @@ def keep(rows):
             users = {u.lower(): u for u in [*x.get("users", []), *usernames(r["subject"] + "\n" + r["text"], host, person)]}
             if users:
                 x["users"] = list(users.values())[:8]
+            sent = {same_email(e): e for e in [*x.get("sent", []), *addresses(r["subject"] + "\n" + r["text"], r["to"], host)]}
+            if sent:
+                x["sent"] = list(sent.values())[:8]
             m = {"date": r["date"], "kind": r["kind"], "sender": biz.line(r["sender"], 200), "subject": biz.line(clean(r["subject"]), 300), "text": clean(r["text"])[:4000]}
             same = {(y["date"], y["subject"], y["kind"]): y for y in [*all_.get(host, []), m]}
             all_[host] = sorted(same.values(), key=lambda y: (RANK.index(y["kind"]), y["date"]))[:KEEP]
             x["kept"] = len(all_[host])
         biz._write(_file(), json.dumps(all_, ensure_ascii=False))
         inc._save(d)
-    return {"users": len({u.lower() for x in items.values() for u in x.get("users", [])} - {u.lower() for u in t["usernames"]})}
+    yours = {same_email(e) for e in t["emails"]}
+    return {"users": len({u.lower() for x in items.values() for u in x.get("users", [])} - {u.lower() for u in t["usernames"]}),
+            "emails": len({same_email(e) for x in items.values() for e in x.get("sent", [])} - yours)}
 
 
 def read(host):

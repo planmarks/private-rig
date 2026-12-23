@@ -96,6 +96,57 @@ def _key(kind, x):
     return f"{kind}/{x}"
 
 
+def new(d, t):
+    """Usernames and email addresses that are not in the settings but are tied to your accounts: in the mails of an account, or on a
+    public profile. You decide which are yours: {key, kind, title, sub, by, links: [[account, its name, why]], mark}."""
+    from .mailbox import EMAIL, same_email
+    res, marks, out = d["results"], d["marks"], {}
+    users, emails = {u.lower(): u for u in t["usernames"]}, {same_email(e): e for e in t["emails"]}
+
+    def add(kind, k, title, by, account, name, why):
+        x = out.setdefault(f"{kind}/{k}", {"key": f"{kind}/{k}", "kind": kind, "title": title, "by": [], "links": [], "mark": marks.get(f"{kind}/{k}", "")})
+        x["by"] += [b for b in by if b not in x["by"]]
+        if [account, name, why] not in x["links"]:
+            x["links"].append([account, name, why])
+    for x in (res.get("mailbox") or {}).get("items", []):
+        key, name = "account/https://" + x["host"], x["name"] or x["host"]
+        if marks.get(key) == "not":
+            continue
+        by = _mail_by(x, users, emails)
+        for u in x.get("users", []):
+            if u.lower() not in users and "@" not in u:
+                add("username", u.lower(), u, by, key, name, "its mail names this username")
+        for e in x.get("sent", []):
+            if same_email(e) not in emails:
+                add("address", same_email(e), e, by, key, name, "its mail went to this address, or names it")
+    for x in (res.get("usernames") or {}).get("items", []):
+        for s in x.get("sites", []):
+            if s.get("found") is True and marks.get("account/" + s["url"]) not in ("not", "gone"):
+                for m in EMAIL.finditer(" ".join(str(v) for v in (s.get("info") or {}).values())):
+                    e, host = m[0].lower().strip(".-"), _site(_host(s["url"]))
+                    if same_email(e) not in emails and _site(e.split("@")[1]) != host:
+                        add("address", same_email(e), e, ["user:" + x["username"]], "account/" + s["url"], s["site"], "its public profile shows this address")
+    at = {}
+    for x in out.values():
+        for k, _, _ in x["links"]:
+            at.setdefault(k, []).append(x["title"])
+    for x in out.values():  # what it was found together with: your own details, and other new ones at the same accounts
+        x["with"] = list(dict.fromkeys([b.split(":", 1)[1] for b in x["by"]] + [o for k, _, _ in x["links"] for o in at[k] if o != x["title"]]))[:4]
+        x["by"] = x["by"] or ["name:" + t["name"]] * bool(t["name"])
+        whys = {}
+        for _, name, why in x["links"]:
+            whys.setdefault(why, []).append(name)
+        x["sub"] = "; ".join(", ".join(n[:5]) + (f" and {len(n) - 5} more" if len(n) > 5 else "") + ": " + why for why, n in whys.items())
+    return sorted(out.values(), key=lambda x: (x["kind"], -len(x["links"]), x["title"].lower()))
+
+
+def _mail_by(x, users, emails):
+    """Which of your details the mails of one website name: the email they went to and the username in them."""
+    from .mailbox import same_email
+    by = ["email:" + e for e in x["emails"]] + ["email:" + emails[same_email(e)] for e in x.get("sent", []) if same_email(e) in emails]
+    return list(dict.fromkeys(by + ["user:" + users[u.lower()] for u in x.get("users", []) if u.lower() in users]))
+
+
 def findings(d, t):
     """Everything the last checks found: {key, kind, title, sub, url, by, mark, ...}. by: which of your details led to it."""
     res, marks, out = d["results"], d["marks"], {}
@@ -132,21 +183,20 @@ def findings(d, t):
             if s.get("found") is True:
                 add("account", s["url"], ["user:" + x["username"]], title=s["site"], url=s["url"], host=_host(s["url"]), info=s.get("info") or {},
                     sub="; ".join(f"{k}: {v}" for k, v in (s.get("info") or {}).items()))
-    mine = {u.lower(): u for u in t["usernames"]}
+    from .mailbox import same_email
+    users, emails, told = {u.lower(): u for u in t["usernames"]}, {same_email(e): e for e in t["emails"]}, {}
+    for x in new(d, t):  # in the dossier once you said it is correct
+        if x["mark"] == "me":
+            add(x["kind"], x["key"].split("/", 1)[1], x["by"], title=x["title"], sub=x["sub"], links=x["links"])
+            for account, _, _ in x["links"]:
+                told.setdefault(account, []).append(x["title"])
     for x in items("mailbox"):
-        u, by, told = "https://" + x["host"], ["email:" + e for e in x["emails"] or t["emails"][:1]], []
-        for name in x.get("users", []):  # a username in its mails: one of yours, or a new one once you said it is correct
-            low = name.lower()
-            if low in mine:
-                by.append("user:" + mine[low])
-            elif marks.get("username/" + low) == "me":
-                f = add("username", low, by, title=name, sites=[])
-                f["sites"].append(x["host"])
-                f["sub"] = "Named in mails from " + ", ".join(f["sites"][:6]) + (f" and {len(f['sites']) - 6} more" if len(f["sites"]) > 6 else "")
-                told.append(f["title"])
+        u, by = "https://" + x["host"], _mail_by(x, users, emails)
+        if not by:  # the mails went to an address you did not give: do not say it was one of yours
+            by = ["name:" + t["name"]] if t["name"] else ["email:" + e for e in t["emails"][:1]]
         if x["sure"] or marks.get("account/" + u):
-            f = add("account", u, by, title=x["name"] or x["host"], url=u, host=x["host"], info={}, sub=f"Wrote to you from {x['first'][:4]} to {x['last'][:4]}" + (f"; username: {', '.join(told)}" if told else ""))
-            f["last"] = x["last"]
+            f = add("account", u, by, title=x["name"] or x["host"], url=u, host=x["host"], info={}, sub=f"Wrote to you from {x['first'][:4]} to {x['last'][:4]}" + (f"; with {', '.join(told['account/' + u])}" if told.get("account/" + u) else ""))
+            f["last"], f["named"] = x["last"], [n.lower() for n in x.get("users", [])]
     ids = _ids(t)
     for x in items("mentions"):
         q = x["query"].lower()
@@ -171,6 +221,24 @@ def _ids(t):
     return [{"id": f"{k}:{v}", "kind": k, "title": v} for k, v in rows]
 
 
+def _same(accounts):
+    """[(found by username, found by email, sure)] on one website. sure: a mail of the website names that username."""
+    sites = {}
+    for f in accounts:
+        if f["host"]:
+            sites.setdefault(_site(f["host"]), []).append(f)
+    out = []
+    for fs in sites.values():
+        for a in fs:
+            who = {b[5:].lower() for b in a["by"] if b.startswith("user:")}
+            for b in fs:
+                if who and "named" not in a and a is not b and ("named" in b or not any(x.startswith("user:") for x in b["by"])):
+                    if b.get("named") and not who & set(b["named"]):
+                        continue  # its mails name another username
+                    out.append((a, b, bool(who & set(b.get("named", [])))))
+    return out
+
+
 CAN_GO = ("account", "google", "page")  # a leak or a leaked password cannot be taken back
 
 
@@ -184,7 +252,7 @@ def mark(keys, value):
         d = inc.load()
         pages = {x["url"] for x in inc._rows(d["results"].get("mentions"))}
         what = {f["key"]: f for f in findings(d, inc.targets())}
-        known = set(what) | {_key("page", u) for u in pages} | {x["key"] for x in d["removed"].values()} | {k for x in (d["results"].get("mailbox") or {}).get("items", []) for k in ("account/https://" + x["host"], *("username/" + u.lower() for u in x.get("users", [])))}
+        known = set(what) | {_key("page", u) for u in pages} | {x["key"] for x in d["removed"].values()} | {k for x in (d["results"].get("mailbox") or {}).get("items", []) for k in ["account/https://" + x["host"]]} | {x["key"] for x in new(d, inc.targets())}
         if not keys or not set(keys) <= known:
             raise files.Bad("That finding is not in the list any more.")
         for key in keys:
@@ -222,8 +290,10 @@ def graph(d, t=None):
     """{nodes, edges, more}: the person, their details, the findings, and why two things are connected."""
     t = t or inc.targets()
     all_ = [f for f in findings(d, t) if f["mark"] not in ("not", "gone") and f["kind"] != "password"]
-    order = {"username": 0, "stealer": 0, "google": 0, "leak": 1, "account": 2, "page": 3}
-    named = {"account/https://" + h for f in all_ for h in f.get("sites", [])}  # where a username you confirmed is used
+    order = {"username": 0, "address": 0, "stealer": 0, "google": 0, "leak": 1, "account": 2, "page": 3}
+    accounts = {f["key"]: f for f in all_ if f["kind"] == "account"}
+    pairs = _same(accounts.values())
+    named = {k for f in all_ for k, _, _ in f.get("links", [])} | {f["key"] for p in pairs for f in p[:2]}  # what ties your details together goes first
     all_.sort(key=lambda f: (f["mark"] != "me" and f["key"] not in named, order[f["kind"]]))
     rows, more = all_[:160], max(0, len(all_) - 160)
     ids = {i["id"]: i for i in _ids(t)}
@@ -249,9 +319,20 @@ def graph(d, t=None):
                 link(a["id"], b["id"], "address at this domain")
     here = {f["key"] for f in rows}
     for f in rows:
-        for host in f.get("sites", []):
-            if "account/https://" + host in here:
-                link(f["key"], "account/https://" + host, "its mail names this username")
+        for account, _, why in f.get("links", []):
+            if account in here:
+                link(f["key"], account, why)
+    # a profile found by username and an account found by email on the same website: then both details lead to the profile
+    for a, b, sure in pairs:
+        if a["key"] in here and b["key"] in here:
+            say = f"{b['title']} also knows this address, and its mail names the username" if sure else f"has an account at {_site(a['host'])} too, maybe this one"
+            link(b["key"], a["key"], "same account" if sure else "same website, maybe the same account")
+            for e in b["by"]:
+                if e.startswith("email:") and e not in a["by"]:
+                    link(e, a["key"], say)
+            for f in rows:
+                if f["kind"] == "address" and any(k == b["key"] for k, _, _ in f["links"]):
+                    link(f["key"], a["key"], say)
     # the same company in a leak, an account and a page
     sites = {}
     for f in rows:
@@ -396,8 +477,8 @@ def _by(f):
 
 
 LEVELS = {1: "Do now", 2: "Do soon", 3: "Look through"}
-KINDS = {"stealer": "Infected computers", "password": "Leaked passwords", "leak": "Leaks", "google": "Google accounts", "username": "Usernames found in old mail", "account": "Accounts", "page": "Pages"}
-ONE = {"stealer": "infected computer", "password": "leaked password", "leak": "leak", "google": "Google account", "username": "username found in old mail", "account": "account", "page": "page"}
+KINDS = {"stealer": "Infected computers", "password": "Leaked passwords", "leak": "Leaks", "google": "Google accounts", "username": "Usernames found", "address": "Email addresses found", "account": "Accounts", "page": "Pages"}
+ONE = {"stealer": "infected computer", "password": "leaked password", "leak": "leak", "google": "Google account", "username": "username found", "address": "email address found", "account": "account", "page": "page"}
 
 
 def _short(t, n):
@@ -521,7 +602,7 @@ def make(d):
     names = {n["id"]: _short(n["title"], 60) + {"leak": " (leak)", "account": " (account)"}.get(n["kind"], "") for n in g["nodes"]}
     good = {f["key"]: f for f in r["findings"]}
     ids = [n for n in g["nodes"] if n["kind"] in ("name", "email", "user", "phone", "domain", "plate")]
-    rows = [(i, [good[e["b"]] for e in g["edges"] if e["a"] == i["id"] and e["b"] in good]) for i in ids]
+    rows = [(i, [good[e["b"]] for e in g["edges"] if e["a"] == i["id"] and e["b"] in good and "maybe" not in e["why"]]) for i in ids]
     if any(fs for _, fs in rows):
         head("What each detail leads to")
         for i, fs in rows:
