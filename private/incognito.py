@@ -221,6 +221,21 @@ def parts():
     return {k: v for k, v in PARTS.items() if k != "passwords" or not _person.get()}
 
 
+def _extras(d):
+    """The extra details of this person (dossier.py) that the checks use. private: looked for on the pages that were opened,
+    by the helper on this computer, and never put in a search."""
+    x = d.get("details") or {}
+    private = {}
+    if x.get("born"):
+        y, m, day = x["born"].split("-")
+        private.update(dict.fromkeys((f"{day}.{m}.{y}", f"{day}/{m}/{y}", x["born"], f"{int(day)}.{int(m)}.{y}"), "date of birth"))
+    if x.get("national_id"):
+        private[x["national_id"]] = "national ID number"
+    for m in x.get("macs") or []:
+        private.update({m: "device address (MAC)", m.replace(":", "-"): "device address (MAC)"})
+    return {"domains": x.get("domains") or [], "birthplace": x.get("birthplace") or "", "private": private, "names": d["settings"]["pages"]["names"]}
+
+
 def _member_targets(m):
     emails = [e.lower() for e in m["emails"]]
     users = [u.lstrip("@") for u in m["usernames"]] + [handle(v) for v in m["social"].values()]
@@ -230,6 +245,14 @@ def _member_targets(m):
 
 
 def targets():
+    d = load()
+    t = {**_targets(), **_extras(d)}
+    if t["birthplace"] and t["birthplace"] not in t["about"]:
+        t["about"] = [*t["about"], t["birthplace"]]
+    return t
+
+
+def _targets():
     if _person.get():
         return _member_targets(next((m for m in family() if m["id"] == _person.get()), None) or
                                {"name": "", "emails": [], "phones": [], "usernames": [], "social": {}, "address": "", "about": []})
@@ -281,6 +304,7 @@ def queries(t):
         if digits != p:
             out.append(f'"{digits}"')
     out += [f'"{u}"' for u in t["usernames"]]
+    out += [f'"{x}" -site:{x}' for x in t.get("domains", [])]  # who else writes about your website
     return list(dict.fromkeys(out))[:30]
 
 
@@ -477,12 +501,16 @@ def summary(res, marks=None):
     def items(p):
         return (res.get(p) or {}).get("items") or []
     pw = items("passwords")
-    leaks = {b["name"].lower() for x in items("breaches") for b in x.get("breaches", [])}
-    sites = {s["url"] for x in items("usernames") for s in x.get("sites", []) if s.get("found") is True}
-    sites |= {a["url"] for x in items("accounts") for a in x.get("accounts", []) if a.get("found") is True}
-    pages = {y["url"]: y.get("new") for x in items("mentions") for y in x.get("results", []) if counts(y, marks or {})}
-    return {"passwords": sum(1 for x in pw if x["count"] > 0), "passwords_total": len(pw), "breaches": len(leaks),
-            "accounts": len(sites), "google": sum(1 for x in items("google") if x.get("found")),
+    marks = marks or {}
+
+    def real(kind, k):  # not marked as a false hit
+        return marks.get(f"{kind}/{k}") != "not"
+    leaks = {b["name"].lower() for x in items("breaches") for b in x.get("breaches", []) if real("leak", b["name"])}
+    sites = {s["url"] for x in items("usernames") for s in x.get("sites", []) if s.get("found") is True and real("account", s["url"])}
+    sites |= {a["url"] for x in items("accounts") for a in x.get("accounts", []) if a.get("found") is True and real("account", a["url"])}
+    pages = {y["url"]: y.get("new") for x in items("mentions") for y in x.get("results", []) if counts(y, marks)}
+    return {"passwords": sum(1 for x in pw if x["count"] > 0 and real("password", x["where"])), "passwords_total": len(pw), "breaches": len(leaks),
+            "accounts": len(sites), "google": sum(1 for x in items("google") if x.get("found") and real("google", x["email"])),
             "pages": len(pages), "pages_new": sum(1 for v in pages.values() if v)}
 
 
@@ -623,20 +651,25 @@ def _page(r):
 def _look(urls, who, t, s, known=None, tell=True, had=()):
     """Opens the pages, four at a time, and says for each whether you are named there."""
     from concurrent.futures import ThreadPoolExecutor
-    terms = [*t["emails"], *t["phones"], *t["usernames"]]
-    also = [*words(t, s), *terms]
+    terms = _terms(t)
+    # what a page may give away about you, and what to call it
+    secret = {**t.get("private", {}), **({t["address"]: "home address"} if len(t["address"]) > 6 else {}),
+              **{e: "email" for e in t["emails"]}, **{p: "phone number" for p in t["phones"]}}
+    also = list(dict.fromkeys([*secret, *words(t, s), *terms]))[:60]
     sig = hashlib.sha1(json.dumps([who, sorted(also)]).encode()).hexdigest()[:12]  # other names or words: read again
     out, todo = {}, []
     for u in urls:
         k = (known or {}).get(u)
         if k and k.get("sig") == sig and time.time() - k["read"] < 30 * 86400:
-            out[u] = {f: k[f] for f in ("on", "quote", "where", "also", "date", "gone", "why", "read", "sig", "page_title") if f in k}
+            out[u] = {f: k[f] for f in ("on", "quote", "where", "also", "shows", "date", "gone", "why", "read", "sig", "page_title") if f in k}
         else:
             todo.append(u)
 
     def one(u):
         try:
-            r = call("/page", {"url": u, "names": who, "terms": terms[:60], "also": also[:60]}, 60)
+            r = call("/page", {"url": u, "names": who, "terms": terms[:60], "also": also}, 60)
+            r["shows"] = list(dict.fromkeys(secret[a] for a in r.get("also", []) if a in secret))
+            r["also"] = [a for a in r.get("also", []) if a not in t.get("private", {}) and a != t["address"]]
         except files.Bad as e:
             r = {"on": "unknown", "why": str(e)}
         r["page_title"] = r.pop("title", "")
@@ -655,7 +688,7 @@ def _look(urls, who, t, s, known=None, tell=True, had=()):
 
 
 def _terms(t):
-    return [*t["emails"], *t["phones"], *t["usernames"]]
+    return [*t["emails"], *t["phones"], *t["usernames"], *t.get("domains", [])]
 
 
 def _earlier(d, who, terms):
@@ -852,21 +885,6 @@ def add_page(url):
             mine["results"].append(row)
         _save(d)
     return row
-
-
-def mark(url, value):
-    if value not in ("", "me", "not"):
-        raise files.Bad("Choose About me or Not about me.")
-    with files._lock:
-        d = load()
-        if url not in {x["url"] for x in _rows(d["results"].get("mentions"))}:
-            raise files.Bad("That page is not in the list any more.")
-        d["marks"].pop(url, None)
-        if value:
-            d["marks"][url] = value
-        if value == "not":
-            d["added"] = [a for a in d["added"] if a["url"] != url]
-        _save(d)
 
 
 def page_settings(v):

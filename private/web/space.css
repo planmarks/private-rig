@@ -54,6 +54,37 @@ body.embed #qa > .hint { display:none; }
 .inc-settings label.check { display:flex; gap:10px; align-items:center; min-height:44px; } .inc-settings .hint { font-size:.88rem; margin:2px 0 6px; }
 .inc-settings h3 { margin:18px 0 0; } .inc-add { margin:12px 0 4px; } .inc-add input { flex:1 1 260px; min-width:0; }
 .inc-people { margin:0 0 14px; }
+/* Incognito's Details: one line per check until it is opened */
+.inc-details { padding:10px 22px; } .inc-details > summary { font-size:1.25rem; font-weight:650; }
+.inc-details > .inc-part { border-top:1px solid var(--line); padding-bottom:4px; } .inc-details > .inc-part[open] { padding-bottom:16px; }
+.inc-details .inc-part > summary { min-height:44px; padding:10px 0; font-size:1rem; margin:0; color:var(--ink); } .inc-part > summary .hint { float:right; font-size:.85rem; font-weight:400; margin:2px 0 0; }
+.inc-details .inc-row { padding:3px 0; min-height:0; font-size:.94rem; } .inc-details .inc-row small { font-size:.82rem; }
+.inc-details .inc-row button.small, .inc-details .inc-row a.inc-pill, .inc-details .inc-row .topic-bit button { min-height:30px; padding:1px 10px; font-size:.83rem; }
+[data-mark=not] > :first-child { opacity:.45; text-decoration:line-through; } [data-mark=me] { box-shadow:inset 3px 0 0 var(--good); padding-left:10px !important; }
+.dos-say { display:inline-flex; gap:4px; flex:none; } .dos-say .yes[aria-pressed=true] { background:var(--good); color:var(--on); border-color:transparent; } .dos-say .no[aria-pressed=true] { background:var(--bad); color:var(--on); border-color:transparent; }
+.dos-all { margin:4px 0 8px; } .inc-part, .inc-details, .dos, #inc-brokers { scroll-margin-top:96px; }
+/* the dossier */
+.dos-chips { margin:12px 0; } .dos-chips .chip { min-height:32px; padding:3px 12px; font-size:.86rem; } .dos-tools { margin:12px 0; }
+.dos-grid { display:grid; grid-template-columns:minmax(0,1fr) 270px; gap:16px; } .dos-frame { position:relative; border:1px solid var(--line); border-radius:18px; background:var(--card); overflow:hidden; }
+.dos-map { display:block; width:100%; height:520px; touch-action:none; cursor:grab; user-select:none; -webkit-user-select:none; } .dos-zoom { position:absolute; right:10px; bottom:10px; display:flex; gap:4px; }
+.dos-map line { stroke:var(--edge); stroke-opacity:.45; stroke-width:1.2; } .dos-map line.why { stroke:var(--main); stroke-opacity:.9; stroke-dasharray:5 4; stroke-width:1.6; }
+.dos-n { cursor:pointer; outline:none; --k:var(--main); } .dos-n circle { fill:var(--k); stroke:var(--solid); stroke-width:2; } .dos-n path { fill:none; stroke:var(--on); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.dos-n.k-me { --k:var(--ink); } .dos-n.k-me path { stroke:var(--solid); } .dos-n.k-leak { --k:var(--bad); } .dos-n.k-account, .dos-n.k-google { --k:var(--good); } .dos-n.k-page { --k:var(--soft); }
+.dos-n.k-page path { stroke:var(--solid); }
+.dos-n.open circle { fill:var(--solid); stroke:var(--k); stroke-dasharray:4 3; } .dos-n.open path { stroke:var(--k); }
+.dos-n text { fill:var(--ink); font-size:11px; text-anchor:middle; paint-order:stroke; stroke:var(--solid); stroke-width:3px; stroke-linejoin:round; display:none; }
+.dos-map.names .dos-n text, .dos-n.k-me text, .dos-n.k-name text, .dos-n.k-email text, .dos-n.k-user text, .dos-n.k-domain text, .dos-n.k-phone text, .dos-n.lit text, .dos-n:hover text, .dos-n:focus-visible text { display:block; }
+.dos-map.picked .dos-n:not(.lit), .dos-map.picked line:not(.lit) { opacity:.18; } .dos-n.sel > circle, .dos-n:focus-visible > circle { stroke:var(--ink); stroke-width:3.5; stroke-dasharray:none; }
+.dos-side { display:flex; flex-direction:column; align-items:flex-start; gap:6px; max-height:520px; overflow:auto; overflow-wrap:anywhere; font-size:.93rem; } .dos-side p { margin:0; } .dos-side b { margin-top:6px; }
+.dos-near { display:grid; gap:2px; } .dos-side button.link { text-align:left; font-size:.9rem; min-height:26px; padding:1px 0; }
+.dos-key { display:grid; gap:4px; font-size:.86rem; color:var(--soft); } .dos-key span::before { content:""; display:inline-block; width:12px; height:12px; margin-right:8px; border-radius:50%; vertical-align:-1px; border:2px solid var(--main); }
+.dos-key .full::before { background:var(--main); } .dos-key .open::before { border-style:dashed; } .dos-key .why::before { height:0; border-width:2px 0 0; border-style:dashed; border-radius:0; vertical-align:4px; }
+.dos progress { width:100%; height:8px; accent-color:var(--good); } .dos-left { margin:12px 0 4px; font-weight:600; } .dos h3 { margin:18px 0 4px; } .dos h3.lv1 { color:var(--bad); }
+.dos-task { border-top:1px solid var(--line); padding:0 0 4px; } .dos-task summary { display:flex; gap:12px; align-items:center; min-height:42px; padding:6px 0; margin:0; color:var(--ink); font-weight:550; } .dos-task input { flex:none; width:20px; height:20px; min-height:0; }
+.dos-task > :not(summary) { margin:4px 0 6px 32px; } .dos-task ul { padding-left:18px; } .dos-task summary:has(:checked) span { text-decoration:line-through; opacity:.6; }
+.dos-out { display:grid; grid-template-columns:minmax(120px,max-content) 1fr; gap:4px 18px; margin:6px 0; font-size:.93rem; } .dos-out dt { font-weight:600; } .dos-out dd { margin:0; color:var(--soft); overflow-wrap:anywhere; }
+.dos-photo { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin:6px 0 14px; } .dos-photo img { width:84px; height:84px; border-radius:50%; object-fit:cover; } .dos-photo input { width:auto; max-width:100%; }
+@media (max-width:820px) { .dos-grid { grid-template-columns:minmax(0,1fr); } .dos-map { height:380px; } .dos-side { max-height:none; } .inc-details { padding:10px 16px; } .inc-part > summary .hint { float:none; display:block; } }
 .inc-own { margin:12px 0; } .inc-own textarea { width:100%; margin-top:12px; } .inc-own .inc-row > span:first-child { font-size:.95rem; }
 .inc-page { align-items:flex-start; flex-wrap:wrap; } .inc-page-text { flex:1 1 340px; min-width:0; overflow-wrap:anywhere; } .inc-page-text small { display:block; } .inc-acts { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .inc-quote { margin:4px 0; padding-left:10px; border-left:3px solid var(--main); color:var(--ink); } .inc-also { color:var(--good) !important; } .inc-by { opacity:.8; }

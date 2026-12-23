@@ -14,7 +14,7 @@ const incUrl = (path, who = incPerson) => "/api/incognito" + path + (who ? (path
 const incFirst = (id = incPerson) => (incFamily.find((m) => m.id === id)?.name || "").split(" ")[0];
 function incYou(text, name = incFirst()) {  // "Pages that mention you" -> "Pages that mention Anna"
   if (!name) return text;
-  return text.replace(/\b(about|names?|mentions?|of|for) (you|me)\b/g, `$1 ${name}`).replace(/\b[Yy]our\b(?! own browser)/g, name + "'s").replace(/^Not me$/, "Not " + name).replace(/with Not me/, "with Not " + name).replace(/^About (you|me)$/, "About " + name).replace(/^✓ About me$/, "✓ About " + name);
+  return text.replace(/\b(about|names?|mentions?|of|for) (you|me)\b/g, `$1 ${name}`).replace(/\b[Yy]our\b(?! own browser)/g, name + "'s");
 }
 
 let incSocial = {};
@@ -29,13 +29,27 @@ async function showIncognito() {
   incFamily = d.family; incSocial = d.social_names;
   box.textContent = "";
   incLiveFeed(d.progress);
-  box.append(incTop(d), incLive.box, incTiles(d));
+  const dossier = dosPanel(d), charts = incCharts(d), all = el("details", undefined, "panel inc-details");
+  box.append(incTop(d), incLive.box, incTiles(d), dossier);
   incLiveTiles(d.progress);
-  const charts = incCharts(d);
   if (charts) box.append(charts);
-  for (const k of INC_ORDER) if (d.parts[k]) box.append(incPart(k, d.parts[k], d.results[k], d));
   box.append(incBrokers(d));
+  // every finding, folded away: one line per check until it is opened
+  all.id = "inc-details"; all.open = incShown.has("all") || !!incWaiting;
+  if (incWaiting) incShown.add("mentions");
+  all.ontoggle = () => { incShown[all.open ? "add" : "delete"]("all"); };
+  all.append(el("summary", "Details"));
+  for (const k of INC_ORDER) if (d.parts[k]) all.append(incPart(k, d.parts[k], d.results[k], d));
+  box.append(all);
   incPoll(d.progress.running);
+}
+
+const incShown = new Set();  // which parts of Details are open
+function incOpen(k) {  // open one check's findings and go there
+  incShown.add("all"); incShown.add(k);
+  $("inc-details").open = true;
+  const p = $("inc-" + k);
+  if (p) { p.open = true; p.scrollIntoView({ behavior: "smooth", block: "start" }); }
 }
 
 // ---------- top bar: what is checked, run, settings
@@ -321,7 +335,7 @@ function incTiles(d) {
     const done = !!r[k === "usernames" ? (r.usernames ? "usernames" : "accounts") : k];
     const t = el("button", undefined, "inc-tile");
     t.type = "button"; t.dataset.k = k;
-    t.onclick = () => $("inc-" + k)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    t.onclick = () => incOpen(k);
     t.append(el("span", incYou(label), "lab"), el("span", done ? incNum(v) : "–", "val"));
     t.append(el("span", done ? incYou(String(sub)) : "Not checked yet", "sub"));
     const key = k === "usernames" ? "accounts" : k;
@@ -390,6 +404,7 @@ function incCharts(d) {
   if (d.brokers.some((b) => b.status)) list.push(incChart("Data brokers", "Where you are with each company", incStack(d)));
   if (!list.length) return null;
   const p = el("div", undefined, "panel");
+  p.id = "inc-charts";
   const g = el("div", undefined, "inc-charts");
   g.append(...list);
   p.append(g);
@@ -465,12 +480,17 @@ function incStack(d) {  // one bar, a segment per status, with a legend: never c
 
 // ---------- the findings, one panel per check
 
+function incPartNote(k, d) {
+  const r = d.results[k], left = r ? dosLeft(k, d) : 0;
+  return !r ? "Not checked yet" : (left ? `${left} to look at · ` : "") + incWhen(r.time);
+}
 function incPart(k, name, r, d) {
-  const p = el("section", undefined, "panel inc-part"), head = el("div", undefined, "inc-head");
-  p.id = "inc-" + k;
-  const title = el("div");
-  title.append(el("h2", incYou(name)), el("p", r ? `Checked ${incWhen(r.time)}` : "Not checked yet", "hint"));
-  head.append(title, incSmall(r ? "Check again" : "Check now", async () => {
+  const p = el("details", undefined, "inc-part"), head = el("div", undefined, "inc-bar"), sum = el("summary");
+  p.id = "inc-" + k; p.open = incShown.has(k);
+  p.ontoggle = () => { incShown[p.open ? "add" : "delete"](k); };
+  sum.append(el("span", incYou(name)), el("span", incPartNote(k, d), "hint"));
+  p.append(sum);
+  head.append(incSmall(r ? "Check again" : "Check now", async () => {
     try { incStarted(await post(incUrl("/run"), { parts: [k] })); incLive.box.scrollIntoView({ behavior: "smooth", block: "center" }); }
     catch (e) { await question({ title: "Not started", text: e.message, ok: "OK" }); }
   }));
@@ -495,16 +515,16 @@ function incPart(k, name, r, d) {
   if (k === "passwords") {
     const bad = items.filter((x) => x.count > 0).sort((a, b) => b.count - a.count);
     p.append(el("p", bad.length ? `${bad.length} of ${items.length} passwords are in known leaks. Change them, and do not use them anywhere.` : `None of your ${items.length} passwords is in the known leaks.`, bad.length ? "error" : ""));
-    some(p, bad.map((x) => row(x.where, `Seen ${incNum(x.count)} times in leaks`)));
+    some(p, bad.map((x) => dosRow(row(x.where, `Seen ${incNum(x.count)} times in leaks`, dosButtons("password/" + x.where)), "password/" + x.where)));
   }
   if (k === "breaches") for (const x of items) {
     p.append(el("h3", `${x.email}: ${x.breaches.length ? x.breaches.length + " leaks" : "no known leaks"}`), el("p", "Source: " + x.source, "hint inc-src"));
     some(p, [...x.breaches].sort((a, b) => String(b.date).localeCompare(String(a.date)))
-      .map((b) => row(b.name + (b.domain ? ` (${b.domain})` : ""), [b.date, b.data.join(", ")].filter(Boolean).join(" · "), incTopic("leak/" + b.name, "Leak: " + b.name))));
+      .map((b) => dosRow(row(b.name + (b.domain ? ` (${b.domain})` : ""), [b.date, b.data.join(", ")].filter(Boolean).join(" · "), dosButtons("leak/" + b.name), incTopic("leak/" + b.name, "Leak: " + b.name)), "leak/" + b.name)));
   }
   if (k === "accounts") for (const x of items) {
     p.append(el("h3", x.email));
-    for (const a of x.accounts) p.append(row(a.site, (a.found === true ? "Found" : a.found === false ? "Not found" : "Not sure") + (a.count ? ` (${a.count})` : ""), ...(a.found === true ? [incTopic("account/" + a.url, a.site)] : []), incLink("Open", a.url)));
+    for (const a of x.accounts) p.append((a.found === true ? dosRow : (z) => z)(row(a.site, (a.found === true ? "Found" : a.found === false ? "Not found" : "Not sure") + (a.count ? ` (${a.count})` : ""), ...(a.found === true ? [dosButtons("account/" + a.url), incTopic("account/" + a.url, a.site)] : []), incLink("Open", a.url)), "account/" + a.url));
   }
   if (k === "usernames") for (const x of items) {
     const found = x.sites.filter((s) => s.found === true), unsure = x.sites.filter((s) => s.found === null);
@@ -512,7 +532,8 @@ function incPart(k, name, r, d) {
     p.append(el("p", "Checked with " + Object.entries(x.checked || {}).map(([k, v]) => `${k} (${v})`).join(", ") + ". Open each one: it may be someone else.", "hint inc-src"));
     for (const e of x.errors || []) p.append(el("p", e, "error"));
     const about = (s) => [`Found by ${(s.by || []).join(", ")}`, ...Object.entries(s.info || {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)].join(" · ");
-    some(p, found.map((s) => row(s.site, about(s), incTopic("account/" + s.url, s.site), incLink("Open", s.url))), 8);
+    if (found.length > 1) p.append(dosAll(found.map((s) => "account/" + s.url)));
+    some(p, found.map((s) => dosRow(row(s.site, about(s), dosButtons("account/" + s.url), incTopic("account/" + s.url, s.site), incLink("Open", s.url)), "account/" + s.url)), 8);
     const more = el("div", undefined, "inc-more");
     if (unsure.length) {
       const u = el("details");
@@ -533,7 +554,7 @@ function incPart(k, name, r, d) {
       x.last_edit && `Profile last changed: ${x.last_edit}`, `Maps: ${x.maps_reviews} reviews, ${x.maps_photos} photos`,
       x.calendar ? "Calendar is PUBLIC" : "Calendar not public", x.games ? "Has a Play Games profile" : "",
       x.services?.length ? "Services: " + x.services.join(", ") : ""].filter(Boolean).join(" · ");
-    p.append(row(x.email + (x.id ? ` (Google ID ${x.id})` : ""), facts, incTopic("google/" + x.email, "Google account: " + x.email), ...(x.maps ? [incLink("Maps profile", x.maps)] : [])));
+    p.append(dosRow(row(x.email + (x.id ? ` (Google ID ${x.id})` : ""), facts, dosButtons("google/" + x.email), incTopic("google/" + x.email, "Google account: " + x.email), ...(x.maps ? [incLink("Maps profile", x.maps)] : [])), "google/" + x.email));
   }
   if (k === "mentions") incPages(p, r, d);
   return p;
@@ -555,35 +576,31 @@ function incPages(p, r, d) {
   for (const g of Object.values(groups)) g.sort((a, b) => (b.also?.length || 0) - (a.also?.length || 0) || !!b.new - !!a.new || (b.date || "").localeCompare(a.date || ""));
   const n = groups.me.length + groups.yes.length, fresh = [...groups.me, ...groups.yes].filter((y) => y.new).length;
   if (r.late) p.append(el("p", r.late, "error"));
-  p.append(el("p", incYou(`${n} ${n === 1 ? "page names" : "pages name"} you${fresh ? `, ${fresh} new since the last check` : ""}. Each page was opened to see if your name is there. It can still be somebody with the same name: say so with Not me.`), "hint inc-src"));
-  const say = (y, value) => async () => {
-    try { await post(incUrl("/page"), { url: y.url, value }); await showIncognito(); $("inc-mentions").scrollIntoView({ block: "start" }); }
-    catch (e) { await question({ title: "Not saved", text: e.message, ok: "OK" }); }
-  };
+  p.append(el("p", incYou(`${n} ${n === 1 ? "page names" : "pages name"} you${fresh ? `, ${fresh} new since the last check` : ""}. Each page was opened to see if your name is there. It can still be somebody with the same name: mark it False then.`), "hint inc-src"));
   const line = (y) => {
     const x = el("div", undefined, "item inc-row inc-page"), t = el("div", undefined, "inc-page-text"), host = (() => { try { return new URL(y.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
     const head = el("span"); head.append(...(y.new ? [incBadge("bad", "New"), " "] : []), y.page_title || y.title || y.url);
     t.append(head, el("small", [host, incDate(y.date), INC_WHERE[y.where] && incYou("Your name is ") + INC_WHERE[y.where]].filter(Boolean).join(" · ")));
     if (y.quote || y.text) t.append(el("small", y.quote || y.text, "inc-quote"));
+    if (y.shows?.length) t.append(el("small", incYou("Shows your ") + y.shows.join(", "), "error"));
     if (y.also?.length) t.append(el("small", "Also on the page: " + y.also.join(", "), "inc-also"));
     if (d.marks[y.url] === "me" && y.on === "no") t.append(el("small", incYou("Your name was not found on this page.")));
     if (y.why && y.on === "unknown") t.append(el("small", y.why));
     t.append(el("small", /^(Added by you|Found earlier)$/.test(y.by[0]) ? y.by[0] : "Found with " + y.by.slice(0, 4).join(", "), "inc-by"));
-    const m = d.marks[y.url], acts = el("span", undefined, "inc-acts");
-    if (m) acts.append(incSmall(m === "me" ? incYou("✓ About me") : incYou("Not me") + ": undo", say(y, "")));
-    else acts.append(incSmall(incYou("About me"), say(y, "me")), incSmall(incYou("Not me"), say(y, "not")));
-    if (m !== "not") acts.append(incTopic("page/" + y.url, y.page_title || y.title || y.url));
+    const acts = el("span", undefined, "inc-acts");
+    acts.append(dosButtons("page/" + y.url));
+    if (d.marks[y.url] !== "not") acts.append(incTopic("page/" + y.url, y.page_title || y.title || y.url));
     acts.append(incLink("Open", y.url));
     x.append(t, acts);
-    return x;
+    return dosRow(x, "page/" + y.url);
   };
   const some = (box, rows, first) => {
     rows.slice(0, first).forEach((y) => box.append(line(y)));
     if (rows.length > first) box.append(incSmall(`Show all ${rows.length}`, (ev) => ev.currentTarget.replaceWith(...rows.slice(first).map(line))));
   };
-  if (groups.me.length) { p.append(el("h3", incYou("About you"))); some(p, groups.me, 10); }
+  if (groups.me.length) { p.append(el("h3", "Marked correct")); some(p, groups.me, 10); }
   if (groups.yes.length) { p.append(el("h3", incYou(groups.me.length ? "Your name is on these too" : "Your name is on these"))); some(p, groups.yes, 10); }
-  for (const [g, title] of [["unknown", "could not be checked, look yourself"], ["no", incYou("came up in the search, but do not name you or are gone")], ["not", incYou("you said are not about you")]]) {
+  for (const [g, title] of [["unknown", "could not be checked, look yourself"], ["no", incYou("came up in the search, but do not name you or are gone")], ["not", "you marked false"]]) {
     if (!groups[g].length) continue;
     const x = el("details"); x.append(el("summary", `${groups[g].length} ${groups[g].length === 1 ? "page" : "pages"} ${title}`)); some(x, groups[g], 20); p.append(x);
   }
@@ -713,7 +730,7 @@ function incAddPage() {  // a page you know of
   i.type = "url"; i.required = true; i.maxLength = 500; i.placeholder = incYou("https://… a page about you that is missing"); i.setAttribute("aria-label", incYou("Address of a page about you")); msg.setAttribute("role", "status");
   f.onsubmit = async (ev) => {
     ev.preventDefault(); b.disabled = true; msg.className = "hint"; msg.textContent = "Opening it…";
-    try { await post(incUrl("/page/add"), { url: i.value }); await showIncognito(); $("inc-mentions").scrollIntoView({ block: "start" }); }
+    try { await post(incUrl("/page/add"), { url: i.value }); await showIncognito(); incOpen("mentions"); }
     catch (e) { msg.textContent = e.message; msg.className = "error"; b.disabled = false; }
   };
   f.append(i, b, msg);
@@ -773,11 +790,11 @@ async function incLetter(kind) {
 // ---------- settings: folded away under the Settings button
 
 function incSettings(d) {  // two tabs: how checks are done, and the family
-  const p = el("div", undefined, "inc-settings"), bar = el("div", undefined, "chips"), views = { checks: incSettingsTab(d), family: incFamilyTab() }, tabs = {};
+  const p = el("div", undefined, "inc-settings"), bar = el("div", undefined, "chips"), views = { checks: incSettingsTab(d), details: dosDetailsTab(d), family: incFamilyTab() }, tabs = {};
   bar.setAttribute("role", "tablist");
   const show = (k) => { p.dataset.tab = k; for (const t in views) { views[t].hidden = t !== k; tabs[t].setAttribute("aria-selected", String(t === k)); tabs[t].setAttribute("aria-pressed", String(t === k)); } };
-  for (const [k, n] of [["checks", "Checks"], ["family", "Family"]]) { tabs[k] = btn(n, () => { show(k); incSetTab = k; }, "chip"); tabs[k].setAttribute("role", "tab"); bar.append(tabs[k]); }
-  p.append(bar, views.checks, views.family);
+  for (const [k, n] of [["checks", "Checks"], ["details", incPerson ? "Details of " + incFirst() : "My details"], ["family", "Family"]]) { tabs[k] = btn(n, () => { show(k); incSetTab = k; }, "chip"); tabs[k].setAttribute("role", "tab"); bar.append(tabs[k]); }
+  p.append(bar, views.checks, views.details, views.family);
   show(incSetTab || "checks");
   p.hidden = !incSetTab;
   return p;

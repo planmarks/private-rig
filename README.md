@@ -929,6 +929,31 @@ Hold the mouse on it to keep it there. Red is a leak, blue a public trace. Pages
 the log, not shown one by one again. Passwords are never shown, only where they are used. The live view is kept in memory only
 and folds to one line after My Space restarts; the results themselves are saved as before.
 
+### Correct or false, the dossier and the report
+Every finding has two buttons: **Correct** and **False**. A username that found many sites can be marked all at once. False hits
+stop counting and leave the dossier; click the same button again to undo. The findings are under **Details**, one line per check.
+
+- **Dossier > Map** draws the person, their details, and the accounts, leaks and pages each one led to. Filled circles are marked correct,
+  dashed ones are not looked at yet. Blue dashed lines are connections Incognito worked out itself: the same company in a leak and an
+  account, a profile that names another of your details or links to another account, an email and a username with the same name.
+  Click a circle for more, drag to move, hide kinds with the buttons above.
+- **Dossier > Report** uses only what you marked correct. It lists what to do, the most urgent first, with a box to tick, and what others
+  can find out. **Save as PDF (A4)** or **Open to print** gives the whole report on paper, with boxes to tick by hand.
+- Each person has their own. It is all worked out on this computer; nothing goes online.
+
+### More details for the search
+Incognito's **Settings > My details** (or the name of the family member you have chosen) holds more fields. All are optional.
+
+| Field | What it is used for | Sent online |
+|---|---|---|
+| Date of birth, national ID number, MAC addresses | Looked for on every page that is opened, so you see which page gives them away | No |
+| Domains | Searched for on other websites | Yes, to the search engines |
+| Place of birth | A word about the person | Yes, with the name |
+| Nationality, photo | Shown in the report and the dossier | No |
+
+They are kept in the same private file as the results, which is not encrypted like the password vault. Leave out what you do not want there.
+Pages that were read before are read again once after you change these.
+
 ### Checking for your family
 Incognito's **Settings > Family** holds the details of people you check for, up to 12: full name, emails, phone numbers, usernames, words about them,
 social media links and an address for the letters. They do not need an account. Ask them first; the form has a box for that.
@@ -961,7 +986,7 @@ narrow searches, opens each page found (up to 150 in one check) and looks for th
   DuckDuckGo next to a search, and bring the results back. Either press Ctrl+A and Ctrl+C on the results page and paste it into Incognito, or drag
   **Send to Incognito** to the bookmarks bar once and click it on each results page. Only the links and the words beside them are taken. Each page is
   then opened and checked. If you open My Space at another address (`localhost`, an IP number), drag the bookmark again from there.
-- **About me** also adds that site to the next searches. **Not me** hides a page of somebody with your name and stops counting it.
+- **Correct** also adds that site to the next searches. **False** hides a page of somebody with your name and stops counting it.
 - **Add a page**: paste the address of a page that is missing. It is read and kept with the others.
 - A name counts in small or big letters, without accents, with a middle name, as "Last, First" and with common endings ("Tamme", "Tammega").
 - A page that named you before stays in the list when a search does not show it. Pages are read again after 30 days.
@@ -971,14 +996,37 @@ narrow searches, opens each page found (up to 150 in one check) and looks for th
 ### GHunt sign-in
 
 GHunt needs a Google account to ask Google. Use a spare Google account, not your main one: GHunt keeps a key to that
-account in `/var/lib/local-ai-check`, and Google may limit accounts that are used this way. On the laptop, run:
+account in `/var/lib/local-ai-check`, and Google may limit accounts that are used this way. You do this once; it also covers your family.
+
+1. On the laptop, install the **GHunt Companion** extension: [Firefox](https://addons.mozilla.org/en-US/firefox/addon/ghunt-companion/) or
+   [Chrome](https://chrome.google.com/webstore/detail/ghunt-companion/dpdcofblfbmmnikcbmmiakkclocadjab). Best in a separate browser profile
+   where only the spare account is used.
+2. In a terminal, run this. If it asks for a password first, that is your Ubuntu password.
+
+   ```
+   sudo -u aicheck env HOME=/var/lib/local-ai-check /opt/local-ai/osint/ghunt/bin/ghunt login
+   ```
+
+3. Type `1` (listening mode) and press Enter. In the extension, choose the matching option and sign in with the spare account.
+4. It worked when the terminal shows the account's name and email, then "Cookies and osids generated !".
+5. In Incognito, choose **Check one part > Google accounts behind your emails**.
+
+The terminal shows secret keys while you sign in, so do not share a picture or copy of that window.
+
+| Problem | What to do |
+|---|---|
+| Option 1 keeps waiting | Ctrl+C, run it again and type `2`: copy the text from the extension and paste it into the terminal |
+| "The oauth_token may be expired" | Start again and finish the steps quickly |
+| "No such file" or "command not found" | GHunt is not installed. Run the installer again and look for a note about GHunt |
+| Incognito says the sign-in has run out | Run the same command again |
+
+To sign out and delete the saved key:
 
 ```
-sudo -u aicheck env HOME=/var/lib/local-ai-check /opt/local-ai/osint/ghunt/bin/ghunt login
+sudo -u aicheck env HOME=/var/lib/local-ai-check /opt/local-ai/osint/ghunt/bin/ghunt login --clean
 ```
 
-and follow GHunt's own steps (its browser extension "GHunt Companion" is the easiest). To sign out, run the same with
-`login --clean`. Without the sign-in, the Google check just says it is not signed in; everything else works.
+Without the sign-in, the Google check just says it is not signed in; everything else works.
 
 Limits: there is no free way to find which sites have your phone number, so phone numbers are only searched on the web.
 Usernames found on a site may belong to someone else. DuckDuckGo may ask for a human check; Incognito then waits once, stops and does not

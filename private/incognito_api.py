@@ -1,13 +1,13 @@
 """Web addresses for the password vault and the Incognito tab."""
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import business as biz
+from . import dossier, vault
 from . import incognito as inc
-from . import vault
 
 async def whose(person: str = ""):
     """?person= says whose details and results a request is about; without it, yours."""
@@ -85,7 +85,7 @@ def vault_lock(_: Nothing):
 def incognito():
     d = inc.load()
     t = inc.targets()
-    return {"targets": t, "queries": inc.queries(t), "parts": inc.parts(), "person": inc._person.get(), "family": inc.family(), "social_names": biz.SOCIAL, "results": d["results"], "progress": inc.progress(),
+    return {"targets": t, "queries": inc.queries(t), "parts": inc.parts(), "details": dossier.details(), "dossier": dossier.graph(d, t), "report": dossier.report(d, t), "person": inc._person.get(), "family": inc.family(), "social_names": biz.SOCIAL, "results": d["results"], "progress": inc.progress(),
             "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key")), "tools": d["settings"]["tools"],
                          "pages": d["settings"]["pages"], "search_key": bool(d["settings"].get("search_key"))},
             "marks": d["marks"], "plan": len(inc.searches(t, d["settings"]["pages"], d)),
@@ -181,10 +181,46 @@ class PageMark(BaseModel):
     value: str = Field("", max_length=5)
 
 
-@api.post("/incognito/page")
-def incognito_page(b: PageMark):
-    inc.mark(b.url, b.value)
+class Mark(BaseModel):
+    keys: list[Annotated[str, Field(max_length=600)]] = Field(min_length=1, max_length=2000)  # finding keys, see dossier.findings
+    value: Literal["", "me", "not"] = ""
+
+
+@api.post("/incognito/mark")
+def incognito_mark(b: Mark):
+    dossier.mark(b.keys, b.value)
     return {"ok": True}
+
+
+class Done(BaseModel):
+    key: str = Field(max_length=600)
+    done: bool = True
+
+
+@api.post("/incognito/done")
+def incognito_done(b: Done):
+    dossier.done(b.key, b.done)
+    return {"ok": True}
+
+
+@api.post("/incognito/report")
+def incognito_report():
+    return Response(dossier.make(inc.load()), media_type="application/pdf")
+
+
+class Details(BaseModel):
+    born: str = Field("", max_length=10)
+    birthplace: str = Field("", max_length=200)
+    nationality: str = Field("", max_length=200)
+    national_id: str = Field("", max_length=60)
+    domains: list[str] = Field([], max_length=50)
+    macs: list[str] = Field([], max_length=100)
+    photo: str = Field("", max_length=1_500_000)
+
+
+@api.post("/incognito/details")
+def incognito_details(b: Details):
+    return dossier.save_details(b.model_dump())
 
 
 @api.post("/incognito/page/add")

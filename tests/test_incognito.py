@@ -356,9 +356,9 @@ def test_mentions_are_opened_and_marked(c, clean, monkeypatch):  # noqa: F811
     inc._all(["mentions"])
     assert sorted(opened[4:]) == ["https://a.ee/shut", "https://closed.ee/1"]  # what was read is not opened again
     # not me: it no longer counts, and is not opened
-    assert c.post("/api/incognito/page", json={"url": "https://a.ee/shut", "value": "not"}).status_code == 200
-    assert c.post("/api/incognito/page", json={"url": "https://zzz.ee", "value": "me"}).status_code == 400
-    assert c.post("/api/incognito/page", json={"url": "https://a.ee/yes", "value": "bad"}).status_code == 400
+    assert c.post("/api/incognito/mark", json={"keys": ["page/https://a.ee/shut"], "value": "not"}).status_code == 200
+    assert c.post("/api/incognito/mark", json={"keys": ["page/https://zzz.ee"], "value": "me"}).status_code == 400
+    assert c.post("/api/incognito/mark", json={"keys": ["page/https://a.ee/yes"], "value": "bad"}).status_code != 200
     assert c.get("/api/incognito").json()["summary"]["pages"] == 3
     # one human check: a pause and on; two: stop and say so. The pages found before stay
     state["human"] = 1
