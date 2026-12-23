@@ -2,7 +2,7 @@
 // Incognito's forgotten accounts: which websites have written to you, read from a copy of your mailbox. The file is read here in
 // the browser: the list of senders and the text of a few mails about each account go to My Space on this computer, nothing goes
 // further. Loaded after letters.js. Names start with mbx.
-const mbx = { stop: false, busy: false, note: "", bad: false };
+const mbx = { stop: false, busy: false, note: "", bad: false, part: 0, who: "" };
 const MBX_WHY = [  // what a subject line says about the sender: an account, or only an order
   ["welcome", /\bwelcome\b|tere tulemast|thank(s| you) for (registering|signing up|joining|creating)|(account|registration|sign.?up).{0,30}(created|complete|successful|activated)|konto (on )?(loodud|aktiveeritud)|registreerimi|добро пожаловать|регистраци|willkommen|tervetuloa|välkommen|bienvenue/i],
   ["confirm", /(verify|confirm|activate|validate).{0,40}(e-?mail|account|address|registration|sign.?up)|(e-?mail|account).{0,20}(verification|confirmation|activation)|verification code|kinnita.{0,40}(e-?post|konto|aadress|registreeri)|подтверд/i],
@@ -119,7 +119,7 @@ async function mbxRead(file, emails, say) {  // a mailbox of any size, a few meg
     if (want.sub) try { nwsBody(want.sub, want.day, ...parts); } catch { /* no link then */ }
     want = null;
   };
-  if (!/^\uFEFF?\s*From \S/.test(await file.slice(0, 2000).text())) throw new Error("That is not a mailbox file. It should end with .mbox. If you have a .zip file, unpack it first.");
+  if (!/^\uFEFF?\s*From \S/.test(await file.slice(0, 2000).text())) throw new Error("That is not a mailbox file. It should end with .mbox or .eml. If you have a .zip file, unpack it first.");
   for (let at = 0; at < file.size; at += STEP) {
     if (mbx.stop) return null;
     const next = new Uint8Array(await file.slice(at, at + STEP).arrayBuffer()), buf = new Uint8Array(rest.length + next.length), end = at + STEP >= file.size;
@@ -147,11 +147,11 @@ async function mbxRead(file, emails, say) {  // a mailbox of any size, a few meg
     await new Promise((r) => setTimeout(r));
   }
   close();
-  return { mails, subs: nwsList(subs), kept: [...found.values()].flatMap((x) => x.mails.map((m) => ({ host: x.host.slice(0, 200), ...m }))), items: [...found.values()].sort((a, b) => b.why.size - a.why.size || b.n - a.n).slice(0, 20000).map(({ mails: _, ...x }) => ({ ...x, name: x.name.slice(0, 200), host: x.host.slice(0, 200), why: [...x.why], to: [...x.to].slice(0, 50) })) };
+  return { mails, owner: nwsOwner(subs), subs: nwsList(subs), kept: [...found.values()].flatMap((x) => x.mails.map((m) => ({ host: x.host.slice(0, 200), ...m }))), items: [...found.values()].sort((a, b) => b.why.size - a.why.size || b.n - a.n).slice(0, 20000).map(({ mails: _, ...x }) => ({ ...x, name: x.name.slice(0, 200), host: x.host.slice(0, 200), why: [...x.why], to: [...x.to].slice(0, 50) })) };
 }
 
-async function mbxSend(got, who) {  // the list of senders, then the mails in pieces that are not too large for one request
-  const s = await post(incUrl("/mailbox", who), { items: got.items, mails: got.mails });
+async function mbxSend(got, who, f) {  // the list of senders, then the mails in pieces that are not too large for one request
+  const s = await post(incUrl("/mailbox", who), { items: got.items, mails: got.mails, name: f.name.slice(0, 200), size: f.size, owner: got.owner });
   let more = {};
   for (let i = 0; i < got.kept.length;) {
     const some = []; let size = 0;
@@ -196,34 +196,76 @@ function mbxUsers(d, r) {  // new usernames from the mails: only a correct one g
   if (rows.length > 10) out.push(incSmall(`Show all ${rows.length}`, (ev) => ev.currentTarget.replaceWith(...rows.slice(10))));
   return out;
 }
+// ---------- choosing files, here and under Newsletters: both show how far the reading is
+function mbxStatus() {
+  const box = el("div", undefined, "mbx-status"), prog = el("progress"), state = el("p"), stop = incSmall("Stop", () => { mbx.stop = true; });
+  prog.max = 1; prog.setAttribute("aria-label", "How far the mailboxes are read"); state.setAttribute("role", "status");
+  box.tell = () => {
+    const mine = mbx.busy || mbx.who === incPerson;
+    box.hidden = !mbx.note || !mine; prog.hidden = stop.hidden = !mbx.busy; prog.value = mbx.part; state.textContent = mine ? mbx.note : ""; state.className = mbx.busy ? "hint" : mbx.bad ? "error" : "hh-said";
+  };
+  box.append(prog, state, stop); box.tell();
+  return box;
+}
+function mbxTell(note, part = mbx.part) {
+  mbx.note = note; mbx.part = part;
+  document.querySelectorAll(".mbx-status").forEach((x) => x.tell()); document.querySelectorAll(".mbx-pick").forEach((x) => { x.disabled = mbx.busy; });
+}
+function mbxPick(label, cls = "main") {
+  const file = el("input"), b = incSmall(label, () => file.click(), cls + " mbx-pick");
+  file.type = "file"; file.multiple = true; file.hidden = true; file.setAttribute("aria-label", "Mailbox files"); b.disabled = mbx.busy;
+  file.onchange = () => { const all = [...file.files]; file.value = ""; if (all.length) mbxTake(all); };
+  return [b, file];
+}
+function mbxBoxes(r) {  // which mailboxes are in the lists
+  if (!r?.boxes?.length) return [];
+  const x = el("details"), ul = el("ul");
+  for (const b of r.boxes) ul.append(el("li", [b.owner || b.name || "An earlier mailbox", b.owner && b.name, `${incNum(b.mails)} mails`, "read " + dosDay(b.time)].filter(Boolean).join(" · ")));
+  x.append(el("summary", `${hhMany(r.boxes.length, "mailbox", "mailboxes")} read so far`), ul);
+  return [x];
+}
+function mbxFiles(all) {  // single mails (.eml) are read together, as one mailbox
+  const one = all.filter((f) => /\.eml$/i.test(f.name)), rest = all.filter((f) => !one.includes(f)).map((f) => ({ name: f.name, size: f.size, data: f }));
+  if (one.length) { const data = new Blob(one.flatMap((f) => ["From eml 00:00\r\n", f, "\r\n\r\n"])); rest.push({ name: hhMany(one.length, "single mail"), size: data.size, data }); }
+  return rest;
+}
+async function mbxTake(chosen) {  // one file after another. What was read of the others stays if one cannot be read
+  if (mbx.busy) return;
+  const who = incPerson, emails = dos.d.targets.emails, all = mbxFiles(chosen), bad = [], size = all.reduce((n, f) => n + f.size, 0) || 1;
+  let before = 0, mails = 0, read = 0, s = null;
+  Object.assign(mbx, { busy: true, stop: false, bad: false, who }); mbxTell("Reading…", 0);
+  for (const [i, f] of all.entries()) {
+    const which = all.length > 1 ? `File ${i + 1} of ${all.length}, ${f.name}: ` : "";
+    try {
+      const got = await mbxRead(f.data, emails, (part, n) => mbxTell(`${which}${Math.round(part * 100)}% read, ${incNum(n)} mails so far. Keep this page open.`, (before + part * f.size) / size));
+      if (!got) break;
+      mbxTell(`${which}saving…`);
+      s = { ...s, ...await mbxSend(got, who, f) }; mails += got.mails; read++;
+    } catch (e) { bad.push(all.length > 1 ? `${f.name}: ${e.message}` : e.message); }
+    before += f.size;
+  }
+  const more = s && [s.users && hhMany(s.users, "new username"), s.emails && hhMany(s.emails, "email address", "email addresses") + " not in the settings"].filter(Boolean).join(" and ");
+  mbx.busy = false; mbx.bad = !read && !!bad.length;
+  mbxTell([mbx.stop ? `Stopped.${read ? "" : " Nothing was saved."}` : read ? "Finished." : "", read && `${hhMany(read, "mailbox", "mailboxes")} with ${incNum(mails)} mails read.`,
+    s && `In all your mailboxes together: ${hhMany(s.sure, "website")} with an account and ${hhMany(s.subs, "subscription")} you can leave.`, more && `Also ${more}: look in the Dossier.`,
+    bad.length && `Not read: ${bad.join(" ")}`, read && !mbx.stop && "You can delete the files that were read: they hold all your mail."].filter(Boolean).join(" "));
+  if (who === incPerson && tab === "incognito") { await dosFresh(); $("inc-mailbox")?.replaceWith(mbxPanel(dos.d)); nwsLoad(); }
+}
 function mbxPanel(d) {
   const p = el("section", undefined, "panel hh"), r = d.results.mailbox, head = el("div", undefined, "inc-head"), title = el("div"), bar = el("div", undefined, "inc-bar");
   p.id = "inc-mailbox";
   title.append(el("h2", "Forgotten accounts"), el("p", r ? `${hhMany(r.items.filter((x) => x.sure).length, "website")} where ${incPerson ? incFirst() + " has" : "you have"} or had an account. Read on ${dosDay(r.time)} from ${incNum(r.mails)} mails.`
     : incYou("Which websites have written to you over the years? Your old mail knows."), "hint"));
-  const file = el("input"), state = el("p", mbx.note, mbx.bad ? "error" : "hh-said"), prog = el("progress"), stop = incSmall("Stop", () => { mbx.stop = true; });
-  file.type = "file"; file.hidden = true; file.setAttribute("aria-label", "Mailbox file"); state.setAttribute("role", "status"); state.hidden = !mbx.note; prog.hidden = stop.hidden = true; prog.max = 1; prog.setAttribute("aria-label", "How far the mailbox is read");
-  const pick = incSmall(r ? "Read another mailbox" : "Choose the mailbox file", () => file.click(), "main");
-  file.onchange = async () => {
-    const f = file.files[0], who = incPerson; file.value = "";
-    if (!f || mbx.busy) return;
-    mbx.busy = true; mbx.stop = mbx.bad = false; pick.disabled = true; prog.hidden = stop.hidden = state.hidden = false; state.className = "hint"; state.textContent = "Reading…";
-    try {
-      const got = await mbxRead(f, d.targets.emails, (part, n) => { prog.value = part; state.textContent = `Reading, ${Math.round(part * 100)}%. ${incNum(n)} mails so far. Keep this page open.`; });
-      if (got) { const s = await mbxSend(got, who); mbx.note = `Finished. ${incNum(got.mails)} mails read, ${hhMany(s.sure, "website")} with an account, ${hhMany(got.subs.length, "subscription")} you can leave.${s.users || s.emails ? ` In the mails: ${[s.users && hhMany(s.users, "new username"), s.emails && hhMany(s.emails, "email address", "email addresses") + " that " + (s.emails === 1 ? "is" : "are") + " not in the settings"].filter(Boolean).join(" and ")}. Look at them in the Dossier.` : ""} You can delete the mailbox file now: it holds all your mail.`; } else mbx.note = "Stopped. Nothing was saved.";
-    } catch (e) { mbx.note = e.message; mbx.bad = true; }
-    mbx.busy = false;
-    if (who === incPerson && tab === "incognito") { await dosFresh(); $("inc-mailbox")?.replaceWith(mbxPanel(dos.d)); nwsLoad(); }
-  };
-  pick.id = "mbx-pick"; bar.append(pick, stop, file);
+  bar.append(...mbxPick(r ? "Add more mailboxes" : "Choose mailbox files"));
   if (r) bar.append(incSmall("Clear this list", async () => {
     if (!await question({ title: "Clear the list?", text: "The list of senders and the saved mails are deleted, and usernames found in them leave the dossier. Your marks stay, and you can read the mailbox again.", ok: "Clear", danger: true })) return;
     try { await post(incUrl("/mailbox/clear"), {}); mbx.note = ""; await dosFresh(); $("inc-mailbox")?.replaceWith(mbxPanel(dos.d)); } catch (e) { await question({ title: "Not cleared", text: e.message, ok: "OK" }); }
   }));
-  head.append(title, bar); p.append(head, prog, state);
+  head.append(title, bar); p.append(head, mbxStatus(), ...mbxBoxes(r));
   const how = el("details"), ol = el("ol"); how.append(el("summary", "How to get the mailbox file"), ol);
-  const g = el("li", "Gmail: open "); g.append(incLink("Google Takeout", "https://takeout.google.com/"), " and choose only Mail. Google sends a link when it is ready, which can take hours. Unpack the .zip and choose the file that ends with .mbox.");
+  const g = el("li", "Gmail: open "); g.append(incLink("Google Takeout", "https://takeout.google.com/"), " and choose only Mail. Google sends a link when it is ready, which can take hours. Unpack the .zip and choose the file that ends with .mbox. If there are several, choose them all together.");
   ol.append(g, el("li", "Outlook, Apple Mail and others: add the account to the free program Thunderbird. It keeps each folder as a mailbox file without an ending; its Help menu, Troubleshooting Information, shows the profile folder. Choose the file named INBOX."),
+    el("li", "Several mail accounts: choose all files at once with Ctrl, or add them one after another. The lists are joined, and what you tagged stays."),
     el("li", "The file is read in this browser. The names of the websites, dates and numbers are saved, and up to 4 mails about each account so you can read them: the welcome and the confirmation first. They stay on this computer, not encrypted. Clear this list deletes them."));
   how.open = !r; p.append(how);
   if (!r) return p;

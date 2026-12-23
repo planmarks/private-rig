@@ -1042,7 +1042,9 @@ wrote about a password or a sign-in. The longest silent ones come first.
 1. Gmail: open [takeout.google.com](https://takeout.google.com/), press **Deselect all**, tick only **Mail**, and create the export. The link can take hours.
    Other mail: add the account to Thunderbird, which keeps each folder as a mailbox file.
 2. Unpack the `.zip`. The file ends with `.mbox`.
-3. In Incognito press **Choose the mailbox file**. Large mailboxes are fine; keep the page open until it says **Finished**.
+3. In Incognito press **Choose mailbox files**. Large mailboxes are fine; keep the page open until it says **Finished**. If you have several mail accounts, choose
+   all files at once with Ctrl, or press **Add more mailboxes** later, here or under **Newsletters**. The lists are joined, your marks and tags stay, and
+   **mailboxes read so far** shows which ones are in. Single mails (`.eml`) work too; many of them can be chosen together.
 4. Press **Read mails** next to a website to see what it wrote: the sender's full address, the subject and the text.
 5. Mark what is still yours as **Correct**, and use **Deletion letter**, or delete the account on the site itself.
 6. Under **Usernames found in these mails**, mark your own as **Correct**. Only those go to the dossier and the report, connected to their websites.
@@ -1061,7 +1063,8 @@ wrote about a password or a sign-in. The longest silent ones come first.
 When the mailbox file is read under **Forgotten accounts**, Incognito also lists every sender that lets you unsubscribe, below it under **Newsletters**. A list read before this
 was added has none, so read the mailbox once more.
 
-1. Tag each sender **Keep** or **Unwanted**. With the search box you can tag all senders that fit at once.
+1. Tag each sender **Keep** or **Unwanted**. With the search box you can tag all senders that fit at once. After several mailboxes, the list next to it shows one of your
+   addresses at a time.
 2. Press **Unsubscribe from all unwanted**, or the button next to one sender.
 3. Go through what is left under **Unwanted**: open the page or send the mail, then press **I did it**.
 

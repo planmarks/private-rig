@@ -118,7 +118,14 @@ def own():
     return {site(d) for d in company.domains()} if not inc._person.get() else set()
 
 
-def add(rows, total):
+def _boxes(was, total, name, size, owner):
+    """The mailboxes read so far. The same file again takes the place of its first reading."""
+    rows = was.get("boxes") or ([{"name": "", "size": 0, "owner": "", "mails": was["mails"], "time": was["time"]}] if was.get("mails") else [])
+    new = {"name": biz.line(name, 120), "size": size, "owner": owner if EMAIL.fullmatch(owner) else "", "mails": total, "time": time.time()}
+    return [x for x in rows if (x["name"], x["size"]) != (new["name"], size) and not (not x["name"] and x["mails"] == total)][-49:] + [new]
+
+
+def add(rows, total, name="", size=0, owner=""):
     """Adds what one mailbox showed to the list. Reading the same mailbox twice changes nothing."""
     mine, emails = own(), inc.targets()["emails"]
     with files._lock:
@@ -146,7 +153,8 @@ def add(rows, total):
             x["sure"] = bool(SURE & set(x["why"]))
             old[host] = x
         items = sorted(old.values(), key=lambda x: (not x["sure"], x["last"]))[:3000]
-        d["results"]["mailbox"] = {"time": time.time(), "mails": total, "items": items}
+        boxes = _boxes(d["results"].get("mailbox") or {}, total, name, size, owner)
+        d["results"]["mailbox"] = {"time": time.time(), "mails": sum(x["mails"] for x in boxes), "boxes": boxes, "items": items}
         inc._save(d)
     return {"sites": len(seen), "sure": sum(1 for x in items if x["sure"])}
 

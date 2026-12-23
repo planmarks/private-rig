@@ -157,3 +157,26 @@ def test_mails_are_parsed_without_their_styles():
     web = Path(__file__).resolve().parent.parent / "private" / "web"
     used = {f.name: f.read_text(encoding="utf-8").count("new DOMParser()") for f in web.glob("*.js")}
     assert {k: n for k, n in used.items() if n} == {"mailbox.js": 1}  # only in mbxDoc, which takes the styles out
+
+
+def test_several_mailboxes(kim):
+    def read(mails, **k):
+        return kim.post("/api/incognito/mailbox", json={"items": [], "mails": mails, **k})
+
+    def boxes():
+        r = kim.get("/api/incognito").json()["results"]["mailbox"]
+        return r["mails"], [(x["name"], x["owner"], x["mails"]) for x in r["boxes"]]
+    with files._lock:  # a list from before mailboxes were counted one by one
+        d = inc.load()
+        d["results"]["mailbox"] = {"time": 5, "mails": 100, "items": []}
+        inc._save(d)
+    read(200, name="Mail.mbox", size=7, owner="two@y.com")
+    assert boxes() == (300, [("", "", 100), ("Mail.mbox", "two@y.com", 200)])
+    read(100, name="Mail.mbox", size=9, owner="kim@x.ee")  # the old one once more, now with its name
+    read(200, name="Mail.mbox", size=7, owner="not an address")
+    assert boxes() == (300, [("Mail.mbox", "kim@x.ee", 100), ("Mail.mbox", "", 200)])
+    post(kim, items=[sub(**ONE)])
+    k = items(kim)["news@shop.example"]["id"]
+    post(kim, "/tag", ids=[k], tag="keep")
+    assert post(kim, items=[sub("b@other.example", to="two@y.com", **ONE)]).json() == {"subs": 2}
+    assert items(kim)["news@shop.example"]["tag"] == "keep" and items(kim)["b@other.example"]["to"] == "two@y.com"

@@ -356,11 +356,14 @@ class Sender(BaseModel):
 class Senders(BaseModel):
     items: list[Sender] = Field(max_length=20_000)
     mails: int = Field(ge=0, le=1_000_000_000)
+    name: str = Field("", max_length=200)  # of the file, to tell several mailboxes apart
+    size: int = Field(0, ge=0, le=10**13)
+    owner: str = Field("", max_length=320)
 
 
 @api.post("/incognito/mailbox")
 def incognito_mailbox(b: Senders):
-    return mailbox.add([x.model_dump() for x in b.items], b.mails)
+    return mailbox.add([x.model_dump() for x in b.items], b.mails, b.name, b.size, b.owner)
 
 
 class Mail(BaseModel):
