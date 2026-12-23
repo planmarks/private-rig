@@ -18,6 +18,7 @@ MAIL = {"inforegister": "andmekaitse@ir.ee", "ekrediidiinfo": "andmekaitse@credi
 COMPLAIN = "https://www.aki.ee/meist/vota-uhendust/kaebus-isikuandmete-kaitse-asjas"  # Estonia's Data Protection Inspectorate
 KINDS = {"erase": "Removal letter", "access": "Ask what they have", "remind": "Reminder", "complain": "Complaint"}
 PATIENCE = 14  # days after the reminder; our own choice, no law sets it
+DOMAIN = re.compile(r"([a-z0-9-]+\.)+[a-z][a-z0-9-]+", re.I)
 ADDRESS = re.compile(r"[^@\s<>,;?&]+@[^@\s<>,;?&]+\.[A-Za-z]{2,}")
 
 
@@ -127,15 +128,35 @@ SUBJECTS = {"en": {"erase": "Request to delete my personal data", "access": "Req
                    "complain": "Kaebus isikuandmete kaitse asjas"}}
 
 
-def letter(kind, bid="", lang="", show=None, found=""):
-    """{to, subject, body, lang, choices, company, form, kind}. show: the details to put in; None is the usual ones."""
+def _leak(name):
+    """A leak that the last check found your emails in: {name, domain, date, data, emails}. Lists that belong to no company cannot be asked."""
+    rows = [(x["email"], b) for x in (inc.load()["results"].get("breaches") or {}).get("items", []) for b in x.get("breaches", []) if b["name"] == name]
+    if not rows or not DOMAIN.fullmatch(str(rows[0][1].get("domain") or "")):
+        raise files.Bad("There is no company to ask about this leak.")
+    b = rows[0][1]
+    day = str(b.get("date") or "")
+    return {"name": name, "domain": b["domain"].lower(), "data": b.get("data") or [], "emails": {e for e, _ in rows},
+            "date": "/".join(reversed(day.split("-"))) if re.fullmatch(r"\d{4}-\d\d-\d\d", day) else day[:20]}
+
+
+def letter(kind, bid="", lang="", show=None, found="", leak=""):
+    """{to, subject, body, lang, choices, company, form, kind}. show: the details to put in; None is the usual ones.
+    leak: ask the company of this leak what it lost about you."""
+    k = _leak(leak) if leak else None
+    if k and (bid or kind != "access"):
+        raise files.Bad("Unknown company or letter.")
     b = next((x for x in brokers() if x["id"] == bid), None)
     if kind not in KINDS or (bid and not b) or (not b and kind in ("remind", "complain")):
         raise files.Bad("Unknown company or letter.")
     t = inc.targets()
     name = t["name"]
-    lang = "et" if kind == "complain" else lang if lang in LABELS else "et" if b and b["where"] == "Estonia" else "en"
+    lang = "et" if kind == "complain" else lang if lang in LABELS else "et" if (b and b["where"] == "Estonia") or (k and k["domain"].endswith(".ee")) else "en"
     have = choices(t)
+    if k:  # only the emails that were in the leak: the company need not learn the others
+        for e in sorted(k["emails"] - {c["value"] for c in have}):
+            have.append({"kind": "email", "value": e, "on": True})
+        for c in have:
+            c["on"] = c["kind"] == "name" or c["value"] in k["emails"]
     on = [c for c in have if (c["on"] if show is None else c["value"] in show)]
     for c in have:
         c["on"] = c in on
@@ -144,6 +165,8 @@ def letter(kind, bid="", lang="", show=None, found=""):
     first = _asked(b) if b else {"kind": "erase", "time": 0}
     et, day = lang == "et", (_dot if lang == "et" else _day)(first["time"])
     subject = SUBJECTS[lang][kind].format(day=day)
+    if k:
+        subject = f"{k['name']} andmeleke: taotlus isikuandmetega tutvumiseks" if et else f"{k['name']} data breach: request for access to my personal data"
     if kind == "complain":
         body = _complaint(b, first, who, found, name)
     elif et:
@@ -156,6 +179,11 @@ def letter(kind, bid="", lang="", show=None, found=""):
                 "remind": f"Saatsin teile {day} taotluse " + ("oma isikuandmetega tutvumiseks (IKÜM artikkel 15)" if first["kind"] == "access" else "oma isikuandmete kustutamiseks (IKÜM artikkel 17)") +
                           f". IKÜM artikli 12 lõike 3 järgi tuleb vastata ühe kuu jooksul. Ma ei ole vastust saanud.\n\nPalun vastake taotlusele {PATIENCE} päeva jooksul. "
                           "Kui vastust ei tule, esitan kaebuse Andmekaitse Inspektsioonile."}[kind]
+        if k:
+            what = (f"Minu e-posti aadress on teadaolevas andmelekkes, mis puudutab teie teenust {k['name']} ({k['domain']})" + (f", lekke kuupäev {k['date'].replace('/', '.')}" if k["date"] else "") + "." +
+                    (f" Avalike andmete järgi lekkisid: {', '.join(k['data'])}." if k["data"] else "") + "\n\n" + what +
+                    "\n\nPalun vastake ka järgmistele küsimustele:\n- Millised minu andmed täpselt lekkisid?\n- Millal leke toimus ja millal te sellest teada saite?\n"
+                    "- Kui lekkis minu parool, siis kuidas see oli kaitstud (näiteks millise räsialgoritmiga)?\n- Kas teatasite lekkest järelevalveasutusele ja mida olete pärast seda teinud?")
         body = ("Tere\n\n" + what + (f"\n\nTaotlus puudutab eelkõige järgmisi andmeid:\n{found}" if found else "") + (f"\n\nMinu leidmiseks oma andmetest kasutage palun neid andmeid:\n{who}" if who else "") +
                 "\n\nPalun kasutage siin esitatud andmeid ainult selle taotluse täitmiseks." + ("" if kind == "remind" else " Ootan vastust ühe kuu jooksul (IKÜM artikli 12 lõige 3).") +
                 f"\n\nLugupidamisega\n{name}")
@@ -168,11 +196,16 @@ def letter(kind, bid="", lang="", show=None, found=""):
                 "remind": f"On {day} I sent you a request to " + ("see the personal data you hold about me (Article 15 of the GDPR)" if first["kind"] == "access" else "delete my personal data (Article 17 of the GDPR)") +
                           f". Article 12(3) requires an answer within one month. I have not received one.\n\nPlease answer my request within {PATIENCE} days. "
                           "If you do not, I will complain to the data protection authority."}[kind]
+        if k:
+            what = (f"My email address is in a known data breach of your service {k['name']} ({k['domain']})" + (f", dated {k['date']}" if k["date"] else "") + "." +
+                    (f" According to public sources, these kinds of data leaked: {', '.join(k['data'])}." if k["data"] else "") + "\n\n" + what +
+                    "\n\nPlease also answer these questions:\n- Exactly which of my data was in the breach?\n- When did the breach happen, and when did you learn of it?\n"
+                    "- If my password was in it, how was it protected (for example, with which hashing method)?\n- Did you report the breach to the supervisory authority, and what have you done since?")
         body = ("Hello,\n\n" + what + (f"\n\nMy request is above all about this:\n{found}" if found else "") + (f"\n\nTo find me in your records, please use these details:\n{who}" if who else "") +
                 "\n\nPlease use the details in this letter only to handle this request." + ("" if kind == "remind" else " Please answer within one month, as Article 12(3) requires.") + f"\n\nKind regards,\n{name}")
     to = "" if kind == "complain" or not b else b["to"]
-    return {"kind": kind, "title": KINDS[kind], "company": b["name"] if b else "", "to": to, "subject": subject, "body": body, "lang": lang, "choices": have,
-            "form": COMPLAIN if kind == "complain" else (b["removal"] or b["site"]) if b else ""}
+    return {"kind": kind, "title": KINDS[kind], "company": b["name"] if b else k["name"] if k else "", "to": to, "subject": subject, "body": body, "lang": lang, "choices": have,
+            "form": COMPLAIN if kind == "complain" else (b["removal"] or b["site"]) if b else "https://" + k["domain"] if k else ""}
 
 
 def _complaint(b, first, who, found, name):

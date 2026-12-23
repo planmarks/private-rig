@@ -944,8 +944,12 @@ map and the to-do list, and stays in the report under **Removed** with the date.
 engine still lists it. Leaks and leaked passwords do not have the button, because what has leaked cannot be taken back.
 
 Incognito does not show the leaked data itself. The free services tell which kinds of data leaked, not the data, and the stolen files are not downloaded.
-To learn which of your passwords leaked, put them in the password vault and run **Passwords in leaks**. To learn exactly what a company lost about you,
-use **Letter to another website** and choose **Ask what they have**.
+To learn which of your passwords leaked, put them in the password vault and run **Passwords in leaks**.
+
+To learn exactly what a company lost about you, press **Ask what leaked** next to the leak, on the map or in the report. The letter names the breach, asks for
+a copy of your data (Article 15 of the GDPR) and asks which of it leaked and how passwords were protected. Only your name and the emails that were in that
+leak are ticked. Find the company's privacy address on its website, write it in, and send the letter from your own mail program. The deadline of these
+letters is not counted by Incognito. Leaks that are lists from many places have no button, because there is no company to ask.
 
 - **Dossier > Map** draws the person, their details, and the accounts, leaks and pages each one led to. Filled circles are marked correct,
   dashed ones are not looked at yet. Blue dashed lines are connections Incognito worked out itself: the same company in a leak and an

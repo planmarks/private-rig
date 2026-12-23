@@ -225,7 +225,7 @@ function dosSide(side, x, near, names, pick, g) {
   say([x.host, incDate(x.date) || String(x.date || "").slice(0, 4)].filter(Boolean).join(" · ")); say(x.sub && x.sub.length > 260 ? x.sub.slice(0, 259) + "…" : x.sub);
   if (x.shows?.length) side.append(el("p", "Shows " + (incPerson ? incFirst() + "'s " : "your ") + x.shows.join(", "), "error"));
   if (x.kind in INC_FOUND) {
-    const acts = el("div", undefined, "inc-bar"); acts.append(dosButtons(x.id)); if (x.url) acts.append(incLink("Open", x.url)); side.append(acts);
+    const acts = el("div", undefined, "inc-bar"); acts.append(dosButtons(x.id)); if (x.kind === "leak") acts.append(...ltrLeak(x.title, x.host)); if (x.url) acts.append(incLink("Open", x.url)); side.append(acts);
   }
   if (!near.length) return;
   side.append(el("b", `Connected to ${near.length}`));
@@ -301,6 +301,7 @@ function dosTask(a) {
   if (a.url) acts.append(incLink("Open", a.url));
   const firm = a.key.startsWith("broker/") && dos.d.brokers.find((b) => b.id === a.key.split("/")[1]);
   if (firm) acts.append(incSmall(a.key.endsWith("/complain") ? "Write the complaint" : a.key.endsWith("/late") ? "Write the reminder" : "Write the letter", () => ltrWrite(firm.status === "asked" ? firm.next || "remind" : "erase", firm)));
+  if (a.key.startsWith("leak/")) acts.append(...ltrLeak(a.key.slice(5), dos.d.dossier.nodes.find((x) => x.id === a.key)?.host));
   if (/^(back\/)?page\//.test(a.key)) acts.append(incSmall("Removal letter", () => ltrWrite("erase", null, a.url)));
   if (acts.childNodes.length) x.append(acts);
   return x;

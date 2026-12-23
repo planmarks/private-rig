@@ -264,11 +264,12 @@ class Letter(BaseModel):
     lang: Literal["", "en", "et"] = ""
     show: list[Annotated[str, Field(max_length=500)]] | None = Field(None, max_length=300)  # which of your details go in; None: the usual ones
     found: str = Field("", max_length=3000)
+    leak: str = Field("", max_length=300)  # the name of a leak: ask its company what it lost about you
 
 
 @api.post("/incognito/letter")
 def incognito_letter(b: Letter):
-    return letters.letter(b.kind, b.id, b.lang, b.show, b.found)
+    return letters.letter(b.kind, b.id, b.lang, b.show, b.found, b.leak)
 
 
 class Sent(BaseModel):

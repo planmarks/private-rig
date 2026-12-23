@@ -521,7 +521,7 @@ function incPart(k, name, r, d) {
   if (k === "breaches") for (const x of items) {
     p.append(el("h3", `${x.email}: ${x.breaches.length ? x.breaches.length + " leaks" : "no known leaks"}`), el("p", "Source: " + x.source, "hint inc-src"));
     some(p, [...x.breaches].sort((a, b) => String(b.date).localeCompare(String(a.date)))
-      .map((b) => dosRow(row(b.name + (b.domain ? ` (${b.domain})` : ""), [b.date, b.data.join(", ")].filter(Boolean).join(" · "), dosButtons("leak/" + b.name), incTopic("leak/" + b.name, "Leak: " + b.name)), "leak/" + b.name)));
+      .map((b) => dosRow(row(b.name + (b.domain ? ` (${b.domain})` : ""), [incDate(b.date) || b.date, b.data.join(", ")].filter(Boolean).join(" · "), dosButtons("leak/" + b.name), ...ltrLeak(b.name, b.domain), incTopic("leak/" + b.name, "Leak: " + b.name)), "leak/" + b.name)));
   }
   if (k === "accounts") for (const x of items) {
     p.append(el("h3", x.email));

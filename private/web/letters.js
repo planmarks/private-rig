@@ -18,23 +18,25 @@ async function ltrAll(rows) {  // one company after another
   let n = 0;
   for (const b of rows) { n++; if (!await ltrWrite("erase", b, "", `${n} of ${rows.length}: `)) break; }  // closing the window stops; Skip goes on
 }
-async function ltrWrite(kind, b, found = "", count = "") {  // b: the company, or nothing for a letter to any website
+const ltrLeak = (name, domain) => (/^([a-z0-9-]+\.)+[a-z][a-z0-9-]+$/i.test(domain || "") ? [incSmall("Ask what leaked", () => ltrWrite("access", null, "", "", name))] : []);  // a list of many leaks has no company to ask
+async function ltrWrite(kind, b, found = "", count = "", leak = "") {  // b: the company, or nothing for a letter to any website or about a leak
   let d, show = null, lang = "", no = 0, skip = false;
-  const ask = () => post(incUrl("/letter"), { kind, id: b?.id || "", lang, show, found });
+  const ask = () => post(incUrl("/letter"), { kind, id: b?.id || "", lang, show, found, leak });
   try { d = await ask(); } catch (e) { await question({ title: "No letter", text: e.message, ok: "OK" }); return false; }
-  const done = await openForm(count + (b ? b.name : "Letter to a website"), b ? "I sent it" : "Copy the letter", (box) => {
+  const done = await openForm(count + (b ? b.name : leak ? `Ask ${d.company} what leaked` : "Letter to a website"), b ? "I sent it" : "Copy the letter", (box) => {
     const msg = el("p", "", "hint"); msg.setAttribute("role", "status");
     const pick = el("div", undefined, "inc-bar"), langs = el("select"), who = el("div", undefined, "ltr-who"), acts = el("div", undefined, "inc-bar");
     const field = (label, i) => { const l = el("label", label), x = el("div", undefined, "ltr-field"); i.id = "ltr-" + label.toLowerCase().replace(/[^a-z]+/g, "-"); l.htmlFor = i.id; x.append(l, i); return x; };
     const to = el("input"), subject = el("input"), body = el("textarea"), where = el("textarea");
-    to.type = "email"; to.autocomplete = "off"; to.placeholder = "Not known: use their form, or write the address here"; subject.maxLength = 200; subject.autocomplete = "off"; body.rows = 14; body.maxLength = 12000;
-    where.rows = 2; where.maxLength = 3000; where.value = found; where.placeholder = "For example the address of the page about you, or “my mobile number on my profile”";
+    to.type = "email"; to.autocomplete = "off"; to.placeholder = leak ? "The privacy address from their website" : "Not known: use their form, or write the address here"; subject.maxLength = 200; subject.autocomplete = "off"; body.rows = 14; body.maxLength = 12000;
+    where.rows = 2; where.maxLength = 3000; where.value = found; where.placeholder = leak ? "Leave empty, or write what you want to know most" : "For example the address of the page about you, or “my mobile number on my profile”";
     langs.setAttribute("aria-label", "Language");
     for (const [v, t] of [["en", "English"], ["et", "Estonian"]]) langs.append(Object.assign(el("option", t), { value: v }));
     const fill = () => {
       subject.value = d.subject; body.value = d.body; langs.value = d.lang; langs.disabled = kind === "complain";
-      toRow.hidden = mail.hidden = toCopy.hidden = kind === "complain"; form.textContent = kind === "complain" ? "Open the Inspectorate's form" : "Open their form"; form.href = d.form || "#"; form.hidden = !d.form;
+      toRow.hidden = mail.hidden = toCopy.hidden = kind === "complain"; form.textContent = kind === "complain" ? "Open the Inspectorate's form" : leak ? "Open their website" : "Open their form"; form.href = d.form || "#"; form.hidden = !d.form;
       hint.textContent = kind === "complain" ? "For Estonia's Data Protection Inspectorate, in Estonian. Use their form, or save this as a document, sign it digitally and send it to info@aki.ee with your letters attached."
+        : leak ? "Look for a privacy address in the privacy policy on their website and write it below. Then open the letter in your mail program and press Send there. Incognito does not count the deadline for this one: they have one month."
         : "Nothing is sent from here. Open it in your mail program and press Send there. Then come back and press “I sent it”.";
       early.hidden = !(b?.due && !b.late && (kind === "remind" || kind === "complain"));
     };
@@ -66,7 +68,7 @@ async function ltrWrite(kind, b, found = "", count = "") {  // b: the company, o
     to.value = d.to;
     const more = el("details"); more.append(el("summary", "Details of you in the letter"), el("p", "Give only what they need to find you. What you tick is told to the company.", "hint"), who);
     if (count) acts.append(incSmall("Skip this one", () => { skip = true; $("form").close(); }));
-    box.append(pick, early, hint, toRow, field("Subject", subject), field("What you found, and where", where), more, field("Letter", body), acts, msg);
+    box.append(pick, early, hint, toRow, field("Subject", subject), field(leak ? "Anything to add" : "What you found, and where", where), more, field("Letter", body), acts, msg);
     fill();
     if (b?.status === "asked") box.append(ltrPast(b));
     return () => ({ to: to.value.trim(), text: body.value });

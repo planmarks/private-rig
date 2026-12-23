@@ -117,3 +117,20 @@ def test_own_address_and_bell(kim):
         assert not letters.notices(datetime.fromtimestamp(time.time() + 30 * DAY))  # told once, not for ever
     finally:
         kim.post("/api/incognito/family/remove", json={"id": a})
+
+
+def test_ask_what_leaked(kim):
+    shop = {"name": "Shop", "domain": "shop.com", "date": "2021-04-01", "data": ["Emails", "Passwords"]}
+    with files._lock:
+        d = inc.load()
+        d["results"]["breaches"] = {"time": 5, "items": [{"email": "two@y.com", "source": "X", "breaches": [shop, {"name": "Pood", "domain": "pood.ee", "date": "", "data": []}, {"name": "Big list", "domain": "", "date": "2019-01-01", "data": []}]}]}
+        inc._save(d)
+    r = write(kim, kind="access", leak="Shop").json()
+    assert r["company"] == "Shop" and r["form"] == "https://shop.com" and r["to"] == "" and "Shop" in r["subject"] and r["lang"] == "en"
+    for part in ("Article 15", "(shop.com), dated 01/04/2021.", "Emails, Passwords", "Exactly which of my data", "Email: two@y.com"):
+        assert part in r["body"]
+    assert r["body"].count("@") == 1  # the emails that were not in the leak stay out
+    r = write(kim, kind="access", leak="Pood").json()
+    assert r["lang"] == "et" and "andmelekkes" in r["body"] and "kuupäev" not in r["body"] and "artikli 15" in r["body"]
+    for bad in ({"kind": "access", "leak": "Big list"}, {"kind": "access", "leak": "Never"}, {"kind": "erase", "leak": "Shop"}, {"kind": "access", "leak": "Shop", "id": "spokeo"}):
+        assert write(kim, **bad).status_code == 400
