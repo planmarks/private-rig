@@ -1074,6 +1074,7 @@ was added has none, so read the mailbox once more.
 | On their page | The sender only has a link. You open it and confirm there |
 | By mail | The sender wants a mail. It opens ready in your mail program, and you send it, from the address that gets the newsletter |
 
+- The statistics show the total, and how many are **Keep**, **Unwanted** (still to leave), not decided and unsubscribed.
 - "Accepted" means the sender's server took the request, not that the mails have stopped. They get 10 days. If you later read a newer mailbox file and they still wrote after that,
   they are back under **Unwanted**.
 - Do not unsubscribe from senders you never dealt with: it tells them that somebody reads your address. Mark them as spam. Mails in Gmail's Spam and Trash are skipped, and nothing is sent

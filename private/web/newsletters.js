@@ -91,6 +91,7 @@ function nwsDraw() {
   const state = el("p", nws.note, nws.bad ? "error" : "hh-said"), prog = el("progress"); state.id = "nws-state"; state.hidden = !nws.note; state.setAttribute("role", "status"); prog.id = "nws-prog"; prog.max = 1; prog.hidden = !nws.busy; prog.setAttribute("aria-label", "How far it is");
   box.replaceChildren(head, mbxStatus(), prog, state);
   if (!all.length) {
+    nwsCount();
     box.append(el("p", "They are found in a copy of your mailbox. How to get one is described under Forgotten accounts. You can choose several files at once."), ...mbxPick("Choose mailbox files"));
     return;
   }
@@ -101,6 +102,7 @@ function nwsDraw() {
     try { await post(incUrl("/subs/clear"), {}); nws.note = ""; await nwsLoad(); } catch (e) { await question({ title: "Not cleared", text: e.message, ok: "OK" }); }
   }));
   const count = () => {  // the numbers follow each tag; the rows stay where they are
+    nwsCount();
     const n = all.filter((x) => nwsIn(x) === "unwanted").length;
     go.textContent = `Unsubscribe from all unwanted (${n})`; go.disabled = !n || nws.busy;
     chips.replaceChildren(...NWS_LISTS.map(([k, name]) => { const b = btn(`${name} ${incNum(all.filter((x) => nwsIn(x) === k).length)}`, () => { nws.show = k; nws.more = 30; nwsDraw(); }, "chip"); b.setAttribute("aria-pressed", String(nws.show === k)); return b; }));
@@ -134,6 +136,26 @@ function nwsDraw() {
   if (!nws.show) box.append(el("p", "Do not unsubscribe from senders you never dealt with: it tells them that somebody reads your address. Mark those as spam in your mail program.", "hint inc-src"));
   if (nws.show === "done") box.append(el("p", "They have 10 days to stop. If you read a newer mailbox file and they still write, they are back under Unwanted.", "hint inc-src"));
   box.append(tools, list); fill();
+}
+// ---------- in the statistics
+const NWS_SHOWN = [["unwanted", "Unwanted", "st-found"], ["open", "Not decided", "st-none-yet"], ["keep", "Keep", "st-none"], ["done", "Unsubscribed", "st-removed"]];  // red never next to green
+function nwsChart(n) {
+  const body = el("div"), figures = el("div", undefined, "nws-figures"), bar = el("div", undefined, "inc-stack");
+  const figure = (name, v, cls) => { const x = el("div"), l = el("span"); if (cls) l.append(el("i", undefined, cls)); l.append(name); x.append(el("strong", incNum(v)), l); figures.append(x); };
+  figure("Total", n.total);
+  for (const k of ["keep", "unwanted", "open", "done"]) { const [, name, cls] = NWS_SHOWN.find((x) => x[0] === k); figure(name, n[k], cls); }
+  for (const [k, name, cls] of NWS_SHOWN) if (n[k]) { const seg = incTip(el("span", undefined, cls), `${name}: ${incNum(n[k])} of ${incNum(n.total)}`); seg.style.flexGrow = n[k]; bar.append(seg); }
+  body.append(figures, bar, incSmall("Go to Newsletters", () => $("inc-subs")?.scrollIntoView({ behavior: "smooth", block: "start" })));
+  const f = incChart("Newsletters", "Senders in your mailboxes that let you unsubscribe".replace("your", incPerson ? "the" : "your"), body);
+  f.id = "nws-chart";
+  return f;
+}
+function nwsCount() {  // the statistics follow each tag
+  const n = { total: nws.d.items.length, keep: 0, unwanted: 0, done: 0, open: 0 };
+  for (const x of nws.d.items) n[nwsIn(x) || "open"]++;
+  if (dos.d) dos.d.subs = n;
+  const old = $("nws-chart");
+  if (old) { if (n.total) old.replaceWith(nwsChart(n)); else old.remove(); }
 }
 const NWS_WAY = { auto: "automatic", page: "on their page", mail: "by mail" };
 function nwsRow(x, count) {

@@ -85,7 +85,7 @@ def vault_lock(_: Nothing):
 def incognito():
     d = inc.load()
     t = inc.targets()
-    return {"targets": t, "queries": inc.queries(t), "parts": inc.parts(), "details": dossier.details(), "dossier": dossier.graph(d, t), "new": dossier.new(d, t), "platforms": dossier.on_platforms(dossier.findings(d, t)), "report": dossier.report(d, t), "person": inc._person.get(), "family": inc.family(), "social_names": biz.SOCIAL, "results": d["results"], "progress": inc.progress(),
+    return {"targets": t, "queries": inc.queries(t), "parts": inc.parts(), "details": dossier.details(), "dossier": dossier.graph(d, t), "new": dossier.new(d, t), "subs": newsletters.counts(), "platforms": dossier.on_platforms(dossier.findings(d, t)), "report": dossier.report(d, t), "person": inc._person.get(), "family": inc.family(), "social_names": biz.SOCIAL, "results": d["results"], "progress": inc.progress(),
             "settings": {"auto": bool(d["settings"].get("auto")), "hibp": bool(d["settings"].get("hibp_key")), "tools": d["settings"]["tools"],
                          "pages": d["settings"]["pages"], "search_key": bool(d["settings"].get("search_key"))},
             "marks": d["marks"], "copies": [x["url"] for x in inc.old_copies(d)], "back": {k: x["time"] for k, x in d["back"].items()}, "plan": len(inc.searches(t, d["settings"]["pages"], d)),

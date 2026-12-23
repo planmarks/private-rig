@@ -421,6 +421,7 @@ function incCharts(d) {
   }
   const pages = (r.mentions?.items || []).map((x) => [x.query.replace(/^"([^"]*)"$/, "$1"), x.results.filter((y) => y.on !== "no" && !y.gone && !/^(not|gone)$/.test(d.marks[y.url])).length]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 8);
   if (pages.length) list.push(incChart("Pages per search", incYou("Search results for each of your details"), incBars(pages, (n) => `${n} pages`)));
+  if (d.subs.total) list.push(nwsChart(d.subs));
   if (d.brokers.some((b) => b.status)) list.push(incChart("Data brokers", "Where you are with each company", incStack(d)));
   if (!list.length) return null;
   const p = el("div", undefined, "panel");

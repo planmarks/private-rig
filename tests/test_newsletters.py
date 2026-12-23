@@ -58,6 +58,7 @@ def test_only_unwanted_ones_are_left(kim, monkeypatch):
     said = post(kim, "/leave", ids=[ids["news@shop.example"], ids["a@no.example"], ids["p@page.example"]]).json()["said"]
     assert said == {ids["news@shop.example"]: "", ids["a@no.example"]: "no.example answered 404"} and len(asked) == 2 and asked[0][0] == "/unsubscribe"
     got = items(kim)
+    assert newsletters.counts() == {"total": 4, "keep": 1, "unwanted": 2, "done": 1, "open": 0}
     assert got["news@shop.example"]["done"] and got["news@shop.example"]["how"] == "auto" and got["a@no.example"]["way"] == "page" and got["a@no.example"]["link"]
     assert post(kim, "/leave", ids=[ids["news@shop.example"]]).json()["said"] == {} and len(asked) == 2  # not twice
     post(kim, "/done", ids=[ids["p@page.example"]], done=True)
@@ -87,6 +88,7 @@ def test_reading_again(kim, monkeypatch):
         d = json.loads(newsletters._file().read_text(encoding="utf-8"))
         d[k]["done"] -= 20 * 86400
         newsletters._file().write_text(json.dumps(d), encoding="utf-8")
+    assert kim.get("/api/incognito").json()["subs"] == {"total": 2, "keep": 0, "unwanted": 1, "done": 0, "open": 1}  # to leave once more
     assert now()["again"] and not now()["done"] and now()["tag"] == "unwanted"
     assert post(kim, "/leave", ids=[k]).json()["said"] == {k: ""} and now()["done"]
 

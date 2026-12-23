@@ -99,6 +99,15 @@ def state():
     return {"items": sorted(out, key=lambda x: (-x["n"], x["sender"], x["to"]))}
 
 
+def counts():
+    """For the statistics. unwanted: still to leave; done: left, and they have not written again since."""
+    n = {"total": 0, "keep": 0, "unwanted": 0, "done": 0, "open": 0}
+    for x in biz._load(_file(), {}).values():
+        n["total"] += 1
+        n["done" if x.get("tag") == "unwanted" and x.get("done") and not _again(x) else x.get("tag") or "open"] += 1
+    return n
+
+
 def _change(ids, fn):
     with files._lock:
         all_ = biz._load(_file(), {})
